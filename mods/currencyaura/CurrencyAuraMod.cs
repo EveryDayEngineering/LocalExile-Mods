@@ -7,8 +7,17 @@ using GameServer.Core.Protocol.Instance;
 // flasks, gems and maps are never taken.
 public sealed class CurrencyAuraMod : IMod
 {
-    public sealed record Choices(bool Enabled, int Radius, bool Cards, bool Scarabs, bool Fragments, List<string> Skip);
-    const string Usage = "/currencyaura [on|off|radius <5-100>|cards on|off|scarabs on|off|fragments on|off|skip <item>|unskip <item>]";
+    public sealed record Choices(bool Enabled, int Radius, bool Cards, bool Scarabs, bool Fragments, List<string> Skip,
+        bool Delay, double DelaySeconds);
+
+    // When each ground item of the player's area was first seen, for the pickup delay (the ground keeps no drop time).
+    sealed class Seen
+    {
+        internal readonly Dictionary<uint, double> First = [];
+        internal object? Instance;
+    }
+    const string Usage = "/currencyaura [on|off|radius <5-100>|delay on|off|<seconds>|cards on|off|scarabs on|off|fragments on|off|skip <item>|unskip <item>]";
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<Player, Seen> seen = new();
     IModContext mod = null!;
     volatile Choices choices = null!;
 
@@ -18,10 +27,31 @@ public sealed class CurrencyAuraMod : IMod
         choices = Clamp(mod.Settings<Choices>());
         GameEvents.AreaTick.Add(mod.Manifest.Id, GameEvents.Always(Tick));
         GameEvents.Command(mod.Manifest.Id, "currencyaura", Usage, Command);
-        mod.Log($"currency auto-loot {(choices.Enabled ? "on" : "off")} within {choices.Radius} cells.");
+        mod.Log($"currency auto-loot {(choices.Enabled ? "on" : "off")} within {choices.Radius} cells" +
+            (choices.Delay ? $", {choices.DelaySeconds:0.#} s after an item drops." : "."));
     }
 
-    static Choices Clamp(Choices c) => c with { Radius = Math.Clamp(c.Radius, 5, 100), Skip = c.Skip ?? [] };
+    static Choices Clamp(Choices c) => c with
+    {
+        Radius = Math.Clamp(c.Radius, 5, 100), Skip = c.Skip ?? [],
+        DelaySeconds = double.IsFinite(c.DelaySeconds) ? Math.Clamp(c.DelaySeconds, 0.5, 15) : 2,
+    };
+
+    // The pickup delay: every ground item of the area gets the time it was first seen; an item is picked up only once that
+    // long ago, so drops land, show their label and beam, and then go into the inventory. A new area starts over.
+    Dictionary<uint, double> FirstSeen(Player player, double now)
+    {
+        var s = seen.GetValue(player, _ => new());
+        lock (s)
+        {
+            if (!ReferenceEquals(s.Instance, player.Instance)) { s.First.Clear(); s.Instance = player.Instance; }
+            var live = new HashSet<uint>();
+            foreach (var (id, _) in player.Instance.Ground.All()) { live.Add(id); s.First.TryAdd(id, now); }
+            if (s.First.Count > live.Count)
+                foreach (uint gone in s.First.Keys.Where(k => !live.Contains(k)).ToList()) s.First.Remove(gone);
+            return new(s.First);
+        }
+    }
 
     static bool Wanted(ItemCatalog.BaseType t, Choices c) => t.Quest is null
         && t.Class switch
@@ -45,11 +75,14 @@ public sealed class CurrencyAuraMod : IMod
     {
         var c = choices;
         if (!c.Enabled || !Active(player)) return;
-        var at = player.Walk.Position(player.Clock.Elapsed.TotalSeconds);
+        double now = player.Clock.Elapsed.TotalSeconds;
+        var at = player.Walk.Position(now);
         var items = Game.ItemsFor(player);
+        var firstSeen = c.Delay ? FirstSeen(player, now) : null;
         foreach (var (id, ground) in player.Instance.Ground.Within(at.X, at.Y, c.Radius, _ => true).ToList())
         {
             if (ground.PlayerDropped || items.ByHash(ground.Item.TypeHash) is not { } type || !Wanted(type, c)) continue;
+            if (firstSeen is not null && now - firstSeen.GetValueOrDefault(id, now) < c.DelaySeconds) continue;
             var (by, shared) = player.Instance.Ground.Origin(id);
             if (!shared && !ReferenceEquals(by, player)) continue;
             // As the game's gold auto-loot: inside the area's frame the removal is ordered after the item's create; outside
@@ -102,6 +135,9 @@ public sealed class CurrencyAuraMod : IMod
             "" => c,
             "on" or "off" => c with { Enabled = action == "on" },
             "radius" when args.Length > 1 && int.TryParse(args[1], out int r) => Clamp(c with { Radius = r }),
+            "delay" when OnOff(args) is bool on => c with { Delay = on },
+            "delay" when args.Length > 1 && double.TryParse(args[1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double d) => Clamp(c with { Delay = true, DelaySeconds = d }),
             "cards" when OnOff(args) is bool on => c with { Cards = on },
             "scarabs" when OnOff(args) is bool on => c with { Scarabs = on },
             "fragments" when OnOff(args) is bool on => c with { Fragments = on },
@@ -110,6 +146,7 @@ public sealed class CurrencyAuraMod : IMod
         };
         if (next is null) { await player.Commands!.Reply("Use " + Usage + "."); return; }
         await player.Commands!.Reply($"Currency Aura: {(next.Enabled ? "on" : "off")}, radius {next.Radius} cells, " +
+            $"delay {(next.Delay ? next.DelaySeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " s" : "off")}, " +
             $"cards {(next.Cards ? "on" : "off")}, scarabs {(next.Scarabs ? "on" : "off")}, fragments {(next.Fragments ? "on" : "off")}. " +
             $"Skipped: {(next.Skip.Count == 0 ? "none" : string.Join(", ", next.Skip))}.");
         if (next != c) { choices = next; mod.SaveSettings(next); }

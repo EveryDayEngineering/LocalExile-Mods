@@ -10,6 +10,8 @@ Maven and other invitations, Reliquary Keys, Allflame Embers and Echoes.
 - A stack is picked up only when all of it fits in your inventory, and an item that doesn't stack (a Breachstone, an
   emblem, a key ...) only into a free cell; with a full inventory it stays on the ground.
 - Items left behind when you leave an area are picked up when you come back to it.
+- **Pickup delay** (on by default, 2 seconds): drops land and show their label and beam first, so you still see the big
+  ones, and go into your inventory after the delay. Turn it off to pick up at once.
 - Only your own or shared drops; items you dropped yourself stay where you put them.
 
 Enable it with Waypoint or `/mod_enable currencyaura`.
@@ -21,6 +23,8 @@ Enable it with Waypoint or `/mod_enable currencyaura`.
 | `/currencyaura` | Shows the current settings |
 | `/currencyaura on` / `off` | Turns auto-loot on or off |
 | `/currencyaura radius <5-100>` | Sets the pickup radius in cells |
+| `/currencyaura delay on` / `off` | Pickup delay on or off |
+| `/currencyaura delay <seconds>` | Sets the delay (0.5 to 15 seconds) and turns it on |
 | `/currencyaura cards on` / `off` | Divination cards on or off |
 | `/currencyaura scarabs on` / `off` | Scarabs on or off |
 | `/currencyaura fragments on` / `off` | The other fragments and keys on or off |
@@ -37,6 +41,8 @@ Editable in Waypoint's Mods panel, or in `data/mods/currencyaura.json`:
 |---|---|---|
 | Auto-loot on (`enabled`) | on | Picks up currency near you |
 | Pickup radius (`radius`) | 25 cells | 5 to 100; gold's own auto-loot reaches 15 |
+| Let me see drops first (`delay`) | on | Waits before picking an item up, so you see it drop first |
+| Pickup delay (`delaySeconds`) | 2 s | 0.5 to 15 seconds after the drop; shown while the delay is on |
 | Divination cards (`cards`) | on | Also picks up divination cards |
 | Scarabs (`scarabs`) | on | Also picks up scarabs |
 | Fragments and keys (`fragments`) | on | Also picks up the other fragments, Breachstones, emblems, invitations, keys, Allflame Embers and Echoes |

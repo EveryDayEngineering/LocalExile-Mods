@@ -16,6 +16,25 @@
       "unit": "cells",
       "description": "How close an item must be to be picked up. Gold's own auto-loot reaches 15 cells."
     },
+    "delay": {
+      "type": "bool",
+      "default": true,
+      "label": "Let me see drops first",
+      "description": "Wait before picking an item up, so you see it drop (label, beam, sound) first. Off picks up at once."
+    },
+    "delaySeconds": {
+      "type": "number",
+      "default": 2,
+      "min": 0.5,
+      "max": 15,
+      "step": 0.5,
+      "unit": "s",
+      "label": "Pickup delay",
+      "description": "How long after an item drops it is picked up.",
+      "when": {
+        "delay": true
+      }
+    },
     "cards": {
       "type": "bool",
       "default": true,
