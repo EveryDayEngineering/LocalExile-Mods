@@ -28,12 +28,20 @@
       "label": "Scarabs",
       "description": "Also pick up scarabs."
     },
+    "fragments": {
+      "type": "bool",
+      "default": true,
+      "label": "Fragments and keys",
+      "description": "Also pick up the other fragments: Sacrifice and Mortal fragments, Shaper, Elder and Uber Elder fragments, Yriel's Key, crests, emblems, Breachstones, Maven and other invitations, Reliquary Keys, Allflame Embers and Echoes."
+    },
     "skip": {
       "type": "list",
       "default": [],
       "label": "Never pick up",
       "description": "Exact item names (or metadata ids) left on the ground, e.g. Scroll Fragment.",
-      "item": { "type": "text" }
+      "item": {
+        "type": "text"
+      }
     }
   }
 }

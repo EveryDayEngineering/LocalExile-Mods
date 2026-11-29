@@ -2,10 +2,14 @@
 
 Auto-loots currency around you while you play, the same way gold is picked up: walk near it and it goes into your
 inventory. That covers all stackable currency (orbs, scrolls, essences, fossils, oils, catalysts, splinters, Stacked
-Decks, Lifeforce ...) and, if you want them, divination cards and scarabs.
+Decks, Lifeforce ...) and, if you want them, divination cards, scarabs and the other fragments: Sacrifice and Mortal
+fragments, Shaper, Elder and Uber Elder fragments, Yriel's Key, crests, Timeless emblems, Simulacrum, Breachstones,
+Maven and other invitations, Reliquary Keys, Allflame Embers and Echoes.
 
 - Gear, flasks, gems and maps are never picked up.
-- A stack is picked up only when all of it fits in your inventory; with a full inventory it stays on the ground.
+- A stack is picked up only when all of it fits in your inventory, and an item that doesn't stack (a Breachstone, an
+  emblem, a key ...) only into a free cell; with a full inventory it stays on the ground.
+- Items left behind when you leave an area are picked up when you come back to it.
 - Only your own or shared drops; items you dropped yourself stay where you put them.
 
 Enable it with Waypoint or `/mod_enable currencyaura`.
@@ -19,6 +23,7 @@ Enable it with Waypoint or `/mod_enable currencyaura`.
 | `/currencyaura radius <5-100>` | Sets the pickup radius in cells |
 | `/currencyaura cards on` / `off` | Divination cards on or off |
 | `/currencyaura scarabs on` / `off` | Scarabs on or off |
+| `/currencyaura fragments on` / `off` | The other fragments and keys on or off |
 | `/currencyaura skip <item>` | Never picks up this item (exact name, e.g. `Scroll Fragment`) |
 | `/currencyaura unskip <item>` | Removes it from the never-pick-up list |
 
@@ -34,6 +39,7 @@ Editable in Waypoint's Mods panel, or in `data/mods/currencyaura.json`:
 | Pickup radius (`radius`) | 25 cells | 5 to 100; gold's own auto-loot reaches 15 |
 | Divination cards (`cards`) | on | Also picks up divination cards |
 | Scarabs (`scarabs`) | on | Also picks up scarabs |
+| Fragments and keys (`fragments`) | on | Also picks up the other fragments, Breachstones, emblems, invitations, keys, Allflame Embers and Echoes |
 | Never pick up (`skip`) | empty | Exact item names or metadata ids left on the ground |
 
 ## LocalExile versions
