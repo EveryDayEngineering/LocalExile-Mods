@@ -1,0 +1,24 @@
+{
+  "id": "prestige",
+  "name": "Prestige",
+  "description": "Retire your exile with Navali, earn a permanent bonus or gold, and begin another life with your waypoints and Book of Lives.",
+  "author": "evrydayjunglist",
+  "version": "0.1.2",
+  "compatibleClientVersions": ["0.7.1-beta"],
+  "depends": ["Game"],
+  "leagues": "listed",
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.3.0 <2.0.0",
+    "supportedBuilds": ["3.29.3d"],
+    "assembly": "prestige.Client.dll",
+    "customControls": ["PrestigeRankLine"],
+    "rawAccess": false,
+    "serverHalf": {
+      "id": "prestige",
+      "minVersion": "0.1.1",
+      "supportsGracefulFallback": true,
+      "channelName": "prestige"
+    }
+  }
+}

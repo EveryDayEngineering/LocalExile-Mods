@@ -1,0 +1,9 @@
+{
+  "name": "Prestige Rebirth",
+  "base": "Prestige Rebirth",
+  "parent": "Standard",
+  "hardcore": false,
+  "ssf": false,
+  "mods": ["prestige"],
+  "description": "Meet Navali at Karui Shores to record a life and start again."
+}
