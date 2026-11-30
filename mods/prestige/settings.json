@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "settings": {
+    "baseLevel": {
+      "type": "integer", "default": 80, "min": 2, "max": 100,
+      "label": "First prestige level", "description": "Character level required to earn rank 1."
+    },
+    "levelsPerRank": {
+      "type": "integer", "default": 2, "min": 1, "max": 98,
+      "label": "Levels per rank", "description": "Levels added to the previous rank's requirement until the maximum required level."
+    },
+    "levelCap": {
+      "type": "integer", "default": 100, "min": 2, "max": 100,
+      "label": "Maximum required level", "description": "Highest character level a prestige rank may require, including custom rank requirements."
+    },
+    "rankLevelOverrides": {
+      "type": "map", "default": {}, "value": { "type": "integer", "min": 2, "max": 100 },
+      "label": "Level by prestige rank", "description": "Enter a positive rank such as 3 and its level. A level above the configured cap uses the cap. A level that lowers the requirement or repeats it below the cap is invalid. Later ranks rise from the override by Levels per rank."
+    },
+    "requireKitava": {
+      "type": "bool", "default": true,
+      "label": "Require Act 10 Kitava", "description": "Require earned campaign completion in the current life before retirement."
+    },
+    "allowChatConfirmation": {
+      "type": "bool", "default": true,
+      "label": "Allow chat confirmation", "description": "Allow players to confirm retirement by typing the prestige confirmation command."
+    },
+    "rankShimmer": {
+      "type": "bool", "default": true, "applies": "restart",
+      "label": "Prestige rank shimmer", "description": "Add a subtle golden shimmer to the prestige rank in the character panel."
+    },
+    "heirloomRank": {
+      "type": "integer", "default": 5, "min": 1, "max": 10000,
+      "label": "Heirloom milestone rank", "description": "Record eligibility for a future heirloom once, at the first retirement at or above this rank."
+    },
+    "maxBonusPicks": {
+      "type": "integer", "default": 10, "min": 0, "max": 1000,
+      "label": "Total permanent bonus choices", "description": "Maximum number of permanent stat choices over the character's lives. Taking gold leaves a choice available for a later rank."
+    },
+    "lifePerPick": {
+      "type": "integer", "default": 5, "min": 1, "max": 1000,
+      "label": "Life per choice", "description": "Maximum life gained each time the player chooses life."
+    },
+    "maxLifePicks": {
+      "type": "integer", "default": 5, "min": 0, "max": 1000,
+      "label": "Maximum life choices", "description": "Set to zero to disable future life choices."
+    },
+    "manaPerPick": {
+      "type": "integer", "default": 5, "min": 1, "max": 1000,
+      "label": "Mana per choice", "description": "Maximum mana gained each time the player chooses mana."
+    },
+    "maxManaPicks": {
+      "type": "integer", "default": 5, "min": 0, "max": 1000,
+      "label": "Maximum mana choices", "description": "Set to zero to disable future mana choices."
+    },
+    "movementSpeedPerPick": {
+      "type": "integer", "default": 1, "min": 1, "max": 100, "unit": "%",
+      "label": "Movement speed per choice", "description": "Increased movement speed gained each time the player chooses movement speed."
+    },
+    "maxMovementSpeedPicks": {
+      "type": "integer", "default": 5, "min": 0, "max": 1000,
+      "label": "Maximum movement speed choices", "description": "Set to zero to disable future movement speed choices."
+    },
+    "baseGold": {
+      "type": "integer", "default": 5000, "min": 0, "max": 10000000,
+      "label": "Gold at rank 1", "description": "Gold paid to the league stash when the player chooses gold at the first rank."
+    },
+    "goldPerRank": {
+      "type": "integer", "default": 1000, "min": 0, "max": 10000000,
+      "label": "Extra gold per rank", "description": "Added to the gold award for each rank after the first. Past choices keep the value recorded when earned."
+    }
+  }
+}
