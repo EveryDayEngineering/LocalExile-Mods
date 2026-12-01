@@ -12,7 +12,7 @@ namespace GameServer.Modules.Crucible;
 /// row 45, <c>crucible_encounter.arm</c>).
 /// <para>
 /// Drives native 3.29 client visuals, audio, and rulesets:
-/// <c>S→C 0x001f</c> <c>CrucibleRules</c> (<c>0x89</c>), <c>S→C 0x02c9</c> sub-messages <c>0x00</c>–<c>0x05</c>,
+/// <c>CrucibleRules</c> (<c>0x89</c>) in the area header, <c>S→C 0x02c9</c> sub-messages <c>0x00</c>–<c>0x05</c>,
 /// <c>CrucibleDevice</c> (<c>activated</c>, <c>channelling</c>, <c>in_zone</c>), <c>Fissure</c> (<c>crucible_fissure</c>,
 /// <c>channelling</c>), <c>MoltenPool</c> (<c>crucible_pool</c>), the monsters' <c>crucible_frozen</c> buff and
 /// <c>broken_out</c> state, and <c>ActiveSkills 1815</c> (<c>crucible_channel</c>).
@@ -184,20 +184,15 @@ public static class CrucibleEncounter
             await CreateObject(player, created);
     }
 
-    /// <summary>Sends <c>CrucibleRules</c>, sets the Forge blocker, and catches late joiners up on <see cref="GameEvents.PlayerEntered"/>.</summary>
+    /// <summary>Syncs the Forge popup, sets the blocker, and catches late joiners up on <see cref="GameEvents.PlayerEntered"/>.</summary>
     public static async Task OnPlayerEntered(Player player)
     {
-        if (player.Instance is null || CrucibleTables.IsForgeArea(player.Layout.Id) || player.Layout.Level is not { } level)
-            return;
-
-        if (!level.RoomObjects.Any(o => o.Type.Equals(CrucibleTables.DeviceType, StringComparison.OrdinalIgnoreCase)))
+        if (player.Instance is null || !HasForgeInLayout(player))
             return;
 
         // Idempotent fallback if loaded mid-instance after AreaGenerated.
         await OnAreaGenerated(player);
 
-        await Send(player, InstanceProtocol.AddRuleset(CrucibleProtocol.CrucibleRulesetRow),
-            "0x001f ruleset CrucibleRules");
         await CrucibleNativeBridge.SendStateAsync(player, enabled: true);
 
         if (!HasForge(player, out var encounter)) return;
