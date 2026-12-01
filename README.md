@@ -1,4 +1,4 @@
-# Important Notice
+﻿# Important Notice
 LocalExile is not an official Grinding Gear Games product, and it is not affiliated with or endorsed by Path of Exile or
 Grinding Gear Games. LocalExile does not in any case sponsor nor support illegal public servers. If you use this project
 to run an illegal public server and not for testing and learning it is your own personal choice.
@@ -43,7 +43,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 | Mod | What it does |
 |---|---|
 | [liveeconomy](mods/liveeconomy/) | Faustus's Currency Exchange as a live market, at the official Path of Exile leagues' prices |
-| [fastcampaign](mods/fastcampaign/) | a faster campaign: 5× kill experience, +50% movement speed, `/fast` lists the commands that skip ahead |
+| [fastcampaign](mods/fastcampaign/) | a faster campaign: 5Ã— kill experience, +50% movement speed, `/fast` lists the commands that skip ahead |
 | [gm-commands](mods/gm-commands/) | the development and testing chat commands: teleport, items, monsters, experience, test hits, protocol probes |
 | [gm-web](mods/gm-web/) | gm-commands as a browser page at http://127.0.0.1:6111/ (loopback only): pick a command, it runs in game; snapshots the saves before a command, and searches gems and jewels too |
 | [globalchat](mods/globalchat/) | talk to other LocalExile players through the LocalExile global chat server |
@@ -52,12 +52,12 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [backpack](mods/backpack/) | an optional native 20-slot extra backpack for every class, with safe recovery after disable |
 | [petloot](mods/petloot/) | optional pet pickup with per-character filters, minimum stacks, pause/resume and configurable 2x pet speed |
 | [zoom](mods/zoom/) | a wider view in normal play: the camera stands further back, the mouse wheel reaches it, `/zoom` sets how far |
-| [itemquantity](mods/itemquantity/) | 10× as many item drops |
+| [itemquantity](mods/itemquantity/) | 10Ã— as many item drops |
 | [currencyloot](mods/currencyloot/) | Configurable bonus currency per eligible kill |
 | [lootweights](mods/lootweights/) | Drop quantity, rarity, gold, maps, item kinds, map cards and scarabs, and single currencies, cards and scarabs |
 | [mapdrop](mods/mapdrop/) | Configurable bonus map rolls for eligible kills |
 | [pob](mods/pob/) | preview and import character builds through an external converter; requires LocalExile #639 |
-| [itemrarity](mods/itemrarity/) | 10× the chance of magic, rare and unique equipment |
+| [itemrarity](mods/itemrarity/) | 10Ã— the chance of magic, rare and unique equipment |
 | [harvestheartofthegrove](mods/harvestheartofthegrove/) | the 3.13 Heart of the Grove: now and then a map's Sacred Grove holds Oshabi's encounter instead of crops; a league's mod |
 | [idols](mods/idols/) | Legacy of Phrecia's Idols: items with map modifiers for every map you open, the 41 unique ones too; a league's mod |
 | [nessadevelopmenttabs](mods/nessadevelopmenttabs/) | Nessa sells Awakened and Exceptional Gems and Maps of every kind; a league's mod |
@@ -75,7 +75,8 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [prestige](mods/prestige/) | retire your exile with Navali in Prestige Rebirth, keep waypoints and Atlas progress, and earn a permanent bonus or league gold |
 | [crucible](mods/crucible/) | Crucible (3.21) league: in-zone Crucible Forges, branching weapon/shield passive trees, Magmatic Ore, sell-bonus vendor rewards, Geodes/Remnants, and Forge of the Titans tree combining; a league's mod |
 | [loottools](mods/loottools/) | filter-aware Loot Magnet (`Alt+M`), AoE Pickup (`Alt+G`), atomic Ground Loot Merger (`Alt+R` + optional auto-merge), and quick Item Filter reload (`Alt+F`) with optional LECE HUD/keybinds and `/loottools` chat fallback |
-| [stashqol](mods/stashqol/) | Stash & inventory QoL: Deposit All, Vendor All, 12×5 Inventory Sort, Map 3→1 Upgrade, Blight Oil Cascade, Regex Item Roller, `Ctrl+Shift+RMB` Bulk Stack Use, PoB Passive Auto-Apply, and custom stash affinities (with optional LECE native UI and `/stashqol` fallback) |
+| [stashqol](mods/stashqol/) | Stash & inventory QoL: Deposit All, Vendor All, 12Ã—5 Inventory Sort, Map 3â†’1 Upgrade, Blight Oil Cascade, Regex Item Roller, `Ctrl+Shift+RMB` Bulk Stack Use, PoB Passive Auto-Apply, and custom stash affinities (with optional LECE native UI and `/stashqol` fallback) |
+| [deathrecap](mods/deathrecap/) | Path of Exile 2–style Death Summary panel (with LECE) and /recap chat fallback: damage taken & mitigated by type with paired DoTs, numbered scrollable attackers, and all active ailments/debuffs; requires LocalExile #1861 |
 
 ## Contributing
 People and AI agents are both welcome. Start with [AGENTS.md](AGENTS.md): how a mod is laid out, the rules, and how to
