@@ -71,7 +71,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [deposit](mods/deposit/) | `/deposit` at your stash sends currency, fragments, cards, essences, gems and flasks to their special tabs in one go, with a keep list |
 | [currencyaura](mods/currencyaura/) | auto-loots currency near you like gold, with optional divination cards and scarabs, an adjustable radius and a never-pick-up list |
 | [thirdringslot](mods/thirdringslot/) | the third ring slot for every character, the stat The Unseen Hand grants, without the ascendancy |
-| [statecontrol](mods/statecontrol/) | testing and practice tools: save and load characters and the stash, fill, add and remove stash tabs, make level 100 characters; requires LocalExile #1170 and #1172 |
+| [statecontrol](mods/statecontrol/) | testing and practice tools under `/state`: named character/set/stash saves and undo, level and Pantheon setters, character rename, stash fill/organise/tab tools, and level 100 ascendancy characters; requires LocalExile 0.6.1-beta or later |
 | [prestige](mods/prestige/) | retire your exile with Navali in Prestige Rebirth, keep waypoints and Atlas progress, and earn a permanent bonus or league gold |
 | [crucible](mods/crucible/) | Crucible (3.21) league: in-zone Crucible Forges, branching weapon/shield passive trees, Magmatic Ore, sell-bonus vendor rewards, Geodes/Remnants, and Forge of the Titans tree combining; a league's mod |
 | [loottools](mods/loottools/) | filter-aware Loot Magnet (`Alt+M`), AoE Pickup (`Alt+G`), atomic Ground Loot Merger (`Alt+R` + optional auto-merge), and quick Item Filter reload (`Alt+F`) with optional LECE HUD/keybinds and `/loottools` chat fallback |
