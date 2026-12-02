@@ -18,6 +18,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
 
     // DeathRecapProtocol.Types order: Physical, Fire, Cold, Lightning, Chaos.
     static readonly DamageType[] Order = [DamageType.Physical, DamageType.Fire, DamageType.Cold, DamageType.Lightning, DamageType.Chaos];
+    static readonly uint BlindedStat = Stat.Of("blinded");
 
     internal readonly record struct Hit(
         double Now, uint AttackerId, string Attacker, int Damage, bool Lethal,
@@ -34,8 +35,11 @@ public sealed class DeathRecapMod : IMod, IDisposable
         public readonly object Gate = new();
         public readonly Queue<Hit> Hits = new();
         public readonly Queue<Tick> Ticks = new();
-        public DeathRecapDebuff[] Debuffs = []; // as of the lethal hit or latest throttled refresh
+        public DeathRecapDebuff[]? Debuffs;
         public double DebuffsAt = double.NegativeInfinity;
+        public double DotPaymentAt = double.NegativeInfinity;
+        public long DotPayment;
+        public (int Less, double Until) Blind;
     }
 
     readonly ConcurrentDictionary<Player, State> _states = new();
@@ -115,14 +119,11 @@ public sealed class DeathRecapMod : IMod, IDisposable
         }
 
         var state = _states.GetOrAdd(hit.Player, static _ => new State());
-        DeathRecapDebuff[]? debuffs = null;
-        if (hit.Player.PlayerLife == 0 || hit.Now - state.DebuffsAt >= DebuffRefreshSeconds)
-            debuffs = Debuffs(hit.Player, hit.Now);
         var entry = new Hit(hit.Now, hit.AttackerId, NameOf(hit.Attacker), hit.Damage, hit.Player.PlayerLife == 0,
             taken[0], taken[1], taken[2], taken[3], taken[4], mitigated[0], mitigated[1], mitigated[2], mitigated[3], mitigated[4]);
         lock (state.Gate)
         {
-            if (debuffs is not null) { state.Debuffs = debuffs; state.DebuffsAt = hit.Now; }
+            ObserveDebuffs(state, hit.Player, hit.Now, entry.Lethal);
             state.Hits.Enqueue(entry);
             Prune(state, hit.Now);
         }
@@ -134,15 +135,34 @@ public sealed class DeathRecapMod : IMod, IDisposable
         int index = TypeIndex(type);
         if (index < 0 || amount <= 0) return;
         var state = _states.GetOrAdd(player, static _ => new State());
-        DeathRecapDebuff[]? debuffs = null;
-        if (player.PlayerLife <= (uint)amount || now - state.DebuffsAt >= DebuffRefreshSeconds)
-            debuffs = Debuffs(player, now);
         lock (state.Gate)
         {
-            if (debuffs is not null) { state.Debuffs = debuffs; state.DebuffsAt = now; }
+            if (state.DotPaymentAt != now) { state.DotPaymentAt = now; state.DotPayment = 0; }
+            state.DotPayment += amount;
+            ObserveDebuffs(state, player, now, state.DotPayment >= player.PlayerLife);
             state.Ticks.Enqueue(new Tick(now, index, amount));
             Prune(state, now);
         }
+    }
+
+    static void ObserveDebuffs(State state, Player player, double now, bool canKill)
+    {
+        if (!canKill && now - state.DebuffsAt < DebuffRefreshSeconds) return;
+        // Death clears Blind in the life setter, before the hit event. A recent living sample retains its expiry.
+        if (player.PlayerLife > 0)
+        {
+            bool mayBeBlind = player.ResourceEffectsState is ResourceEffectsState effects && effects.PlayerBlind.NextEnd.HasValue
+                || Game.StatsPublishedByFrame(player) && Game.PlayerStat(player, BlindedStat) != 0;
+            state.Blind = mayBeBlind ? Game.PlayerBlindInfo(player) : default;
+        }
+        else if (now - state.DebuffsAt > DebuffRefreshSeconds) state.Blind = default;
+        state.DebuffsAt = now;
+        // The server clears these ailments before the death notification. Sample them when present. Ordinary
+        // debuffs can be read at death; a potentially lethal payment captures the whole set before cleanup.
+        bool hasAilments = player.ElementalAilments.HasEffects || !player.RuleAilments.Idle || !player.IncomingAilments.Idle
+            || Game.PlayerCorruptedBloodInfo(player, now).Stacks > 0 || Game.PlayerDecayInfo(player, now).Active;
+        state.Debuffs = canKill || hasAilments || state.Blind.Until > now
+            ? Debuffs(player, now, state.Blind, includePlayerDebuffs: canKill) : null;
     }
 
     static void Prune(State state, double now)
@@ -160,15 +180,21 @@ public sealed class DeathRecapMod : IMod, IDisposable
         DeathRecapDebuff[] debuffs;
         lock (state.Gate)
         {
-            double now = Game.AreaTime(player);
+            double now = player.LastLifeEndedAt ?? Game.AreaTime(player);
             Prune(state, now);
             hits = [.. state.Hits];
             ticks = [.. state.Ticks];
-            debuffs = now - state.DebuffsAt <= WindowSeconds ? state.Debuffs : [];
+            bool recent = now - state.DebuffsAt <= DebuffRefreshSeconds;
+            var active = Debuffs(player, now, recent ? state.Blind : default, includePlayerDebuffs: true);
+            debuffs = recent && state.Debuffs is { Length: > 0 } observed
+                ? [.. active.Concat(observed.Where(d => d.Kind != "Blinded" || state.Blind.Until > now))
+                    .DistinctBy(d => d.Kind is "Curse" or "Other" ? d.Name : d.Kind)] : active;
             state.Hits.Clear();
             state.Ticks.Clear();
-            state.Debuffs = [];
+            state.Debuffs = null;
             state.DebuffsAt = double.NegativeInfinity;
+            state.Blind = default;
+            state.DotPaymentAt = double.NegativeInfinity;
         }
         var recap = Build(hits, ticks, debuffs);
         _lastRecaps[Program.CharacterName(player)] = recap;
@@ -261,7 +287,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
     /// <summary>All active ailments and debuffs on the player: elemental ailments, alternate elemental ailments,
     /// damaging ailments/DoTs, Blind, and every active PlayerDebuff (Crushed, Maimed, Hindered, Withered, Exposures,
     /// Curses, Marks, Grounds, and boss/hazard debuffs).</summary>
-    static DeathRecapDebuff[] Debuffs(Player player, double now)
+    static DeathRecapDebuff[] Debuffs(Player player, double now, (int Less, double Until) blind, bool includePlayerDebuffs)
     {
         var c = CultureInfo.InvariantCulture;
         List<DeathRecapDebuff>? list = null;
@@ -321,8 +347,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
                 string.Create(c, $"{Math.Max(0, decay.Until - now):0.0}s remaining")]));
 
         // 4. Blind
-        var blind = Game.PlayerBlindInfo(player);
-        if (blind.Less > 0)
+        if (blind.Less > 0 && blind.Until > now)
         {
             var lines = new List<string>(2) { string.Create(c, $"{blind.Less}% less Accuracy & Evasion") };
             if (double.IsFinite(blind.Until) && blind.Until > now)
@@ -332,6 +357,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
 
         // 5. All PlayerDebuffs (Crushed, Maimed, Hindered, Withered, Intimidated, Unnerved, Covered in Ash/Frost,
         //    Exposures, Curses/Marks/Silence, Marked for Death, Grounds, and boss/hazard debuffs).
+        if (!includePlayerDebuffs) return list is null ? [] : [.. list];
         var activeDebuffs = Game.ActivePlayerDebuffs(player, now);
         if (activeDebuffs.Count > 0)
         {
