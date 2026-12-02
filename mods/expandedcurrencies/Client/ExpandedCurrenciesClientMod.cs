@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text;
 using LocalExile.Client.Sdk;
 using LocalExile.Client.Sdk.Engine;
@@ -54,15 +52,6 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         int MaxStack,
         long Count);
 
-    [DllImport("user32.dll")]
-    static extern bool GetClientRect(nint hWnd, out Win32Rect rect);
-
-    [DllImport("user32.dll")]
-    static extern nint GetForegroundWindow();
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct Win32Rect { public int Left, Top, Right, Bottom; }
-
     IClientContext? _ctx;
     bool _unloading;
     bool _areaTransition;
@@ -95,12 +84,15 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     ILabel? _infoTitle;
     ILabel? _infoDesc;
     readonly ILabel?[] _cellCounts = new ILabel?[ExpPageSize];
+    readonly IUiControl?[] _cellControls = new IUiControl?[ExpPageSize];
+    readonly UiRect[] _cellRects = new UiRect[ExpPageSize];
     readonly DisplaySlot?[] _pageSlots = new DisplaySlot?[ExpPageSize];
     readonly string[] _renderedCounts = new string[ExpPageSize];
     string _layoutSig = "";
     nint _panelParentHandle;
     UiRect _gridRect;
-    float _mouseToVirtual = 1600f / 1080f;
+    bool _cellRectsValid;
+    int _rectSettleTicks;
     int _hoverCell = -1;
 
     volatile bool _showPanel;
@@ -372,7 +364,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         _sinceApply += dt;
         _sinceHeartbeat += dt;
-        bool needWork = _dirty || _renderDirty || _areaTransition || _settle > 0 || _uiFailed;
+        bool needWork = _dirty || _renderDirty || _areaTransition || _settle > 0 || _uiFailed || _rectSettleTicks > 0;
         if (!needWork)
         {
             if (_sinceHeartbeat < 1.5) return;
@@ -410,11 +402,15 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _infoTitle = null;
         _infoDesc = null;
         Array.Clear(_cellCounts);
+        Array.Clear(_cellControls);
+        Array.Clear(_cellRects);
         Array.Clear(_pageSlots);
         Array.Clear(_renderedCounts);
         _layoutSig = "";
         _panelParentHandle = 0;
         _gridRect = default;
+        _cellRectsValid = false;
+        _rectSettleTicks = 0;
         _hoverCell = -1;
         _panelFailed = false;
         _renderDirty = true;
@@ -520,6 +516,12 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             _renderDirty = false;
             RenderOrRebuildPanel(ScreenWidth(), stashRect);
         }
+
+        if (_panelWindow is { IsOpen: true })
+        {
+            if (_rectSettleTicks > 0) _rectSettleTicks--;
+            RefreshGridAndCellRects();
+        }
     }
 
     void SyncCurrencyTabButton(bool visible, IUiControl? stashPanel, UiRect stashRect, string label)
@@ -605,44 +607,78 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _ctx?.Logger.Warn($"expandedcurrencies: {reason}");
     }
 
-    // ---- Coordinate scaling & pure-C# mouse hit-testing (zero TooltipService / zero hover FPS hit) ----
+    // ---- Coordinate scaling & pure-C# mouse hit-testing (zero Win32 P/Invoke, zero TooltipService overhead) ----
 
     float ScreenWidth()
     {
         try
         {
-            nint hwnd = Process.GetCurrentProcess().MainWindowHandle;
-            if (hwnd == 0) hwnd = GetForegroundWindow();
-            if (hwnd != 0 && GetClientRect(hwnd, out var rc))
+            if (_ctx is { } ctx)
             {
-                int cw = rc.Right - rc.Left;
-                int ch = rc.Bottom - rc.Top;
-                if (cw >= 320 && ch >= 200)
-                    return 1600f * cw / ch;
+                var cam = ctx.Game.Camera.GetState();
+                if (cam.ViewportWidth >= 320f && cam.ViewportHeight >= 200f)
+                    return 1600f * cam.ViewportWidth / cam.ViewportHeight;
             }
         }
         catch (Exception) { }
         return 1600f * 16f / 9f;
     }
 
-    void RefreshMouseScale()
+    (float X, float Y) PixelsToUi(float x, float y)
     {
-        try
+        if (_ctx is { } ctx)
         {
-            nint hwnd = Process.GetCurrentProcess().MainWindowHandle;
-            if (hwnd == 0) hwnd = GetForegroundWindow();
-            if (hwnd != 0 && GetClientRect(hwnd, out var rc))
+            try
             {
-                int ch = rc.Bottom - rc.Top;
-                if (ch >= 200)
+                var cam = ctx.Game.Camera.GetState();
+                if (cam.TryScreenToUiPosition(x, y, out float ux, out float uy))
+                    return (ux, uy);
+                if (cam.ViewportHeight >= 200f)
                 {
-                    _mouseToVirtual = 1600f / ch;
-                    return;
+                    float s = 1600f / cam.ViewportHeight;
+                    return (x * s, y * s);
                 }
             }
+            catch (Exception) { }
+        }
+        return (x * (1600f / 1080f), y * (1600f / 1080f));
+    }
+
+    void RefreshGridAndCellRects()
+    {
+        if (_gridHost is null) return;
+        try
+        {
+            UiRect r = _gridHost.Rect;
+            if (r.Width <= 10f || r.Height <= 10f) return;
+
+            bool moved = !_cellRectsValid
+                || Math.Abs(r.X - _gridRect.X) > 0.5f
+                || Math.Abs(r.Y - _gridRect.Y) > 0.5f
+                || Math.Abs(r.Width - _gridRect.Width) > 0.5f
+                || Math.Abs(r.Height - _gridRect.Height) > 0.5f;
+
+            _gridRect = r;
+            if (!moved) return;
+
+            int validCells = 0;
+            for (int i = 0; i < ExpPageSize; i++)
+            {
+                if (_cellControls[i] is { NativeHandle: not 0 } cc)
+                {
+                    UiRect cr = cc.Rect;
+                    if (cr.Width > 10f && cr.Height > 10f)
+                    {
+                        _cellRects[i] = cr;
+                        validCells++;
+                        continue;
+                    }
+                }
+                _cellRects[i] = default;
+            }
+            _cellRectsValid = validCells > 0;
         }
         catch (Exception) { }
-        _mouseToVirtual = 1600f / 1080f;
     }
 
     int HitTestCell(float mouseX, float mouseY)
@@ -650,9 +686,20 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         UiRect r = _gridRect;
         if (r.Width <= 10f || r.Height <= 10f) return -1;
 
-        float mx = mouseX * _mouseToVirtual;
-        float my = mouseY * _mouseToVirtual;
+        var (mx, my) = PixelsToUi(mouseX, mouseY);
         if (mx < r.X || my < r.Y || mx >= r.X + r.Width || my >= r.Y + r.Height) return -1;
+
+        if (_cellRectsValid)
+        {
+            for (int i = 0; i < ExpPageSize; i++)
+            {
+                if (_pageSlots[i] is null) continue;
+                UiRect cr = _cellRects[i];
+                if (cr.Width > 10f && mx >= cr.X && my >= cr.Y && mx < cr.X + cr.Width && my < cr.Y + cr.Height)
+                    return i;
+            }
+            return -1;
+        }
 
         float vx = (mx - r.X) * (GridHostW / r.Width);
         float vy = (my - r.Y) * (GridHostH / r.Height);
@@ -1102,8 +1149,11 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _hoverCell = -1;
         Array.Clear(_pageSlots);
         Array.Clear(_cellCounts);
+        Array.Clear(_cellControls);
+        Array.Clear(_cellRects);
         Array.Clear(_renderedCounts);
-        RefreshMouseScale();
+        _cellRectsValid = false;
+        _rectSettleTicks = 4;
 
         w.Closed += () =>
         {
@@ -1209,6 +1259,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         for (int i = 0; i < pageList.Count; i++)
         {
             _pageSlots[i] = pageList[i];
+            _cellControls[i] = w.Find($"cell_{i}");
             _cellCounts[i] = w.Find<ILabel>($"cnt_{i}");
             _renderedCounts[i] = FormatCount(pageList[i].Count);
         }
@@ -1221,17 +1272,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             try { w.SetPosition(x, y); } catch (Exception) { }
         }
 
-        if (_gridHost is not null)
-        {
-            try
-            {
-                UiRect r = _gridHost.Rect;
-                if (r.Width > 10f && r.Height > 10f)
-                    _gridRect = r;
-            }
-            catch (Exception) { }
-        }
-
+        RefreshGridAndCellRects();
         return true;
     }
 }
