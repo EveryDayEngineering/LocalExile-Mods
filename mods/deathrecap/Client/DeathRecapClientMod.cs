@@ -550,7 +550,7 @@ public sealed class DeathRecapClientMod : IClientMod
         var c = CultureInfo.InvariantCulture;
         var r = _recap;
         Set(_subtitle, r is null ? "No death recorded yet"
-            : r.TotalDamage == 0 ? "No damage recorded in your last 10 seconds"
+            : r.TotalDamage == 0 && r.Hits == 0 ? "No damage recorded in your last 10 seconds"
             : string.Create(c, $"Taken {r.TotalDamage:N0} damage in {r.Seconds:0.0} seconds"));
 
         // As PoE2's bars: one scale for every type (the largest taken + mitigated), solid taken then dim mitigated.
