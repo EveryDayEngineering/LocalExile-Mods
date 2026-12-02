@@ -70,6 +70,7 @@ internal sealed class NativeBridgeProtocol
         using (var w = new Utf8JsonWriter(buffer))
         {
             w.WriteStartObject();
+            w.WriteBoolean("openPanel", recap.OpenPanel);
             w.WriteNumber("totalDamage", recap.TotalDamage);
             w.WriteNumber("seconds", Math.Round(recap.Seconds, 2));
             w.WriteNumber("hits", recap.Hits);

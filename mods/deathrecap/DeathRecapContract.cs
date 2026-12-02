@@ -37,7 +37,8 @@ public sealed record DeathRecapNotification(
     IReadOnlyList<DeathRecapType> Types,
     IReadOnlyList<DeathRecapAttacker> Attackers,
     string KillingBlow,
-    IReadOnlyList<DeathRecapDebuff> Debuffs);
+    IReadOnlyList<DeathRecapDebuff> Debuffs,
+    bool OpenPanel = false);
 
 /// <summary>An ailment the player had at the last hit: its <see cref="Kind"/> (an icon key: Ignited, Chilled, Frozen,
 /// Shocked, Bleeding, Poisoned), a display name, and the tooltip's lines (damage, stacks, time left).</summary>

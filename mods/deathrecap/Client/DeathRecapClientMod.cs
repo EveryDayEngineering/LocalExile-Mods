@@ -225,7 +225,8 @@ public sealed class DeathRecapClientMod : IClientMod
             _recap = recap;
             _attackerScroll = 0;
             _debuffScroll = 0;
-            Render(); // opened only from the death-screen button or Alt+D
+            if (recap.OpenPanel && !IsOpen) Open();
+            else Render();
         })));
         game.Lifecycle.AreaLeft += OnAreaLeft;
         game.Lifecycle.Disconnected += OnDisconnected;

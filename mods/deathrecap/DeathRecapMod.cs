@@ -70,7 +70,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
             var last = StateOf(player) is { } s ? s.Last : null;
             foreach (string line in last is null ? ["No death recorded yet this session."] : Describe(last))
                 await player.Commands!.Reply(line);
-            if (last is not null && _bridge.IsPluginReady(player)) await _bridge.SendRecapAsync(player, last);
+            if (last is not null && _bridge.IsPluginReady(player)) await _bridge.SendRecapAsync(player, last with { OpenPanel = true });
         }));
     }
 
