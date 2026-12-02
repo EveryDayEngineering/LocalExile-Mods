@@ -23,7 +23,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
     static readonly DamageType[] Order = [DamageType.Physical, DamageType.Fire, DamageType.Cold, DamageType.Lightning, DamageType.Chaos];
 
     internal readonly record struct Hit(
-        double Now, uint AttackerId, string Attacker, int Damage,
+        double Now, uint AttackerId, string Attacker, int Damage, bool Lethal,
         int T0, int T1, int T2, int T3, int T4,
         int M0, int M1, int M2, int M3, int M4)
     {
@@ -122,7 +122,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
         DeathRecapDebuff[]? debuffs = null;
         if (hit.Player.PlayerLife == 0 || hit.Now - state.DebuffsAt >= DebuffRefreshSeconds)
             debuffs = Debuffs(hit.Player, hit.Now);
-        var entry = new Hit(hit.Now, hit.AttackerId, NameOf(hit.Attacker), hit.Damage,
+        var entry = new Hit(hit.Now, hit.AttackerId, NameOf(hit.Attacker), hit.Damage, hit.Player.PlayerLife == 0,
             taken[0], taken[1], taken[2], taken[3], taken[4], mitigated[0], mitigated[1], mitigated[2], mitigated[3], mitigated[4]);
         lock (state.Gate)
         {
@@ -295,9 +295,10 @@ public sealed class DeathRecapMod : IMod, IDisposable
         double lastHitAt = hits.Count > 0 ? hits[^1].Now : double.MinValue;
         string killing;
         double end;
-        if (ticks.Count > 0 && lastTick.Now > lastHitAt)
+        if (ticks.Count > 0 && (hits.Count == 0 || !hits[^1].Lethal && lastTick.Now >= lastHitAt))
         {
-            killing = string.Create(c, $"Killing blow: {lastTick.Source}, {lastTick.Amount:N0} ({DeathRecapProtocol.Types[lastTick.Type]} over time)");
+            // Over-time callbacks precede the shared resource payment. They cannot identify a lethal contributor.
+            killing = string.Create(c, $"Killing blow not recorded. Last damage over time: {lastTick.Amount:N0} {DeathRecapProtocol.Types[lastTick.Type]}");
             end = lastTick.Now;
         }
         else
@@ -309,7 +310,9 @@ public sealed class DeathRecapMod : IMod, IDisposable
                 int v = last.TakenAt(i);
                 if (v > topVal) { topVal = v; top = i; }
             }
-            killing = string.Create(c, $"Killing blow: {last.Attacker}, {last.Damage:N0} ({DeathRecapProtocol.Types[top]})");
+            string label = last.Lethal ? "Killing blow" : "Killing blow not recorded. Last hit";
+            string type = topVal > 0 ? $" ({DeathRecapProtocol.Types[top]})" : "";
+            killing = string.Create(c, $"{label}: {last.Attacker}, {last.Damage:N0}{type}");
             end = last.Now;
         }
         return new(totalDamage, end - first, hits.Count, types, attackers, killing, paired);
