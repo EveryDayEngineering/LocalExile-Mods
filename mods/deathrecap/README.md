@@ -30,5 +30,5 @@ When you die, Death Recap records the last 10 seconds of incoming monster hits, 
 
 ## Requirements
 
-- **LocalExile:** Requires [LocalExile/LocalExile#1861](https://github.com/LocalExile/LocalExile/pull/1861) (`GameEvents.MonsterHitTaken`, `GameEvents.PlayerDamageOverTime`, and active player debuff read-only queries).
+- **LocalExile:** Uses the `MonsterHitTaken`, `PlayerDamageOverTime`, and active player debuff hooks merged in [LocalExile/LocalExile#1861](https://github.com/LocalExile/LocalExile/pull/1861) (`GameEvents.MonsterHitTaken`, `GameEvents.PlayerDamageOverTime`, and active player debuff read-only queries).
 - **LECE (optional):** Client SDK `>= 1.2.3 < 2.0.0` on 3.29.3c / 3.29.3d for the native HUD panel; without LECE, `/recap` works in chat.

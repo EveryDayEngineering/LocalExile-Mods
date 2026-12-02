@@ -1,7 +1,7 @@
 {
   "id": "deathrecap",
   "name": "Death Recap",
-  "description": "A Path of Exile 2 style Death Summary for PoE1: after you die, see how much damage you took and how fast, each damage type taken and mitigated, which monsters hit you and the killing blow. Alt+D toggles the panel (LECE); /recap prints it in chat. Needs a LocalExile server with the MonsterHitTaken event.",
+  "description": "A Path of Exile 2 style Death Summary for PoE1: after you die, see how much damage you took and how fast, each damage type taken and mitigated with paired DoTs, numbered scrollable attackers, active ailments and debuffs, and the killing blow. Alt+D toggles the panel (LECE); /recap prints it in chat.",
   "author": "shefskii",
   "version": "1.0.0",
   "compatibleClientVersions": [
