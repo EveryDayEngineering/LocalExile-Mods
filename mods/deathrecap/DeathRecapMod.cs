@@ -204,7 +204,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
             await chat.Reply(recap.TotalDamage == 0 && recap.Hits == 0
                 ? "Death Recap: no damage recorded in your last 10 seconds."
                 : string.Create(CultureInfo.InvariantCulture,
-                    $"Death Recap: took {recap.TotalDamage:N0} damage in {recap.Seconds:0.0} seconds from {recap.Hits} hits and damage over time. {recap.KillingBlow}. /recap for details."));
+                    $"Death Recap: took {recap.TotalDamage:N0} damage in {recap.Seconds:0.0} seconds from {recap.Hits} hit{(recap.Hits == 1 ? "" : "s")} and damage over time. {recap.KillingBlow}. /recap for details."));
     }
 
     sealed class AttackerAcc(string name)
@@ -558,11 +558,11 @@ public sealed class DeathRecapMod : IMod, IDisposable
     internal static IEnumerable<string> Describe(DeathRecapNotification r)
     {
         var c = CultureInfo.InvariantCulture;
-        yield return string.Create(c, $"Death Summary: taken {r.TotalDamage:N0} damage in {r.Seconds:0.0} seconds ({r.Hits} hits)");
+        yield return string.Create(c, $"Death Summary: taken {r.TotalDamage:N0} damage in {r.Seconds:0.0} seconds ({r.Hits} hit{(r.Hits == 1 ? "" : "s")})");
         if (r.TotalDamage == 0 && r.Hits == 0) { yield return "No damage recorded in the last 10 seconds."; yield break; }
         yield return "Damage taken: " + string.Join(", ", r.Types.Where(t => t.Taken > 0 || t.Mitigated > 0).Select(t =>
             string.Create(c, $"{t.Type} {t.Taken:N0} ({t.Mitigated:N0} mitigated{(t.OverTime > 0 ? $", {t.OverTime:N0} over time" : "")})")));
-        foreach (var a in r.Attackers.Take(DeathRecapProtocol.AttackerRows))
+        foreach (var a in r.Attackers)
             yield return string.Create(c, $"  {a.Name}: {a.Damage:N0} in {a.Hits} hit{(a.Hits == 1 ? "" : "s")} ({Pct(a.Damage, r.TotalDamage)}%)");
         foreach (var d in r.Debuffs) yield return $"  {d.Name}: {string.Join(", ", d.Lines)}";
         yield return r.KillingBlow;
