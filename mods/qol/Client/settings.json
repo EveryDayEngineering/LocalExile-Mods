@@ -71,7 +71,7 @@
     },
     "stashGap": 6,
     "origin": "centre",
-    "logPlaces": true,
+    "logPlaces": false,
     "screenAspect": 0
   },
   "messagesAsToasts": true,

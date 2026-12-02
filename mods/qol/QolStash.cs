@@ -136,6 +136,14 @@ public sealed partial class QolMod
                 where["Chart Locker"] = where.GetValueOrDefault("Chart Locker") + 1;
                 continue;
             }
+            // Optional soft hand-off to the standalone Expanded Currencies mod when installed (no hard dependency).
+            if (AppDomain.CurrentDomain.GetData("localexile.expandedcurrencies.tryDeposit") is Func<Player, InventoryItem, Task<bool>> depositExpanded
+                && await depositExpanded(player, it))
+            {
+                moved++;
+                where["Expanded Currencies"] = where.GetValueOrDefault("Expanded Currencies") + 1;
+                continue;
+            }
             var affinities = AffinitiesOf(stash, type.Hash);
             bool isMap = MapTier(stash, type.Hash) is not null;
             // Special tabs first (currency, fragments, essences, maps, uniques ...), then a tab given the item's affinity,

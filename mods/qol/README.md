@@ -1,7 +1,7 @@
 # Quality of Life
 
 > **Needs:** LocalExile 0.7.1-beta or newer.  
-> **Works with:** Live Economy (for pickup price popups) and State Control (`/state organise_stash` creates tabs named for Deposit All).  
+> **Works with:** Live Economy (for pickup price popups), State Control (`/state organise_stash` creates tabs named for Deposit All), and Expanded Currencies (Deposit All automatically routes registered currencies there when installed).  
 > **In-game UI:** Includes an optional LECE client mod (`Client/`, `qol.Client.dll`, `LocalExile.Client.Sdk >=1.3.0 <2.0.0`). With LECE enabled, Waypoint installs it into `Client\Mods\qol`. Without LECE, a Windows overlay (`overlay/`) provides buttons and hotkeys, and every action also works via `/qol` chat commands.
 
 ## Actions & Commands

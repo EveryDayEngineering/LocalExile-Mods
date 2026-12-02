@@ -18,7 +18,8 @@
     <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\</NativeModsRoot>
     <NativeModsDir Condition="'$(NativeModsRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NativeModsRoot)'))</NativeModsDir>
     <_SdkProjectPath Condition="'$(NativeModsDir)' != ''">$(NativeModsDir)src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj</_SdkProjectPath>
-    <_SdkDllPath Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll')">$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll</_SdkDllPath>
+    <_SdkDllPath Condition="'$(LocalExileRoot)' != '' and Exists('$([MSBuild]::EnsureTrailingSlash(&quot;$(LocalExileRoot)&quot;))Client\nativemods-host\LocalExile.Client.Sdk.dll')">$([MSBuild]::EnsureTrailingSlash('$(LocalExileRoot)'))Client\nativemods-host\LocalExile.Client.Sdk.dll</_SdkDllPath>
+    <_SdkDllPath Condition="'$(_SdkDllPath)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll')">$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll</_SdkDllPath>
     <_Sdk Condition="'$(ClientSdkFeed)' != ''">package</_Sdk>
     <_Sdk Condition="'$(_SdkProjectPath)' != '' and Exists('$(_SdkProjectPath)')">project</_Sdk>
     <_Sdk Condition="'$(_Sdk)' == '' and '$(_SdkDllPath)' != ''">dll</_Sdk>

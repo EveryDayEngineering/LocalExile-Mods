@@ -22,9 +22,12 @@ public sealed class QolClientMod : IClientMod
     HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(2) };
     CancellationTokenSource? _stop;
     volatile string _stateJson = "";
+    string _parsedJson = "";
+    State _parsedState = State.None;
     volatile bool _wantGems, _wantCrafts;
+    volatile bool _dirty = true;
     bool _hidden, _unloading;
-    double _sinceApply;
+    double _sinceApply, _sinceHeartbeat;
 
     /// <summary>One button: either a HUD window (placed in 1600-high screen coordinates) or a child window attached
     /// directly inside its owning panel (Stash or Inventory) so it renders on top of that panel.</summary>
@@ -125,6 +128,8 @@ public sealed class QolClientMod : IClientMod
         }
 
         game.Frame += OnFrame;
+        game.Screens.ScreenChanged += OnScreenChanged;
+        game.Screens.ActiveStashTabChanged += OnActiveStashTabChanged;
         game.Lifecycle.AreaLeft += OnAreaLeft;
         game.Lifecycle.AreaEntered += OnAreaEntered;
         _stop = new CancellationTokenSource();
@@ -132,6 +137,9 @@ public sealed class QolClientMod : IClientMod
         _ = Task.Run(() => Poll(stop));
         context.Logger.Info($"qol in-game panels: asking 127.0.0.1:{_s.Port}");
     }
+
+    void OnScreenChanged(ScreenChangedEventArgs _) => _dirty = true;
+    void OnActiveStashTabChanged(ActiveStashTabChangedEventArgs _) => _dirty = true;
 
     public void Unload()
     {
@@ -143,6 +151,8 @@ public sealed class QolClientMod : IClientMod
         if (_ctx is { } ctx)
         {
             ctx.Game.Frame -= OnFrame;
+            ctx.Game.Screens.ScreenChanged -= OnScreenChanged;
+            ctx.Game.Screens.ActiveStashTabChanged -= OnActiveStashTabChanged;
             ctx.Game.Lifecycle.AreaLeft -= OnAreaLeft;
             ctx.Game.Lifecycle.AreaEntered -= OnAreaEntered;
         }
@@ -206,30 +216,33 @@ public sealed class QolClientMod : IClientMod
     /// <summary>Shows or hides a button; its window is made the first time it shows. Every button attaches directly
     /// inside a live game panel (Hud, Stash, or Inventory) via CreateWindowInto so we never call Ui.Load on a freed
     /// loading-screen root.</summary>
-    void Show(Btn? b, bool visible, float screenWidth, float dx = 0, string? text = null)
+    void Show(Btn? b, bool visible, float screenWidth, IUiControl hud, IUiControl? stashPanel, UiRect stashRect,
+        IUiControl? invPanel, UiRect invRect, float dx = 0, string? text = null)
     {
         if (b is null) return;
-        ShowInPanel(b, visible, screenWidth, dx, text);
+        IUiControl? panel = b.Panel switch
+        {
+            GamePanel.Hud => hud,
+            GamePanel.Stash => stashPanel,
+            GamePanel.Inventory => invPanel,
+            _ => null,
+        };
+        UiRect panelRect = b.Panel switch
+        {
+            GamePanel.Stash => stashRect,
+            GamePanel.Inventory => invRect,
+            _ => default,
+        };
+        ShowInPanel(b, visible, screenWidth, panel, panelRect, dx, text);
     }
 
-    void ShowInPanel(Btn b, bool visible, float screenWidth, float dx, string? text)
+    void ShowInPanel(Btn b, bool visible, float screenWidth, IUiControl? panel, UiRect panelRect, float dx, string? text)
     {
         // One native UI creation failure means the game's UI loader is unsafe in this area; stop all button creation
         // until the next area transition so we never cascade into a client crash.
         if (_buttonsFailed) return;
 
-        IUiControl? hud = null;
-        IUiControl? panel = null;
-        try
-        {
-            hud = _ctx!.Game.Screens.GetPanelControl(GamePanel.Hud);
-            panel = b.Panel == GamePanel.Hud ? hud : _ctx.Game.Screens.GetPanelControl(b.Panel);
-        }
-        catch (Exception) { }
-
-        // Require the live in-game HUD to be fully initialized (never attach during loading screens or teardown).
-        if (hud is null || hud.NativeHandle == 0 || hud.Rect.Width <= 100f || hud.Rect.Height <= 100f
-            || panel is null || panel.NativeHandle == 0)
+        if (panel is null || panel.NativeHandle == 0)
         {
             if (!visible && b.Window is { IsOpen: true } w && w.Visible)
                 try { w.Visible = false; } catch (Exception) { }
@@ -248,7 +261,7 @@ public sealed class QolClientMod : IClientMod
 
         if (b.Window is not { IsOpen: true })
         {
-            if (!visible || (b.Panel != GamePanel.Hud && !panel.Visible) || panel.Rect.Width <= 100f || panel.Rect.Height <= 100f) return;
+            if (!visible || (b.Panel != GamePanel.Hud && (!panel.Visible || panelRect.Width <= 100f || panelRect.Height <= 100f))) return;
             if (b.Failed) return;
             try
             {
@@ -288,8 +301,8 @@ public sealed class QolClientMod : IClientMod
         {
             // GamePanel.Hud centres children relative to the full 1600-high screen width (2844.4 at 16:9),
             // even though hud.Rect.Width reports the 16:10 reference box (2560).
-            float panelW = b.Panel == GamePanel.Hud ? screenWidth : (panel.Rect.Width > 100f ? panel.Rect.Width : 986f);
-            float panelH = b.Panel == GamePanel.Hud ? 1600f : (panel.Rect.Height > 100f ? panel.Rect.Height : 1600f);
+            float panelW = b.Panel == GamePanel.Hud ? screenWidth : (panelRect.Width > 100f ? panelRect.Width : 986f);
+            float panelH = b.Panel == GamePanel.Hud ? 1600f : (panelRect.Height > 100f ? panelRect.Height : 1600f);
             float x = (b.Place.X < 0 ? panelW + b.Place.X : b.Place.X) + dx;
             float y = b.Place.Y;
             // A panel child Frame's SetPosition is measured from the centre of its parent panel:
@@ -347,8 +360,8 @@ public sealed class QolClientMod : IClientMod
 
     void Key(string action)
     {
-        if (action == "hide") { _hidden = !_hidden; return; }
-        if (action == "gems") { _showGems = !_showGems; _wantGems = _showGems; _gemPage = 0; return; }
+        if (action == "hide") { _hidden = !_hidden; _dirty = true; return; }
+        if (action == "gems") { _showGems = !_showGems; _wantGems = _showGems; _gemPage = 0; _dirty = true; return; }
         Do(action);
     }
 
@@ -481,18 +494,24 @@ public sealed class QolClientMod : IClientMod
         while (!stop.IsCancellationRequested)
         {
             string query = "panels=1&" + (_wantGems ? "gems=1&" : "") + (_wantCrafts ? "crafts=1" : "");
-            try { _stateJson = await _http.GetStringAsync($"http://127.0.0.1:{_s.Port}/state?{query}", stop); }
+            string next;
+            try { next = await _http.GetStringAsync($"http://127.0.0.1:{_s.Port}/state?{query}", stop); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-            catch (Exception) { _stateJson = ""; }
-            try { await Task.Delay(_stateJson.Length == 0 ? 1500 : Math.Max(50, _s.PollMilliseconds), stop); }
+            catch (Exception) { next = ""; }
+            if (!string.Equals(_stateJson, next, StringComparison.Ordinal))
+            {
+                _stateJson = next;
+                _dirty = true;
+            }
+            try { await Task.Delay(next.Length == 0 ? 1500 : Math.Max(100, _s.PollMilliseconds), stop); }
             catch (OperationCanceledException) { return; }
         }
     }
 
-    // ---- applied on the game thread, ten times a second ----
+    // ---- event-driven on the game thread (no 10x/sec polling when idle) ----
 
-    void OnAreaLeft(string area) => _areaTransition = true;
-    void OnAreaEntered(AreaEventArgs area) => _areaTransition = true;
+    void OnAreaLeft(string area) { _areaTransition = true; _dirty = true; }
+    void OnAreaEntered(AreaEventArgs area) { _areaTransition = true; _dirty = true; }
 
     /// <summary>Drops every window this mod made (without closing them: the game has freed them already), so each is
     /// made again under the game's new interface the next time it shows.</summary>
@@ -522,8 +541,19 @@ public sealed class QolClientMod : IClientMod
     {
         if (_unloading || _ctx is null) return;
         _sinceApply += dt;
-        if (_sinceApply < 0.1) return;
+        _sinceHeartbeat += dt;
+        bool needWork = _dirty || _areaTransition || _settle > 0 || _buttonsFailed || _priceRetryTicks > 0;
+        if (!needWork)
+        {
+            // Calm 1.5s fallback resync when completely idle (zero per-frame native calls).
+            if (_sinceHeartbeat < 1.5) return;
+        }
+        else if (_sinceApply < 0.08)
+        {
+            return;
+        }
         _sinceApply = 0;
+        _sinceHeartbeat = 0;
         try { Apply(); }
         catch (Exception e) { _ctx.Logger.Warn("qol: " + e.Message); }
     }
@@ -531,6 +561,7 @@ public sealed class QolClientMod : IClientMod
     void Apply()
     {
         var ctx = _ctx!;
+        _dirty = false;
         if (_areaTransition)
         {
             _areaTransition = false;
@@ -542,8 +573,14 @@ public sealed class QolClientMod : IClientMod
             return;
         }
         IUiControl? hud = null;
-        try { hud = ctx.Game.Screens.GetPanelControl(GamePanel.Hud); } catch (Exception) { }
-        if (hud is null || hud.NativeHandle == 0 || hud.Rect.Width <= 100f || hud.Rect.Height <= 100f)
+        UiRect hudRect = default;
+        try
+        {
+            hud = ctx.Game.Screens.GetPanelControl(GamePanel.Hud);
+            if (hud is not null && hud.NativeHandle != 0) hudRect = hud.Rect;
+        }
+        catch (Exception) { }
+        if (hud is null || hud.NativeHandle == 0 || hudRect.Width <= 100f || hudRect.Height <= 100f)
         {
             _settle = Math.Max(_settle, 15);
             return;
@@ -558,7 +595,13 @@ public sealed class QolClientMod : IClientMod
             _buttonsFailed = false;
             foreach (Btn b in _buttons) b.Failed = false;
         }
-        State st = State.Parse(_stateJson);
+        string raw = _stateJson;
+        if (!ReferenceEquals(raw, _parsedJson) && !string.Equals(raw, _parsedJson, StringComparison.Ordinal))
+        {
+            _parsedJson = raw;
+            _parsedState = State.Parse(raw);
+        }
+        State st = _parsedState;
         SyncPortalKeybind(ctx, st);
         bool show = st.Connected && !_hidden && ctx.Game.Screens.IsInGame;
         float sw = ScreenWidth();
@@ -575,14 +618,40 @@ public sealed class QolClientMod : IClientMod
             ? activeTab.Type == StashTabType.Map
             : st.TabType == "MapStash";
         bool inventory = show && (stash || ctx.Game.Screens.IsPanelOpen(GamePanel.Inventory) || _s.Buttons.InventorySortAlways);
-        Show(_loot, show, sw);
-        Show(_prices, show, sw, 0, st.Prices ? "Prices: on" : "Prices: off");
-        Show(_invSort, inventory, sw);
+
+        // Fetch Stash / Inventory panels ONCE per Apply (instead of per-button).
+        IUiControl? stashPanel = null;
+        UiRect stashRect = default;
+        if (stash || _deposit?.Window is { IsOpen: true } || _sortTab?.Window is { IsOpen: true }
+            || _vendor?.Window is { IsOpen: true } || _maps?.Window is { IsOpen: true })
+        {
+            try
+            {
+                stashPanel = ctx.Game.Screens.GetPanelControl(GamePanel.Stash);
+                if (stashPanel is not null && stashPanel.NativeHandle != 0) stashRect = stashPanel.Rect;
+            }
+            catch (Exception) { }
+        }
+        IUiControl? invPanel = null;
+        UiRect invRect = default;
+        if (inventory || _invSort?.Window is { IsOpen: true })
+        {
+            try
+            {
+                invPanel = ctx.Game.Screens.GetPanelControl(GamePanel.Inventory);
+                if (invPanel is not null && invPanel.NativeHandle != 0) invRect = invPanel.Rect;
+            }
+            catch (Exception) { }
+        }
+
+        Show(_loot, show, sw, hud, stashPanel, stashRect, invPanel, invRect);
+        Show(_prices, show, sw, hud, stashPanel, stashRect, invPanel, invRect, 0, st.Prices ? "Prices: on" : "Prices: off");
+        Show(_invSort, inventory, sw, hud, stashPanel, stashRect, invPanel, invRect);
         // The stash row: the buttons that fit the tab shown, one after the other from the first one's place.
         float dx = 0, gap = _s.Buttons.StashGap;
         void Row(Btn? b, bool on, string? text = null)
         {
-            Show(b, on, sw, b is not null && b.Place.InRow ? dx : 0, text);
+            Show(b, on, sw, hud, stashPanel, stashRect, invPanel, invRect, b is not null && b.Place.InRow ? dx : 0, text);
             if (on && b is { Failed: false } && b.Place.InRow) dx += b.Place.Width + gap;
         }
         Row(_deposit, stash);
@@ -628,6 +697,7 @@ public sealed class QolClientMod : IClientMod
             {
                 try { w.Close(); } catch (Exception) { }
                 _buttonsFailed = true;
+                _tries = 2;
                 _ctx.Logger.Warn($"qol: the game did not create {windowIdPrefix} (stopping UI creation until HUD rebuild)");
                 return null;
             }
@@ -637,6 +707,7 @@ public sealed class QolClientMod : IClientMod
         catch (Exception e)
         {
             _buttonsFailed = true;
+            _tries = 2;
             _ctx.Logger.Warn($"qol: {windowIdPrefix} failed: {e.Message}");
             return null;
         }
@@ -793,7 +864,7 @@ public sealed class QolClientMod : IClientMod
     sealed record State(bool Connected, bool Prices, bool FreePortalKey, string TabType, bool VendorArmed, string Message, string Pickups,
         string Toast, string ToastSound, int ToastId, string Gems, bool Harvest, string Crafts, bool OverlayFloats, string PickupStyle)
     {
-        static readonly State None = new(false, false, false, "", false, "", "", "", "", -1, "", false, "", false, "float");
+        public static readonly State None = new(false, false, false, "", false, "", "", "", "", -1, "", false, "", false, "float");
 
         public static State Parse(string json)
         {
@@ -841,7 +912,7 @@ public sealed class QolClientMod : IClientMod
         public float StashGap { get; set; } = 6;
         public string Origin { get; set; } = "centre";
         public float ScreenAspect { get; set; }
-        public bool LogPlaces { get; set; } = true;
+        public bool LogPlaces { get; set; } = false;
     }
 
     sealed class Settings
