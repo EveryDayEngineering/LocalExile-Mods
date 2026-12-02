@@ -15,6 +15,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 {
     const string ButtonUiPath = "Metadata/UI/Mods/ExpandedCurrencies/Button.ui";
     const string PanelUiPath = "Metadata/UI/Mods/ExpandedCurrencies/Panel.ui";
+    const string GridUiPath = "Metadata/UI/Mods/ExpandedCurrencies/Grid.ui";
     const string FallbackCurrencyIcon = "Art/2DItems/Currency/CurrencyRerollRare.dds";
 
     const int ExpCols = 8;
@@ -75,28 +76,35 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     string _btnText = "";
     string _btnUiTemplate = "";
 
-    // Pop-out Expanded Currencies panel state
+    // Pop-out Expanded Currencies panel state (static outer shell + dynamic 40-slot grid child)
     IUiWindow? _panelWindow;
+    IUiWindow? _gridWindow;
     IUiControl? _gridHost;
-    ITextBox? _searchBox;
+    IUiControl? _searchBoxControl;
+    ILabel? _searchLabel;
     ILabel? _summaryLabel;
     ILabel? _pageLabel;
     ILabel? _infoTitle;
     ILabel? _infoDesc;
+    IButton? _heldBtn;
+    readonly IButton?[] _catBtns = new IButton?[Categories.Length];
     readonly ILabel?[] _cellCounts = new ILabel?[ExpPageSize];
     readonly IUiControl?[] _cellControls = new IUiControl?[ExpPageSize];
     readonly UiRect[] _cellRects = new UiRect[ExpPageSize];
     readonly DisplaySlot?[] _pageSlots = new DisplaySlot?[ExpPageSize];
     readonly string[] _renderedCounts = new string[ExpPageSize];
+    int _pageSlotCount;
     string _layoutSig = "";
     nint _panelParentHandle;
     UiRect _gridRect;
+    UiRect _searchBoxRect;
     bool _cellRectsValid;
     int _rectSettleTicks;
     int _hoverCell = -1;
 
     volatile bool _showPanel;
     volatile bool _stashOpen;
+    bool _searchFocused;
     bool _heldOnly;
     int _categoryIndex;
     int _page;
@@ -139,6 +147,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             allowWhenTextInputFocused: false,
             suppressGameInput: false));
 
+        context.TrackDisposable(game.Input.OnKey(OnKey, priority: -100, allowWhenTextInputFocused: true));
         context.TrackDisposable(game.Input.OnMouse(OnMouse, priority: 20, allowWhenTextInputFocused: false));
 
         context.TrackDisposable(context.Net.On<ExpandedCatalogChunk>(
@@ -171,6 +180,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _unloading = true;
         _showPanel = false;
         _stashOpen = false;
+        _searchFocused = false;
         if (_ctx is { } ctx)
         {
             ctx.Game.Frame -= OnFrame;
@@ -209,6 +219,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _areaTransition = true;
         _showPanel = false;
         _stashOpen = false;
+        _searchFocused = false;
         _dirty = true;
     }
 
@@ -395,32 +406,57 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     void ForgetPanelRefs()
     {
         _panelWindow = null;
+        _gridWindow = null;
         _gridHost = null;
-        _searchBox = null;
+        _searchBoxControl = null;
+        _searchLabel = null;
         _summaryLabel = null;
         _pageLabel = null;
         _infoTitle = null;
         _infoDesc = null;
+        _heldBtn = null;
+        Array.Clear(_catBtns);
         Array.Clear(_cellCounts);
         Array.Clear(_cellControls);
         Array.Clear(_cellRects);
         Array.Clear(_pageSlots);
         Array.Clear(_renderedCounts);
+        _pageSlotCount = 0;
         _layoutSig = "";
         _panelParentHandle = 0;
         _gridRect = default;
+        _searchBoxRect = default;
         _cellRectsValid = false;
         _rectSettleTicks = 0;
         _hoverCell = -1;
+        _searchFocused = false;
         _panelFailed = false;
         _renderDirty = true;
     }
 
+    void CloseGrid()
+    {
+        var old = _gridWindow;
+        _gridWindow = null;
+        Array.Clear(_cellCounts);
+        Array.Clear(_cellControls);
+        Array.Clear(_cellRects);
+        Array.Clear(_pageSlots);
+        Array.Clear(_renderedCounts);
+        _pageSlotCount = 0;
+        _layoutSig = "";
+        _cellRectsValid = false;
+        _hoverCell = -1;
+        try { old?.Close(); } catch (Exception) { }
+    }
+
     void ClosePanel()
     {
-        var old = _panelWindow;
+        var oldGrid = _gridWindow;
+        var oldPanel = _panelWindow;
         ForgetPanelRefs();
-        try { old?.Close(); } catch (Exception) { }
+        try { oldGrid?.Close(); } catch (Exception) { }
+        try { oldPanel?.Close(); } catch (Exception) { }
     }
 
     void Apply()
@@ -497,13 +533,17 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         SyncCurrencyTabButton(currencyTab, stashPanel, stashRect, btnLabel);
 
         if (!stashPanelOpen)
+        {
             _showPanel = false;
+            _searchFocused = false;
+        }
 
         if (_panelWindow is { IsOpen: true } && _panelParentHandle != _hudHandle)
             ForgetPanelRefs();
 
         if (!_showPanel || !stashPanelOpen)
         {
+            _searchFocused = false;
             if (_panelWindow is { IsOpen: true })
                 ClosePanel();
             return;
@@ -511,7 +551,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         if (_panelFailed) return;
 
-        if (_renderDirty || _panelWindow is not { IsOpen: true })
+        if (_renderDirty || _panelWindow is not { IsOpen: true } || _gridWindow is not { IsOpen: true })
         {
             _renderDirty = false;
             RenderOrRebuildPanel(ScreenWidth(), stashRect);
@@ -519,8 +559,8 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         if (_panelWindow is { IsOpen: true })
         {
-            if (_rectSettleTicks > 0) _rectSettleTicks--;
             RefreshGridAndCellRects();
+            if (_rectSettleTicks > 0) _rectSettleTicks--;
         }
     }
 
@@ -646,13 +686,25 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
     void RefreshGridAndCellRects()
     {
+        if (_searchBoxControl is { NativeHandle: not 0 } sb)
+        {
+            try
+            {
+                UiRect sr = sb.Rect;
+                if (sr.Width > 10f && sr.Height > 10f)
+                    _searchBoxRect = sr;
+            }
+            catch (Exception) { }
+        }
+
         if (_gridHost is null) return;
         try
         {
             UiRect r = _gridHost.Rect;
             if (r.Width <= 10f || r.Height <= 10f) return;
 
-            bool moved = !_cellRectsValid
+            bool moved = _rectSettleTicks > 0
+                || (!_cellRectsValid && _pageSlotCount > 0)
                 || Math.Abs(r.X - _gridRect.X) > 0.5f
                 || Math.Abs(r.Y - _gridRect.Y) > 0.5f
                 || Math.Abs(r.Width - _gridRect.Width) > 0.5f
@@ -679,6 +731,214 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             _cellRectsValid = validCells > 0;
         }
         catch (Exception) { }
+    }
+
+    bool HitTestSearchBox(float mouseX, float mouseY)
+    {
+        if (_searchBoxControl is { NativeHandle: not 0 } sb)
+        {
+            try
+            {
+                UiRect sr = sb.Rect;
+                if (sr.Width > 10f && sr.Height > 10f)
+                    _searchBoxRect = sr;
+            }
+            catch (Exception) { }
+        }
+        UiRect r = _searchBoxRect;
+        if (r.Width <= 10f || r.Height <= 10f) return false;
+        var (mx, my) = PixelsToUi(mouseX, mouseY);
+        return mx >= r.X && my >= r.Y && mx < r.X + r.Width && my < r.Y + r.Height;
+    }
+
+    void UpdateSearchDisplay()
+    {
+        if (_searchLabel is null) return;
+        string text = _searchFocused
+            ? $"{_searchPending}|"
+            : string.IsNullOrEmpty(_searchPending)
+                ? "Click or Ctrl+F to search..."
+                : _searchPending;
+        if (_searchLabel.Text != text)
+            _searchLabel.Text = text;
+    }
+
+    void ScheduleSearchUpdate()
+    {
+        UpdateSearchDisplay();
+        _searchTimer = 0.14;
+        _searchDirty = true;
+    }
+
+    void CommitSearchNow()
+    {
+        _searchDirty = false;
+        if (!string.Equals(_search, _searchPending, StringComparison.Ordinal))
+        {
+            _search = _searchPending;
+            _page = 0;
+            _renderDirty = true;
+            _dirty = true;
+        }
+    }
+
+    static bool IsModifierVirtualKey(int vk) =>
+        vk is 0x10 or 0x11 or 0x12 or 0x14 or (>= 0xA0 and <= 0xA5);
+
+    static bool TryMapVirtualKeyToChar(int vk, bool shift, out char ch)
+    {
+        if (vk == 0x20) { ch = ' '; return true; }
+        if (vk is >= 0x41 and <= 0x5A)
+        {
+            ch = (char)(shift ? vk : vk + 32);
+            return true;
+        }
+        if (vk is >= 0x30 and <= 0x39)
+        {
+            if (!shift) { ch = (char)vk; return true; }
+            ch = (vk - 0x30) switch
+            {
+                0 => ')',
+                1 => '!',
+                2 => '@',
+                3 => '#',
+                4 => '$',
+                5 => '%',
+                6 => '^',
+                7 => '&',
+                8 => '*',
+                9 => '(',
+                _ => '\0',
+            };
+            return ch != '\0';
+        }
+        if (vk is >= 0x60 and <= 0x69) { ch = (char)('0' + (vk - 0x60)); return true; }
+        ch = vk switch
+        {
+            0x6B => '+',
+            0x6D => '-',
+            0x6E => '.',
+            0x6F => '/',
+            0xBA => shift ? ':' : ';',
+            0xBB => shift ? '+' : '=',
+            0xBC => shift ? '<' : ',',
+            0xBD => shift ? '_' : '-',
+            0xBE => shift ? '>' : '.',
+            0xBF => shift ? '?' : '/',
+            0xDE => shift ? '"' : '\'',
+            _ => '\0',
+        };
+        return ch != '\0';
+    }
+
+    void OnKey(KeyEventArgs e)
+    {
+        if (_unloading) return;
+
+        if (!_showPanel || !_stashOpen || _panelWindow is not { IsOpen: true })
+        {
+            _searchFocused = false;
+            return;
+        }
+
+        bool ctrl = (e.Modifiers & KeyModifiers.Control) != 0;
+        bool alt = (e.Modifiers & KeyModifiers.Alt) != 0;
+        bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
+
+        // Ctrl+F focuses our managed search bar whenever the panel is open (and PoE chat/text isn't focused).
+        if (!_searchFocused)
+        {
+            if (e.IsDown && !e.IsRepeat && !e.IsTextInputFocused && e.VirtualKey == 0x46 && ctrl && !alt && !shift)
+            {
+                e.Handled = true;
+                _searchFocused = true;
+                UpdateSearchDisplay();
+            }
+            return;
+        }
+
+        // Leave pure modifier keys alone so OS/SDK modifier state stays accurate.
+        if (IsModifierVirtualKey(e.VirtualKey)) return;
+
+        // Swallow ALL non-modifier keys (both down and up) so PoE hotkeys and other mod keybinds cannot fire while typing.
+        e.Handled = true;
+        if (!e.IsDown) return;
+
+        int vk = e.VirtualKey;
+        if (vk == 0x1B) // Escape: exit search cleanly without closing stash or panel
+        {
+            _searchFocused = false;
+            UpdateSearchDisplay();
+            return;
+        }
+
+        if (vk == 0x0D) // Enter: apply filter immediately and exit search
+        {
+            _searchFocused = false;
+            CommitSearchNow();
+            UpdateSearchDisplay();
+            return;
+        }
+
+        if (vk == 0x08) // Backspace (Ctrl+Backspace clears all)
+        {
+            if (ctrl)
+                _searchPending = "";
+            else if (_searchPending.Length > 0)
+                _searchPending = _searchPending[..^1];
+            ScheduleSearchUpdate();
+            return;
+        }
+
+        if (vk == 0x2E) // Delete: clear search
+        {
+            _searchPending = "";
+            ScheduleSearchUpdate();
+            return;
+        }
+
+        if (ctrl && !alt)
+        {
+            if (vk == 0x56) // Ctrl+V paste
+            {
+                try
+                {
+                    string? clip = _ctx?.Game.Clipboard.GetText();
+                    if (!string.IsNullOrEmpty(clip))
+                    {
+                        var sb = new StringBuilder(_searchPending, 64);
+                        for (int i = 0; i < clip.Length && sb.Length < 64; i++)
+                        {
+                            char c = clip[i];
+                            if (c is >= ' ' and <= '~')
+                                sb.Append(c);
+                        }
+                        _searchPending = sb.ToString();
+                        ScheduleSearchUpdate();
+                    }
+                }
+                catch (Exception) { }
+            }
+            else if (vk == 0x43 && _searchPending.Length > 0) // Ctrl+C copy
+            {
+                try { _ctx?.Game.Clipboard.SetText(_searchPending); } catch (Exception) { }
+            }
+            else if (vk == 0x58 && _searchPending.Length > 0) // Ctrl+X cut
+            {
+                try { _ctx?.Game.Clipboard.SetText(_searchPending); } catch (Exception) { }
+                _searchPending = "";
+                ScheduleSearchUpdate();
+            }
+            return;
+        }
+
+        if (alt) return;
+
+        if (_searchPending.Length < 64 && TryMapVirtualKeyToChar(vk, shift, out char ch))
+        {
+            _searchPending += ch;
+            ScheduleSearchUpdate();
+        }
     }
 
     int HitTestCell(float mouseX, float mouseY)
@@ -738,6 +998,20 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             if (e.Kind == InputEventKind.Down && !e.IsTextInputFocused
                 && (e.Button == MouseButton.Left || e.Button == MouseButton.Right))
             {
+                if (e.Button == MouseButton.Left && HitTestSearchBox(e.X, e.Y))
+                {
+                    _searchFocused = true;
+                    e.Handled = true;
+                    UpdateSearchDisplay();
+                    return;
+                }
+
+                if (_searchFocused)
+                {
+                    _searchFocused = false;
+                    UpdateSearchDisplay();
+                }
+
                 int cell = HitTestCell(e.X, e.Y);
                 if (cell >= 0 && _pageSlots[cell] is { } slot)
                 {
@@ -875,14 +1149,19 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         return path;
     }
 
-    string BuildPanelUi(List<DisplaySlot> pageSlots, int totalKinds, int storedKinds, long totalUnits, int totalPages, int filteredCount)
+    string BuildPanelShellUi(int totalKinds, int storedKinds, long totalUnits, int totalPages, int filteredCount)
     {
-        var sb = new StringBuilder(16384);
+        var sb = new StringBuilder(8192);
         string sumText = EscapeUiString($"{storedKinds} / {totalKinds} kinds ({totalUnits:N0} total)");
         string pageText = EscapeUiString($"Page {_page + 1} of {totalPages} ({filteredCount})");
         string heldText = _heldOnly ? "Held: On" : "Held: Off";
+        string searchText = EscapeUiString(_searchFocused
+            ? $"{_searchPending}|"
+            : string.IsNullOrEmpty(_searchPending)
+                ? "Click or Ctrl+F to search..."
+                : _searchPending);
 
-        sb.Append("// Expanded Currencies dynamic stash panel\r\n");
+        sb.Append("// Expanded Currencies static panel shell\r\n");
         sb.Append("<DEFINITIONS>\r\n\r\n");
         sb.Append("begin Frame\r\n");
         sb.Append("\tid = ec_panel_p__SEQ__;\r\n");
@@ -914,10 +1193,12 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_divider;\r\n\t\t\tsize = 780, 2;\r\n\t\t\tbackground_colour = rgb( 132, 98, 58 );\r\n\t\tend\r\n");
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_sp_2;\r\n\t\t\tsize = 10, 8;\r\n\t\tend\r\n");
 
-        // Search bar
+        // Search bar (managed keybind-proof input box backed by IInputService.OnKey)
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_search_bar;\r\n\t\t\tsize = 780, 42;\r\n");
         sb.Append("\t\t\tbegin Label\r\n\t\t\t\tid = search_label;\r\n\t\t\t\tlocation = 0, 0;\r\n\t\t\t\tsize = 114, 40;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\tfont = Fonts.NormalSC;\r\n\t\t\t\tforeground_colour = rgb( 227, 194, 146 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"Search:\";\r\n\t\t\tend\r\n");
-        sb.Append("\t\t\tbegin TextBox\r\n\t\t\t\tid = search_box;\r\n\t\t\t\tlocation = 118, 2;\r\n\t\t\t\tsize = 382, 38;\r\n\t\t\t\tfont = Fonts[ \"TextBox\" ].Normal;\r\n\t\t\t\tforeground_colour = rgb( 245, 245, 245 );\r\n\t\t\t\tcaret_colour = Colours.White;\r\n\t\t\t\tbackground_colour = argb( 235, 8, 9, 13 );\r\n\t\t\t\tpixel_border_colour = rgb( 128, 102, 70 );\r\n\t\t\tend\r\n");
+        sb.Append("\t\t\tbegin Frame\r\n\t\t\t\tid = search_box;\r\n\t\t\t\tlocation = 118, 2;\r\n\t\t\t\tsize = 382, 38;\r\n\t\t\t\tbackground_colour = argb( 235, 8, 9, 13 );\r\n\t\t\t\tpixel_border_colour = rgb( 148, 118, 78 );\r\n");
+        sb.Append($"\t\t\t\tbegin Label\r\n\t\t\t\t\tid = search_text;\r\n\t\t\t\t\tlocation = 10, 0;\r\n\t\t\t\t\tsize = 362, 38;\r\n\t\t\t\t\tauto_size = false;\r\n\t\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\t\tfont = Fonts.Normal;\r\n\t\t\t\t\tforeground_colour = rgb( 245, 245, 245 );\r\n\t\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\t\ttext = \"{searchText}\";\r\n\t\t\t\tend\r\n");
+        sb.Append("\t\t\tend\r\n");
         sb.Append("\t\t\tbegin Button\r\n\t\t\t\tid = clear_button;\r\n\t\t\t\tlocation = 510, 1;\r\n\t\t\t\tsize = 120, 40;\r\n\t\t\t\ttext = \"Clear\";\r\n\t\t\tend\r\n");
         sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = held_button;\r\n\t\t\t\tlocation = 640, 1;\r\n\t\t\t\tsize = 140, 40;\r\n\t\t\t\ttext = \"{heldText}\";\r\n\t\t\tend\r\n");
         sb.Append("\t\tend\r\n");
@@ -946,26 +1227,8 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_sp_5;\r\n\t\t\tsize = 10, 8;\r\n\t\tend\r\n");
 
-        // Grid host
-        sb.Append("\t\tbegin Frame\r\n\t\t\tid = grid_host;\r\n\t\t\tsize = 780, 472;\r\n\t\t\tbackground_colour = argb( 226, 8, 10, 15 );\r\n\t\t\tpixel_border_colour = rgb( 96, 76, 54 );\r\n");
-        for (int i = 0; i < pageSlots.Count; i++)
-        {
-            var slot = pageSlots[i];
-            int col = i % ExpCols;
-            int row = i / ExpCols;
-            int x = 19 + col * 94;
-            int y = 6 + row * 94;
-            string iconPath = EscapeUiString(!string.IsNullOrWhiteSpace(slot.Icon) ? slot.Icon : FallbackCurrencyIcon);
-            string cnt = FormatCount(slot.Count);
-            string borderRgb = slot.Count > 0 ? "rgb( 194, 152, 82 )" : "rgb( 70, 58, 44 )";
-            string bgArgb = slot.Count > 0 ? "argb( 224, 24, 26, 36 )" : "argb( 196, 14, 16, 22 )";
-
-            sb.Append($"\t\t\tbegin Frame\r\n\t\t\t\tid = cell_{i};\r\n\t\t\t\tlocation = {x}, {y};\r\n\t\t\t\tsize = 84, 84;\r\n\t\t\t\tbackground_colour = {bgArgb};\r\n\t\t\t\tpixel_border_colour = {borderRgb};\r\n");
-            sb.Append($"\t\t\t\tbegin Picture\r\n\t\t\t\t\tid = icon_{i};\r\n\t\t\t\t\tsource_texture = \"{iconPath}\";\r\n\t\t\t\t\tlocation = 3, 3;\r\n\t\t\t\t\tsize = 78, 78;\r\n\t\t\t\tend\r\n");
-            sb.Append($"\t\t\t\tbegin Label\r\n\t\t\t\t\tid = cnt_{i};\r\n\t\t\t\t\tlocation = 2, 56;\r\n\t\t\t\t\tsize = 78, 26;\r\n\t\t\t\t\tauto_size = false;\r\n\t\t\t\t\ttext_align = MiddleRight;\r\n\t\t\t\t\tfont = Fonts.SmallNormal;\r\n\t\t\t\t\tforeground_colour = rgb( 255, 232, 160 );\r\n\t\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\t\ttext = \"{cnt}\";\r\n\t\t\t\tend\r\n");
-            sb.Append("\t\t\tend\r\n");
-        }
-        sb.Append("\t\tend\r\n");
+        // Empty grid host: dynamic 40-slot Grid.ui child window mounts inside this container so typing never destroys the panel shell.
+        sb.Append("\t\tbegin Frame\r\n\t\t\tid = grid_host;\r\n\t\t\tsize = 780, 472;\r\n\t\t\tbackground_colour = argb( 226, 8, 10, 15 );\r\n\t\t\tpixel_border_colour = rgb( 96, 76, 54 );\r\n\t\tend\r\n");
 
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_sp_6;\r\n\t\t\tsize = 10, 8;\r\n\t\tend\r\n");
 
@@ -995,6 +1258,38 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         sb.Append("\t\tend\r\n");
 
         sb.Append("\t\tend\r\n");
+        sb.Append("end\r\n");
+        return sb.ToString();
+    }
+
+    static string BuildGridUi(List<DisplaySlot> pageSlots)
+    {
+        var sb = new StringBuilder(12288);
+        sb.Append("// Expanded Currencies dynamic slot grid\r\n");
+        sb.Append("<DEFINITIONS>\r\n\r\n");
+        sb.Append("begin Frame\r\n");
+        sb.Append("\tid = ec_grid_p__SEQ__;\r\n");
+        sb.Append("\tsize = 780, 472;\r\n");
+        sb.Append("\tvisible = true;\r\n");
+        sb.Append("\tmouse_enabled = false;\r\n");
+        sb.Append("\tpropagate_properties = false;\r\n");
+        for (int i = 0; i < pageSlots.Count; i++)
+        {
+            var slot = pageSlots[i];
+            int col = i % ExpCols;
+            int row = i / ExpCols;
+            int x = 19 + col * 94;
+            int y = 6 + row * 94;
+            string iconPath = EscapeUiString(!string.IsNullOrWhiteSpace(slot.Icon) ? slot.Icon : FallbackCurrencyIcon);
+            string cnt = FormatCount(slot.Count);
+            string borderRgb = slot.Count > 0 ? "rgb( 194, 152, 82 )" : "rgb( 70, 58, 44 )";
+            string bgArgb = slot.Count > 0 ? "argb( 224, 24, 26, 36 )" : "argb( 196, 14, 16, 22 )";
+
+            sb.Append($"\tbegin Frame\r\n\t\tid = cell_{i};\r\n\t\tlocation = {x}, {y};\r\n\t\tsize = 84, 84;\r\n\t\tbackground_colour = {bgArgb};\r\n\t\tpixel_border_colour = {borderRgb};\r\n");
+            sb.Append($"\t\tbegin Picture\r\n\t\t\tid = icon_{i};\r\n\t\t\tsource_texture = \"{iconPath}\";\r\n\t\t\tlocation = 3, 3;\r\n\t\t\tsize = 78, 78;\r\n\t\tend\r\n");
+            sb.Append($"\t\tbegin Label\r\n\t\t\tid = cnt_{i};\r\n\t\t\tlocation = 2, 56;\r\n\t\t\tsize = 78, 26;\r\n\t\t\tauto_size = false;\r\n\t\t\ttext_align = MiddleRight;\r\n\t\t\tfont = Fonts.SmallNormal;\r\n\t\t\tforeground_colour = rgb( 255, 232, 160 );\r\n\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\ttext = \"{cnt}\";\r\n\t\tend\r\n");
+            sb.Append("\tend\r\n");
+        }
         sb.Append("end\r\n");
         return sb.ToString();
     }
@@ -1053,7 +1348,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         var pageList = new List<DisplaySlot>(pageCount);
         var sigBuilder = new StringBuilder(512);
-        sigBuilder.Append(_categoryIndex).Append('|').Append(_heldOnly ? '1' : '0').Append('|').Append(_page).Append('|');
+        sigBuilder.Append(_page).Append('|');
         for (int i = 0; i < pageCount; i++)
         {
             var s = _filteredScratch[start + i];
@@ -1062,23 +1357,19 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         }
         string sig = sigBuilder.ToString();
 
-        bool needRebuild = _panelWindow is not { IsOpen: true } || !string.Equals(_layoutSig, sig, StringComparison.Ordinal);
-
-        if (needRebuild)
+        // Mount outer shell ONCE when opened; never destroy/recreate it while typing or filtering.
+        if (_panelWindow is not { IsOpen: true })
         {
-            if (_panelWindow is { IsOpen: true })
-                ClosePanel();
-
-            string uiText = BuildPanelUi(pageList, all.Count, storedKinds, totalUnits, totalPages, _filteredScratch.Count);
-            if (!MountPanel(uiText, pageList, sig, screenWidth, stashRect))
+            string shellUi = BuildPanelShellUi(all.Count, storedKinds, totalUnits, totalPages, _filteredScratch.Count);
+            if (!MountPanelShell(shellUi, screenWidth, stashRect))
             {
                 _panelFailed = true;
                 _showPanel = false;
+                return;
             }
-            return;
         }
 
-        // Fast in-place count update (zero window rebuild, zero flicker).
+        // Update static shell labels & filter button states in place (zero flicker, preserves search focus).
         if (_summaryLabel is not null)
         {
             string sum = $"{storedKinds} / {all.Count} kinds ({totalUnits:N0} total)";
@@ -1089,7 +1380,37 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             string pt = $"Page {_page + 1} of {totalPages} ({_filteredScratch.Count})";
             if (_pageLabel.Text != pt) _pageLabel.Text = pt;
         }
+        if (_heldBtn is not null)
+        {
+            string ht = _heldOnly ? "Held: On" : "Held: Off";
+            if (_heldBtn.Text != ht) _heldBtn.Text = ht;
+        }
+        for (int i = 0; i < Categories.Length; i++)
+        {
+            if (_catBtns[i] is { } cb)
+            {
+                string lbl = i == _categoryIndex ? $"[{Categories[i]}]" : Categories[i];
+                if (cb.Text != lbl) cb.Text = lbl;
+            }
+        }
+        UpdateSearchDisplay();
 
+        // Only rebuild the inner 40-slot child grid window when the page's visible icons/borders change.
+        bool needGridRebuild = _gridWindow is not { IsOpen: true }
+            || !string.Equals(_layoutSig, sig, StringComparison.Ordinal);
+
+        if (needGridRebuild)
+        {
+            string gridUi = BuildGridUi(pageList);
+            if (!MountGrid(gridUi, pageList, sig))
+            {
+                _panelFailed = true;
+                _showPanel = false;
+            }
+            return;
+        }
+
+        // Fast in-place count update (zero window rebuild, zero flicker).
         for (int i = 0; i < ExpPageSize; i++)
         {
             if (i >= pageList.Count)
@@ -1139,20 +1460,12 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         }
     }
 
-    bool MountPanel(string uiText, List<DisplaySlot> pageList, string layoutSig, float screenWidth, UiRect stashRect)
+    bool MountPanelShell(string uiText, float screenWidth, UiRect stashRect)
     {
         var w = LoadIntoHud(PanelUiPath, uiText, "ec_panel", out _panelParentHandle);
         if (w is null) return false;
 
         _panelWindow = w;
-        _layoutSig = layoutSig;
-        _hoverCell = -1;
-        Array.Clear(_pageSlots);
-        Array.Clear(_cellCounts);
-        Array.Clear(_cellControls);
-        Array.Clear(_cellRects);
-        Array.Clear(_renderedCounts);
-        _cellRectsValid = false;
         _rectSettleTicks = 4;
 
         w.Closed += () =>
@@ -1165,7 +1478,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         };
 
         if (w.Find<IButton>("close_button") is { } closeBtn)
-            closeBtn.Clicked += () => { _showPanel = false; _dirty = true; };
+            closeBtn.Clicked += () => { _showPanel = false; _searchFocused = false; _dirty = true; };
 
         if (w.Find<IButton>("deposit_button") is { } depBtn)
             depBtn.Clicked += () => SendAction(new ExpandedActionRequest("deposit"));
@@ -1187,36 +1500,20 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
                 _dirty = true;
             };
 
-        if (w.Find<IButton>("held_button") is { } heldBtn)
-            heldBtn.Clicked += () =>
+        _heldBtn = w.Find<IButton>("held_button");
+        if (_heldBtn is not null)
+        {
+            _heldBtn.Clicked += () =>
             {
                 _heldOnly = !_heldOnly;
                 _page = 0;
                 _renderDirty = true;
                 _dirty = true;
             };
-
-        _searchBox = w.Find<ITextBox>("search_box");
-        if (_searchBox is not null)
-        {
-            _searchBox.MaxLength = 64;
-            _searchBox.Text = _search;
-            _searchBox.TextChanged += txt =>
-            {
-                _searchPending = txt ?? "";
-                _searchTimer = 0.40;
-                _searchDirty = true;
-            };
-            _searchBox.Submitted += txt =>
-            {
-                _searchDirty = false;
-                _searchPending = txt ?? "";
-                _search = _searchPending;
-                _page = 0;
-                _renderDirty = true;
-                _dirty = true;
-            };
         }
+
+        _searchBoxControl = w.Find("search_box");
+        _searchLabel = w.Find<ILabel>("search_text");
 
         if (w.Find<IButton>("clear_button") is { } clearBtn)
         {
@@ -1225,7 +1522,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
                 _searchDirty = false;
                 _searchPending = "";
                 _search = "";
-                if (_searchBox is not null) _searchBox.Text = "";
+                UpdateSearchDisplay();
                 _page = 0;
                 _renderDirty = true;
                 _dirty = true;
@@ -1235,7 +1532,9 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         for (int i = 0; i < Categories.Length; i++)
         {
             int idx = i;
-            if (w.Find<IButton>($"cat_{i}") is { } cb)
+            var cb = w.Find<IButton>($"cat_{i}");
+            _catBtns[i] = cb;
+            if (cb is not null)
             {
                 cb.Clicked += () =>
                 {
@@ -1256,14 +1555,6 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _infoDesc = w.Find<ILabel>("info_desc");
         _gridHost = w.Find("grid_host");
 
-        for (int i = 0; i < pageList.Count; i++)
-        {
-            _pageSlots[i] = pageList[i];
-            _cellControls[i] = w.Find($"cell_{i}");
-            _cellCounts[i] = w.Find<ILabel>($"cnt_{i}");
-            _renderedCounts[i] = FormatCount(pageList[i].Count);
-        }
-
         if (screenWidth > 3000f)
         {
             float stashRight = stashRect.Width > 100f ? stashRect.X + stashRect.Width : 986f;
@@ -1274,5 +1565,56 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         RefreshGridAndCellRects();
         return true;
+    }
+
+    bool MountGrid(string gridUi, List<DisplaySlot> pageList, string layoutSig)
+    {
+        if (_ctx is null || _gridHost is not { NativeHandle: not 0 }) return false;
+
+        CloseGrid();
+
+        try
+        {
+            int seq = ++_panelSeq;
+            var w = _ctx.Game.Ui.CreateWindowInto(_gridHost, FreshPanel(GridUiPath, gridUi, seq), $"ec_grid_p{seq}");
+            if (w.NativeHandle == 0)
+            {
+                try { w.Close(); } catch (Exception) { }
+                MarkUiFailed("the game did not create ec_grid");
+                return false;
+            }
+
+            _gridWindow = w;
+            _layoutSig = layoutSig;
+            _pageSlotCount = pageList.Count;
+            _hoverCell = -1;
+            _cellRectsValid = false;
+            _rectSettleTicks = 4;
+
+            w.Closed += () =>
+            {
+                if (ReferenceEquals(_gridWindow, w))
+                {
+                    _gridWindow = null;
+                    _layoutSig = "";
+                }
+            };
+
+            for (int i = 0; i < pageList.Count; i++)
+            {
+                _pageSlots[i] = pageList[i];
+                _cellControls[i] = w.Find($"cell_{i}");
+                _cellCounts[i] = w.Find<ILabel>($"cnt_{i}");
+                _renderedCounts[i] = FormatCount(pageList[i].Count);
+            }
+
+            RefreshGridAndCellRects();
+            return true;
+        }
+        catch (Exception e)
+        {
+            MarkUiFailed($"ec_grid failed: {e.Message}");
+            return false;
+        }
     }
 }
