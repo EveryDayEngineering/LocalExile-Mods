@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -127,6 +128,7 @@ internal sealed class NativeBridgeProtocol
         try
         {
             using var doc = JsonDocument.Parse(payloadJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
             if (!TryGetPropertyIgnoreCase(doc.RootElement, "installedMods", out var modsProp)
                 && !TryGetPropertyIgnoreCase(doc.RootElement, "mods", out modsProp))
             {
@@ -169,7 +171,10 @@ internal sealed class NativeBridgeProtocol
     }
 
     static bool HasExternalGatewayBus() =>
-        AppDomain.CurrentDomain.GetData(GatewayBusDomainKey) is not null;
+        AppDomain.CurrentDomain.GetData(GatewayBusDomainKey) is ConcurrentDictionary<string, object> state
+        && state.TryGetValue("participants", out object? registered)
+        && registered is ConcurrentDictionary<string, object[]> participants
+        && !participants.IsEmpty;
 
     static string SerializeServerHandshakeJson()
     {
