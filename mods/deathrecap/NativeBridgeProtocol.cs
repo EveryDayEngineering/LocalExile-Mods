@@ -85,7 +85,6 @@ internal sealed class NativeBridgeProtocol
                 w.WriteNumber("taken", t.Taken);
                 w.WriteNumber("mitigated", t.Mitigated);
                 w.WriteNumber("overTime", t.OverTime);
-                w.WriteString("overTimeSources", t.OverTimeSources);
                 w.WriteEndObject();
             }
             w.WriteEndArray();

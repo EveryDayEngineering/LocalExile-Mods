@@ -22,8 +22,8 @@ public static class DeathRecapProtocol
 
 /// <summary>One damage type: what reached the player after mitigation, and what mitigation (armour, resistance, block,
 /// suppression, damage taken modifiers) kept out of what landed from hits. <see cref="OverTime"/> is the part of
-/// <see cref="Taken"/> that came over time (bleeding, poison, ignite, degens), with its sources ("Bleeding 1,234, ...").</summary>
-public sealed record DeathRecapType(string Type, int Taken, int Mitigated, int OverTime = 0, string OverTimeSources = "");
+/// <see cref="Taken"/> that came from damage over time.</summary>
+public sealed record DeathRecapType(string Type, int Taken, int Mitigated, int OverTime = 0);
 
 /// <summary>One attacker: its name, hits landed, total damage taken from it and the per-type split
 /// (<see cref="DeathRecapProtocol.Types"/> order).</summary>

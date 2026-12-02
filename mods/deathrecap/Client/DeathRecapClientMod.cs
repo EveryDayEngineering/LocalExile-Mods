@@ -761,8 +761,6 @@ public sealed class DeathRecapClientMod : IClientMod
                     lines.Add(hitTaken > 0
                         ? string.Create(c, $"Hits: {hitTaken:N0}  ·  Over time: {overTime:N0}")
                         : string.Create(c, $"Over time: {overTime:N0} (100%)"));
-                    if (!string.IsNullOrEmpty(t?.OverTimeSources))
-                        lines.Add($"DoT: {t.OverTimeSources}");
                 }
                 if (hitTaken > 0 || mitigated > 0)
                 {

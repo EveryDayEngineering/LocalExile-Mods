@@ -7,11 +7,8 @@ using GameServer.Modding;
 namespace LocalExile.Mods.DeathRecap;
 
 /// <summary>
-/// PoE2's Death Summary for PoE1. Records, for the last <see cref="WindowSeconds"/>, every monster hit on the player
-/// (<see cref="GameEvents.MonsterHitTaken"/>) and every tick of damage over time (<see cref="GameEvents.PlayerDamageOverTime"/>:
-/// bleeding is Physical, poison Chaos, ignite Fire, degens their own type). On death it builds the recap (damage taken
-/// and how fast, each type taken and mitigated with its over-time part, the attackers, the debuffs and what they dealt,
-/// the killing blow), opens the LECE panel when the client has it, and keeps it for /recap.
+/// Keeps ten seconds of monster hits and damage over time in this area. The recap reports actual life and energy
+/// shield lost, the damage types, attackers, and the latest snapshot of active ailments and debuffs.
 /// </summary>
 public sealed class DeathRecapMod : IMod, IDisposable
 {
@@ -28,10 +25,9 @@ public sealed class DeathRecapMod : IMod, IDisposable
         int M0, int M1, int M2, int M3, int M4)
     {
         public int TakenAt(int i) => i switch { 0 => T0, 1 => T1, 2 => T2, 3 => T3, _ => T4 };
-        public int MitigatedAt(int i) => i switch { 0 => M0, 1 => M1, 2 => M2, 3 => M3, _ => M4 };
     }
 
-    internal readonly record struct Tick(double Now, int Type, string Source, int Amount);
+    internal readonly record struct Tick(double Now, int Type, int Amount);
 
     sealed class State
     {
@@ -137,7 +133,6 @@ public sealed class DeathRecapMod : IMod, IDisposable
     {
         int index = TypeIndex(type);
         if (index < 0 || amount <= 0) return;
-        string source = SourceOf(player, type, now);
         var state = _states.GetOrAdd(player, static _ => new State());
         DeathRecapDebuff[]? debuffs = null;
         if (player.PlayerLife <= (uint)amount || now - state.DebuffsAt >= DebuffRefreshSeconds)
@@ -145,7 +140,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
         lock (state.Gate)
         {
             if (debuffs is not null) { state.Debuffs = debuffs; state.DebuffsAt = now; }
-            state.Ticks.Enqueue(new Tick(now, index, source, amount));
+            state.Ticks.Enqueue(new Tick(now, index, amount));
             Prune(state, now);
         }
     }
@@ -155,17 +150,6 @@ public sealed class DeathRecapMod : IMod, IDisposable
         while (state.Hits.TryPeek(out var old) && now - old.Now > WindowSeconds) state.Hits.Dequeue();
         while (state.Ticks.TryPeek(out var old) && now - old.Now > WindowSeconds) state.Ticks.Dequeue();
     }
-
-    /// <summary>What a tick of damage over time came from, by the ailments the player has as it ticks.</summary>
-    static string SourceOf(Player player, DamageType type, double now) => type switch
-    {
-        DamageType.Physical => player.IncomingAilments.Bleeding(now) ? "Bleeding"
-            : Game.PlayerCorruptedBloodInfo(player, now).Stacks > 0 ? "Corrupted Blood" : "Physical degeneration",
-        DamageType.Chaos => player.IncomingAilments.PoisonStacks(now) > 0 ? "Poison"
-            : Game.PlayerDecayInfo(player, now).Active ? "Decay" : "Chaos degeneration",
-        DamageType.Fire => player.ElementalAilments.ActiveIgnites(now) > 0 ? "Ignite" : "Burning",
-        _ => $"{type} degeneration",
-    };
 
     async Task OnDeath(PlayerDiedContext death)
     {
@@ -207,7 +191,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
     {
         var c = CultureInfo.InvariantCulture;
         if (hits.Count == 0 && ticks.Count == 0)
-            return new(0, 0, 0, [.. DeathRecapProtocol.Types.Select(t => new DeathRecapType(t, 0, 0))], [], "No damage recorded", []);
+            return new(0, 0, 0, [.. DeathRecapProtocol.Types.Select(t => new DeathRecapType(t, 0, 0))], [], "No damage recorded", debuffs);
 
         Span<int> taken = stackalloc int[5];
         Span<int> mitigated = stackalloc int[5];
@@ -228,8 +212,6 @@ public sealed class DeathRecapMod : IMod, IDisposable
             acc.T0 += hit.T0; acc.T1 += hit.T1; acc.T2 += hit.T2; acc.T3 += hit.T3; acc.T4 += hit.T4;
         }
 
-        var dealt = new Dictionary<string, int>(StringComparer.Ordinal);
-        Dictionary<string, int>?[] typeSources = new Dictionary<string, int>?[5];
         Tick lastTick = default;
         for (int k = 0; k < ticks.Count; k++)
         {
@@ -237,59 +219,17 @@ public sealed class DeathRecapMod : IMod, IDisposable
             totalDamage += tick.Amount;
             overTime[tick.Type] += tick.Amount;
             taken[tick.Type] += tick.Amount;
-            dealt[tick.Source] = dealt.GetValueOrDefault(tick.Source) + tick.Amount;
-            var map = typeSources[tick.Type] ??= new Dictionary<string, int>(StringComparer.Ordinal);
-            map[tick.Source] = map.GetValueOrDefault(tick.Source) + tick.Amount;
             if (k == 0 || tick.Now >= lastTick.Now) lastTick = tick;
         }
 
         var types = new DeathRecapType[5];
         for (int i = 0; i < 5; i++)
-        {
-            string sources = "";
-            if (typeSources[i] is { Count: > 0 } srcMap)
-            {
-                if (srcMap.Count == 1)
-                {
-                    var only = srcMap.First();
-                    sources = string.Create(c, $"{only.Key} {only.Value:N0}");
-                }
-                else
-                {
-                    var sorted = new List<KeyValuePair<string, int>>(srcMap);
-                    sorted.Sort((a, b) => b.Value.CompareTo(a.Value));
-                    sources = string.Join(", ", sorted.Select(s => string.Create(c, $"{s.Key} {s.Value:N0}")));
-                }
-            }
-            types[i] = new DeathRecapType(DeathRecapProtocol.Types[i], taken[i], mitigated[i], overTime[i], sources);
-        }
+            types[i] = new DeathRecapType(DeathRecapProtocol.Types[i], taken[i], mitigated[i], overTime[i]);
 
         var attackers = new List<DeathRecapAttacker>(attackerMap.Count);
         foreach (var acc in attackerMap.Values)
             attackers.Add(new DeathRecapAttacker(acc.Name, acc.Hits, acc.Damage, acc.T0, acc.T1, acc.T2, acc.T3, acc.T4));
         attackers.Sort((a, b) => b.Damage.CompareTo(a.Damage));
-
-        // Each damaging debuff gets what it dealt over the window, paired with its type's row.
-        var paired = new List<DeathRecapDebuff>(debuffs.Count + 2);
-        for (int i = 0; i < debuffs.Count; i++)
-        {
-            var d = debuffs[i];
-            if (DebuffSource(d.Kind) is { } src && dealt.GetValueOrDefault(src.Source) is > 0 and var amount)
-                paired.Add(d with { Lines = [.. d.Lines, string.Create(c, $"Dealt {amount:N0} {src.Type} over time")] });
-            else
-                paired.Add(d);
-        }
-        foreach (var (kind, source, type) in DamagingDebuffs)
-        {
-            if (dealt.GetValueOrDefault(source) is > 0 and var amount)
-            {
-                bool exists = false;
-                for (int i = 0; i < paired.Count; i++)
-                    if (paired[i].Kind == kind) { exists = true; break; }
-                if (!exists)
-                    paired.Add(new(kind, kind, [string.Create(c, $"Dealt {amount:N0} {type} over time"), "Expired before death"]));
-            }
-        }
 
         double first = Math.Min(hits.Count > 0 ? hits[0].Now : double.MaxValue, ticks.Count > 0 ? ticks[0].Now : double.MaxValue);
         double lastHitAt = hits.Count > 0 ? hits[^1].Now : double.MinValue;
@@ -315,28 +255,8 @@ public sealed class DeathRecapMod : IMod, IDisposable
             killing = string.Create(c, $"{label}: {last.Attacker}, {last.Damage:N0}{type}");
             end = last.Now;
         }
-        return new(totalDamage, end - first, hits.Count, types, attackers, killing, paired);
+        return new(totalDamage, end - first, hits.Count, types, attackers, killing, debuffs);
     }
-
-    static readonly (string Kind, string Source, string Type)[] DamagingDebuffs =
-    [
-        ("Bleeding", "Bleeding", "Physical"),
-        ("CorruptedBlood", "Corrupted Blood", "Physical"),
-        ("Poisoned", "Poison", "Chaos"),
-        ("Decay", "Decay", "Chaos"),
-        ("Ignited", "Ignite", "Fire"),
-    ];
-
-    /// <summary>The over-time source a damaging debuff deals, and its type; null for one that deals none.</summary>
-    static (string Source, string Type)? DebuffSource(string kind) => kind switch
-    {
-        "Bleeding" => ("Bleeding", "Physical"),
-        "CorruptedBlood" => ("Corrupted Blood", "Physical"),
-        "Poisoned" => ("Poison", "Chaos"),
-        "Decay" => ("Decay", "Chaos"),
-        "Ignited" => ("Ignite", "Fire"),
-        _ => null,
-    };
 
     /// <summary>All active ailments and debuffs on the player: elemental ailments, alternate elemental ailments,
     /// damaging ailments/DoTs, Blind, and every active PlayerDebuff (Crushed, Maimed, Hindered, Withered, Exposures,
