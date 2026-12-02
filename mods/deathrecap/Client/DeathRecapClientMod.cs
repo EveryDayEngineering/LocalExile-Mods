@@ -149,22 +149,18 @@ public sealed class DeathRecapClientMod : IClientMod
     readonly List<HoverCell> _hoverCells = new(32);
     readonly Dictionary<nint, HoverCell> _hoverByHandle = new(32);
 
-    // Hover: the cursor is polled (plain moves never reach OnMouse); pixels -> UI units as headhunterqol calibrates them.
+    // Hover uses the native control under the cursor, with UI rectangle hit tests as a fallback.
     IUiControl? _tipBox;
     ILabel? _tipTitle;
     readonly ILabel?[] _tipLines = new ILabel?[TipMaxLines];
     object? _hovered; // the row index (boxed int) or debuff under the cursor
     float _pollScaleX = 1f, _pollScaleY = 1f, _lastMouseX = float.NaN, _lastMouseY = float.NaN;
-    float _clickDx, _clickDy; // measured by clicks: true UI position minus the converted poll
-    float _eventX, _eventY;   // the latest mouse event's (true) UI position
-    long _eventAt = long.MinValue / 2;
+    NativePoint? _pointerPixels;
     nint _lastHandle;
     bool _gameHoverWorks;     // the game's hit test has reported one of our cells
     bool _debug;              // Alt+Shift+D: the footer shows where the cursor is and what it is over
     ILabel? _footer;
     readonly IUiControl?[] _typeZone = new IUiControl?[5];
-    int _pollSamples;
-    const int MaxPollSamples = 16;
     readonly ILabel?[] _attackerMain = new ILabel?[Rows], _attackerValue = new ILabel?[Rows], _attackerSub = new ILabel?[Rows];
     readonly IUiControl?[] _attackerRow = new IUiControl?[Rows]; // hover zones (label rects do not match the mouse)
     IUiControl? _attackerScrollTrack, _attackerScrollThumb;
@@ -265,6 +261,7 @@ public sealed class DeathRecapClientMod : IClientMod
         }
 
         _window = window;
+        _pointerPixels = null;
         window.Closed += Detach;
         _frame = frame;
         _closeButton = window.Find<IButton>("close_button");
@@ -440,40 +437,42 @@ public sealed class DeathRecapClientMod : IClientMod
 
     void OnMouse(MouseEventArgs args)
     {
-        if (_unloading) return;
+        if (_unloading || _context is not { } ctx || (!IsOpen && _buttonFrame is null)) return;
+        var point = new NativePoint { X = args.X, Y = args.Y };
         if (args.Kind == InputEventKind.Wheel)
         {
-            if (args.WheelDelta != 0 && IsOpen && _frame is { } frame && _context is { } context)
-                ScrollWheel(context, frame, args);
+            // Windows gives wheel positions in desktop pixels and other mouse positions in client pixels.
+            nint hwnd = GetActiveWindow();
+            if (hwnd != 0) ScreenToClient(hwnd, ref point);
+            _pointerPixels = point;
+            if (args.WheelDelta != 0 && IsOpen && _frame is { } frame) ScrollWheel(ctx, frame, args, point);
             return;
         }
-        _eventX = args.X;
-        _eventY = args.Y;
-        _eventAt = Environment.TickCount64;
-        bool leftDown = args.Button == MouseButton.Left && args.Kind == InputEventKind.Down;
+        _pointerPixels = point;
+        if (args.Button != MouseButton.Left || args.Kind != InputEventKind.Down) return;
+        var (x, y) = PixelsToUi(ctx, point.X, point.Y);
         // Our buttons: left unhandled so the native button still raises Clicked (the main path); the rect test is a
         // fallback, and ToggleFromClick ignores the second of the two.
-        if (_buttonFrame is not null && Inside(_buttonFrame.Rect, args.X, args.Y))
+        if (_buttonFrame is not null && Inside(_buttonFrame.Rect, x, y))
         {
-            if (leftDown) _pendingToggle = true;
+            _pendingToggle = true;
             return;
         }
-        if (!IsOpen || _frame is null || !Inside(_frame.Rect, args.X, args.Y)) return;
-        if (args.Kind == InputEventKind.Down && _context is { } ctx) CalibratePoll(ctx, args);
-        if (HitButton(_closeButton, args))
+        if (!IsOpen || _frame is null || !Inside(_frame.Rect, x, y)) return;
+        if (_closeButton is { Visible: true } close && Inside(close.Rect, x, y))
         {
-            if (leftDown) _pendingClose = true;
+            _pendingClose = true;
             return;
         }
-        if (leftDown && _debuffsBand is { } band && Inside(band.Rect, args.X, args.Y))
+        if (_debuffsBand is { } band && Inside(band.Rect, x, y))
         {
             _debuffsOpen = !_debuffsOpen;
             RenderDebuffs();
         }
-        if (leftDown && _attackerScrollTrack is { } track && MaxAttackerScroll() > 0 && Inside(track.Rect, args.X, args.Y))
+        if (_attackerScrollTrack is { } track && MaxAttackerScroll() > 0 && Inside(track.Rect, x, y))
         {
             UiRect tr = track.Rect;
-            float frac = tr.Height > 0f ? Math.Clamp((args.Y - tr.Y) / tr.Height, 0f, 1f) : 0f;
+            float frac = tr.Height > 0f ? Math.Clamp((y - tr.Y) / tr.Height, 0f, 1f) : 0f;
             int next = (int)Math.Round(frac * MaxAttackerScroll());
             if (next != _attackerScroll)
             {
@@ -485,10 +484,10 @@ public sealed class DeathRecapClientMod : IClientMod
             args.Handled = true;
             return;
         }
-        if (leftDown && _debuffScrollTrack is { } dTrack && _debuffsOpen && MaxDebuffScroll() > 0 && Inside(dTrack.Rect, args.X, args.Y))
+        if (_debuffScrollTrack is { } dTrack && _debuffsOpen && MaxDebuffScroll() > 0 && Inside(dTrack.Rect, x, y))
         {
             UiRect tr = dTrack.Rect;
-            float frac = tr.Height > 0f ? Math.Clamp((args.Y - tr.Y) / tr.Height, 0f, 1f) : 0f;
+            float frac = tr.Height > 0f ? Math.Clamp((y - tr.Y) / tr.Height, 0f, 1f) : 0f;
             int next = (int)Math.Round(frac * MaxDebuffScroll());
             if (next != _debuffScroll)
             {
@@ -499,10 +498,10 @@ public sealed class DeathRecapClientMod : IClientMod
             args.Handled = true;
             return;
         }
-        if (leftDown) args.Handled = true;
+        args.Handled = true;
     }
 
-    void ScrollWheel(IClientContext ctx, IUiControl frame, MouseEventArgs args)
+    void ScrollWheel(IClientContext ctx, IUiControl frame, MouseEventArgs args, NativePoint point)
     {
         var hovered = ctx.Game.Hover.HoveredControl;
         _hoverByHandle.TryGetValue(hovered?.NativeHandle ?? 0, out var cell);
@@ -511,15 +510,7 @@ public sealed class DeathRecapClientMod : IClientMod
             overDebuffs = cell.IsDebuff;
         else
         {
-            // LECE forwards WM_MOUSEWHEEL's desktop pixels. Convert to the game's UI coordinates for empty space.
-            var point = new NativePoint { X = args.X, Y = args.Y };
-            nint hwnd = GetActiveWindow();
-            if (hwnd != 0) ScreenToClient(hwnd, ref point);
-            if (!ctx.Game.Camera.GetState().TryScreenToUiPosition(point.X, point.Y, out float x, out float y))
-            {
-                x = point.X * _pollScaleX;
-                y = point.Y * _pollScaleY;
-            }
+            var (x, y) = PixelsToUi(ctx, point.X, point.Y);
             if (!Inside(frame.Rect, x, y)) return;
             overDebuffs = _debuffsBox is { } box && Inside(box.Rect, x, y);
         }
@@ -553,9 +544,6 @@ public sealed class DeathRecapClientMod : IClientMod
         _lastToggleAt = now;
         if (IsOpen) Close(); else Open();
     }
-
-    static bool HitButton(IButton? button, MouseEventArgs args) =>
-        button is { Visible: true } && Inside(button.Rect, args.X, args.Y);
 
     void Render()
     {
@@ -910,35 +898,18 @@ public sealed class DeathRecapClientMod : IClientMod
         SetPollScale(uiScreenW / w, uiScreenH / h);
     }
 
-    /// <summary>The polled cursor in UI units (the space control rects use): the SDK's own pixel → 1600-high UI conversion,
-    /// else the seeded ratio; plus the correction clicks have measured.</summary>
     (float X, float Y, string Source) CursorUi(IClientContext ctx)
     {
-        // A mouse event carries the true UI position: use the latest while it is fresh.
-        if (Environment.TickCount64 - _eventAt < 120) return (_eventX, _eventY, "mouse event");
-        var (x, y) = RawCursorUi(ctx);
-        return (x + _clickDx, y + _clickDy, _pollSamples > 0 ? "converted+click" : "converted");
+        var (x, y) = ctx.Game.Input.MousePosition;
+        if (_pointerPixels is { } point) (x, y) = (point.X, point.Y);
+        var (ux, uy) = PixelsToUi(ctx, x, y);
+        return (ux, uy, "converted");
     }
 
-    (float X, float Y) RawCursorUi(IClientContext ctx)
+    (float X, float Y) PixelsToUi(IClientContext ctx, int x, int y)
     {
-        var m = ctx.Game.Input.MousePosition;
-        if (ctx.Game.Camera.GetState().TryScreenToUiPosition(m.X, m.Y, out float ux, out float uy)) return (ux, uy);
-        return (m.X * _pollScaleX, m.Y * _pollScaleY);
-    }
-
-    /// <summary>A click/scroll reports the true UI position: average its difference from the converted poll into the
-    /// correction, so any click in the panel lines hover up exactly.</summary>
-    void CalibratePoll(IClientContext ctx, MouseEventArgs args)
-    {
-        var (rx, ry) = RawCursorUi(ctx);
-        float dx = args.X - rx, dy = args.Y - ry;
-        if (Math.Abs(dx) > 400f || Math.Abs(dy) > 400f) return; // a stale poll, not an offset
-        int n = Math.Min(_pollSamples, MaxPollSamples - 1);
-        _clickDx = ((_clickDx * n) + dx) / (n + 1);
-        _clickDy = ((_clickDy * n) + dy) / (n + 1);
-        _pollSamples++;
-        _lastMouseX = float.NaN; // re-evaluate hover now
+        if (ctx.Game.Camera.GetState().TryScreenToUiPosition(x, y, out float ux, out float uy)) return (ux, uy);
+        return (x * _pollScaleX, y * _pollScaleY);
     }
 
     bool SetPollScale(float sx, float sy)
