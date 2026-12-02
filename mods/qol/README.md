@@ -27,6 +27,7 @@
 - **Bring Loot:** Reads your active loot filter from `Documents\My Games\Path of Exile` and pulls shown items (and gold) to your feet.
 - **Auto-Collect Gold** (`loot.autoCollectGold`, or `/qol autogold [on|off]`): Prevents gold from dropping on the ground; gold from kills, chests, strongboxes, and encounters is collected directly into your stash with the native gold popup.
 - **Scroll-Free Portal Keybind** (`freePortalKey`, on by default, or `/qol portal`): With LECE active, pressing PoE's own **Use Portal Scroll** keybind (from Options -> Input) opens a portal directly without needing or consuming a Portal Scroll.
+- **Stash Open Defaults** (`stashOpen.*`, all toggleable in settings): Always opens your personal stash on the leftmost visible tab (including the first tab inside a leftmost folder), opens directly on your Currency tab when holding `Shift` while clicking the stash, and automatically starts with the top-right stash tab list drawer closed (LECE client mod).
 - **Price Popups:** Uses Live Economy's Faustus rates to show pickup values as native world popups (1+ chaos) and/or floating text in the overlay. Per-character toggle state is saved in `data/mods/qol/prices.json`.
 - **Item Restrictions (optional):** Off by default; settings under `requirements` let you disable item level or attribute requirements on gear.
 

@@ -484,4 +484,106 @@ public sealed partial class QolMod
             ? problem ?? "no tier has three maps to upgrade"
             : $"made {string.Join(", ", counts.Select(c => $"{c.Value} tier {c.Key}"))}" + (problem is null ? "" : $"; stopped: {problem}"));
     }
+
+    // ---- Default stash tab on open (leftmost tab including folders, or Currency tab while holding Shift) ----
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int vKey);
+
+    static bool IsShiftHeld(InstanceTransfer.UseSkillOnObject use)
+    {
+        if ((use.Flags & 0x0001) != 0) return true;
+        if (OperatingSystem.IsWindows())
+        {
+            try { return (GetAsyncKeyState(0x10) & 0x8000) != 0; }
+            catch { }
+        }
+        return false;
+    }
+
+    void HookStashOpen(string id)
+    {
+        GameEvents.ObjectUse.Add(id, HandleStashObjectUse);
+    }
+
+    async Task<bool> HandleStashObjectUse(Player player, InstanceTransfer.UseSkillOnObject use, double requestedAt)
+    {
+        if (player.Closed || player.LeavingArea || player.StashObject == 0 || use.TargetId != player.StashObject)
+            return false;
+
+        var so = _choices.StashOpen ?? new();
+        if (!so.DefaultLeftmost && !so.ShiftOpensCurrency)
+            return false;
+
+        bool shiftHeld = so.ShiftOpensCurrency && IsShiftHeld(use);
+        var stash = Game.PersonalStashOf(player);
+        var allTabs = stash.Records(null);
+        int? target = shiftHeld
+            ? (FindCurrencyTab(allTabs) ?? (so.DefaultLeftmost ? FindLeftmostTab(allTabs) : null))
+            : (so.DefaultLeftmost ? FindLeftmostTab(allTabs) : null);
+
+        if (target is not int dest)
+            return false;
+
+        int prevLast = stash.LastTab;
+        stash.SetLastTab(dest);
+        if (player.StashOpened || dest != prevLast)
+        {
+            var updated = stash.Records(0, player.Connection.StashTabsSent, Game.ItemsFor(player));
+            await Program.Send(player, InstanceStash.TabList(updated),
+                $"qol: default stash tab {dest} \"{stash.NameOf(dest)}\" (shift={shiftHeld})");
+        }
+        // Reset StashOpened so Game.OpenStash sends S->C 0x007b with StashSelectAffinity (0), selecting dest.
+        player.StashOpened = false;
+        return false;
+    }
+
+    /// <summary>Finds the leftmost visible stash tab in visual panel order, descending into a leftmost folder if present.</summary>
+    static int? FindLeftmostTab(IReadOnlyList<InstanceStash.Tab> tabs)
+    {
+        const byte FolderType = 16;
+        var visible = tabs.Where(t => !t.Hidden && t.HiddenKey == 0).ToList();
+        var topLevel = visible
+            .Where(t => t.Parent == ushort.MaxValue)
+            .OrderBy(t => t.Position)
+            .ThenBy(t => t.Index);
+
+        foreach (var entry in topLevel)
+        {
+            if (entry.Type != FolderType)
+                return entry.Index;
+
+            var child = visible
+                .Where(t => t.Parent == entry.Index && t.Type != FolderType)
+                .OrderBy(t => t.Position)
+                .ThenBy(t => t.Index)
+                .FirstOrDefault();
+            if (child is not null)
+                return child.Index;
+        }
+
+        return visible
+            .Where(t => t.Type != FolderType)
+            .OrderBy(t => t.Position)
+            .ThenBy(t => t.Index)
+            .Select(t => (int?)t.Index)
+            .FirstOrDefault();
+    }
+
+    /// <summary>Finds the leftmost visible Currency stash tab (Type == 3), accounting for folder visual ordering.</summary>
+    static int? FindCurrencyTab(IReadOnlyList<InstanceStash.Tab> tabs)
+    {
+        const byte CurrencyType = 3;
+        var visible = tabs.Where(t => !t.Hidden && t.HiddenKey == 0).ToList();
+        var byIndex = visible.ToDictionary(t => t.Index);
+
+        return visible
+            .Where(t => t.Type == CurrencyType)
+            .OrderBy(t => t.Parent != ushort.MaxValue && byIndex.TryGetValue(t.Parent, out var f) ? f.Position : t.Position)
+            .ThenBy(t => t.Parent != ushort.MaxValue ? 1 : 0)
+            .ThenBy(t => t.Position)
+            .ThenBy(t => t.Index)
+            .Select(t => (int?)t.Index)
+            .FirstOrDefault();
+    }
 }

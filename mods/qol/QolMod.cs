@@ -21,11 +21,13 @@ public sealed partial class QolMod : IMod, IDisposable
     sealed record LootChoices(int MaxItems = 250, bool Gold = true, bool AutoCollectGold = false, bool PlayerDropped = false, int LeaveWithin = 12,
         string FilterFolder = "", bool IgnoreFilter = false);
     sealed record DepositChoices(string[] Keep, bool ShownTabLast = true, bool ChartLocker = true, bool SulphurToLocker = true);
+    sealed record StashOpenChoices(bool DefaultLeftmost = true, bool ShiftOpensCurrency = true, bool CollapseTabList = true);
     sealed record MapChoices(string[] Rarities, bool Corrupted = false, int Top = 16);
     sealed record Choices(int Port, DepositChoices Deposit, LootChoices Loot, PriceChoices Prices, MapChoices Maps,
         bool UniqueCopies = true, bool VendorConfirm = true, bool StartOverlay = true,
         RequirementChoices? Requirements = null, bool HarvestPanel = true, bool Toasts = true, bool ToastSounds = true,
-        int ToastSeconds = 7, ButtonChoices? StashButtons = null, bool OverlayWithInGameUi = false, bool FreePortalKey = true);
+        int ToastSeconds = 7, ButtonChoices? StashButtons = null, bool OverlayWithInGameUi = false, bool FreePortalKey = true,
+        StashOpenChoices? StashOpen = null);
 
     Choices _choices = new(6170, new(["Portal Scroll", "Scroll of Wisdom"]), new(), new(), new(["normal", "magic", "rare"]));
     Action<string> _log = _ => { };
@@ -105,6 +107,7 @@ public sealed partial class QolMod : IMod, IDisposable
         LoadPrices();
         GameEvents.AreaTick.Add(id, GameEvents.Always(Tick));
         HookChartLocker(id);
+        HookStashOpen(id);
         HookAutoGold(id);
         HookPriceWatch(id);
         // Any mod can show a pop-up on the overlay: (player, text, the full path of a .wav to play or null).
@@ -392,6 +395,7 @@ public sealed partial class QolMod : IMod, IDisposable
             tabName,
             prices = state.Prices,
             freePortalKey = _choices.FreePortalKey,
+            collapseTabList = (_choices.StashOpen ?? new()).CollapseTabList,
             vendorArmed = DateTime.UtcNow < state.VendorArmedUntil,
             message = fresh ? state.Message : "",
             pickups = Pickups(state, false),

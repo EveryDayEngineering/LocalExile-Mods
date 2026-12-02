@@ -77,6 +77,8 @@ public sealed class QolClientMod : IClientMod
     }
     Btn? _loot, _invSort, _prices, _deposit, _vendor, _sortTab, _maps;
     int? _activeTabIndex;
+    bool _wasStashOpen;
+    int _collapseTabListTicks;
 
     string _lastMessage = "";
     int _lastToastId = -1;
@@ -542,7 +544,7 @@ public sealed class QolClientMod : IClientMod
         if (_unloading || _ctx is null) return;
         _sinceApply += dt;
         _sinceHeartbeat += dt;
-        bool needWork = _dirty || _areaTransition || _settle > 0 || _buttonsFailed || _priceRetryTicks > 0;
+        bool needWork = _dirty || _areaTransition || _settle > 0 || _buttonsFailed || _priceRetryTicks > 0 || _collapseTabListTicks > 0;
         if (!needWork)
         {
             // Calm 1.5s fallback resync when completely idle (zero per-frame native calls).
@@ -658,6 +660,22 @@ public sealed class QolClientMod : IClientMod
         Row(_sortTab, stash && gridTab);
         Row(_vendor, stash && gridTab, st.VendorArmed ? "Sell all?" : "Vendor tab");
         Row(_maps, stash && mapTab);
+
+        // Collapse the top-right stash tab list drawer(s) automatically when opening the stash (toggleable in QoL settings).
+        bool stashVisiblyOpen = stash && stashPanel is { Visible: true } && stashRect.Width > 100f;
+        if (stashVisiblyOpen && !_wasStashOpen)
+            _collapseTabListTicks = st.CollapseTabList ? 6 : 0;
+        else if (!stashVisiblyOpen)
+            _collapseTabListTicks = 0;
+        _wasStashOpen = stashVisiblyOpen;
+
+        if (stashVisiblyOpen && st.CollapseTabList && _collapseTabListTicks > 0)
+        {
+            _collapseTabListTicks--;
+            if (TryCollapseStashTabLists(hud, stashPanel!, stashRect))
+                _collapseTabListTicks = 0;
+        }
+
         Report(sw, stash, inventory);
 
         if (_s.MessagesAsToasts && st.Message.Length > 0 && st.Message != _lastMessage)
@@ -680,6 +698,101 @@ public sealed class QolClientMod : IClientMod
         PriceLines(showStaticPrices ? st.Pickups : "");
         Gems(show, st);
         Harvest(show, st);
+    }
+
+    /// <summary>Collapses PoE's right-side stash tab list drawer if it started open when the stash opened.
+    /// Clicks only the matching <c>tab_list_button</c> and never touches a drawer that is already closed.</summary>
+    static bool TryCollapseStashTabLists(IUiControl hud, IUiControl stashPanel, UiRect stashRect)
+    {
+        try
+        {
+            var drawer = FindVisibleTabListDrawer(stashPanel, stashPanel.NativeHandle, hud.NativeHandle, stashRect, maxDepth: 6)
+                ?? FindVisibleTabListDrawer(hud, stashPanel.NativeHandle, hud.NativeHandle, stashRect, maxDepth: 3);
+            if (drawer is null) return false;
+
+            var buttons = new List<IButton>(4);
+            CollectTabListButtons(stashPanel, buttons, maxDepth: 8);
+            if (buttons.Count == 0 && stashPanel.Find<IButton>("tab_list_button") is { Visible: true } fallbackBtn)
+                buttons.Add(fallbackBtn);
+            if (buttons.Count == 0) return false;
+
+            UiRect drawerRect = drawer.Rect;
+            // Pick the visible tab_list_button closest vertically to the open drawer (handles top-level & folder bars).
+            IButton best = buttons[0];
+            float bestDist = Math.Abs(best.Rect.Y - drawerRect.Y);
+            for (int i = 1; i < buttons.Count; i++)
+            {
+                float d = Math.Abs(buttons[i].Rect.Y - drawerRect.Y);
+                if (d < bestDist) { bestDist = d; best = buttons[i]; }
+            }
+            best.Click();
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    static bool IsModOwnedControl(IUiControl c)
+    {
+        string id = c.Id ?? "";
+        return id.StartsWith("qol_", StringComparison.OrdinalIgnoreCase)
+            || id.StartsWith("ec_", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static IUiControl? FindVisibleTabListDrawer(IUiControl root, nint stashHandle, nint hudHandle, UiRect stashRect, int maxDepth)
+    {
+        if (maxDepth < 0 || root.NativeHandle == 0) return null;
+        IReadOnlyList<IUiControl> children;
+        try { children = root.GetChildren(); }
+        catch (Exception) { return null; }
+
+        float rightEdge = stashRect.X + stashRect.Width;
+        for (int i = 0; i < children.Count; i++)
+        {
+            var c = children[i];
+            if (c.NativeHandle == 0 || !c.Visible || IsModOwnedControl(c)) continue;
+            if (c.NativeHandle != stashHandle && c.NativeHandle != hudHandle)
+            {
+                UiRect r = c.Rect;
+                // PoE's StashTabList drawer protrudes directly to the right of the 986-wide stash frame.
+                if (r.X >= rightEdge - 100f && r.X <= rightEdge + 80f
+                    && r.Y >= 0f && r.Y < 450f
+                    && r.Width >= 120f && r.Width <= 520f
+                    && r.Height >= 250f)
+                {
+                    return c;
+                }
+            }
+            if (maxDepth > 0)
+            {
+                var found = FindVisibleTabListDrawer(c, stashHandle, hudHandle, stashRect, maxDepth - 1);
+                if (found is not null) return found;
+            }
+        }
+        return null;
+    }
+
+    static void CollectTabListButtons(IUiControl root, List<IButton> results, int maxDepth)
+    {
+        if (maxDepth < 0 || root.NativeHandle == 0) return;
+        IReadOnlyList<IUiControl> children;
+        try { children = root.GetChildren(); }
+        catch (Exception) { return; }
+
+        for (int i = 0; i < children.Count; i++)
+        {
+            var c = children[i];
+            if (c.NativeHandle == 0 || !c.Visible || IsModOwnedControl(c)) continue;
+            if (string.Equals(c.Id, "tab_list_button", StringComparison.OrdinalIgnoreCase))
+            {
+                if (c is IButton btn) results.Add(btn);
+                else if (root.Find<IButton>("tab_list_button") is { } wrapped) results.Add(wrapped);
+            }
+            if (maxDepth > 0)
+                CollectTabListButtons(c, results, maxDepth - 1);
+        }
     }
 
     IUiWindow? LoadIntoHud(string virtualPath, string text, string windowIdPrefix, out nint parentHandle)
@@ -861,10 +974,10 @@ public sealed class QolClientMod : IClientMod
 
     // ---- the server mod's /state answer ----
 
-    sealed record State(bool Connected, bool Prices, bool FreePortalKey, string TabType, bool VendorArmed, string Message, string Pickups,
+    sealed record State(bool Connected, bool Prices, bool FreePortalKey, bool CollapseTabList, string TabType, bool VendorArmed, string Message, string Pickups,
         string Toast, string ToastSound, int ToastId, string Gems, bool Harvest, string Crafts, bool OverlayFloats, string PickupStyle)
     {
-        public static readonly State None = new(false, false, false, "", false, "", "", "", "", -1, "", false, "", false, "float");
+        public static readonly State None = new(false, false, false, true, "", false, "", "", "", "", -1, "", false, "", false, "float");
 
         public static State Parse(string json)
         {
@@ -874,9 +987,11 @@ public sealed class QolClientMod : IClientMod
                 using var doc = JsonDocument.Parse(json);
                 var r = doc.RootElement;
                 string S(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-                bool B(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
+                bool B(string n, bool def = false) => r.TryGetProperty(n, out var v)
+                    ? (v.ValueKind == JsonValueKind.True ? true : v.ValueKind == JsonValueKind.False ? false : def)
+                    : def;
                 int I(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int x) ? x : -1;
-                return new(B("connected"), B("prices"), B("freePortalKey"), S("tabType"), B("vendorArmed"), S("message"), S("pickups"), S("toast"),
+                return new(B("connected"), B("prices"), B("freePortalKey"), B("collapseTabList", true), S("tabType"), B("vendorArmed"), S("message"), S("pickups"), S("toast"),
                     S("toastSound"), I("toastId"), S("gems"), B("harvest"), S("crafts"), B("overlayFloats"), S("pickupStyle"));
             }
             catch (JsonException) { return None; }

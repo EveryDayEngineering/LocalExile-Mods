@@ -324,6 +324,34 @@
       "description": "When on, pressing PoE's own Use Portal Scroll keybind (from Options -> Input) opens a portal without needing or consuming a Portal Scroll in your inventory.",
       "applies": "now"
     },
+    "stashOpen": {
+      "type": "group",
+      "label": "Opening the stash",
+      "description": "Controls which tab opens first and whether the stash tab list drawer starts collapsed.",
+      "settings": {
+        "defaultLeftmost": {
+          "type": "bool",
+          "default": true,
+          "label": "Default to leftmost tab",
+          "description": "Always open your personal stash on the leftmost visible tab (accounting for folders) instead of the last visited tab.",
+          "applies": "now"
+        },
+        "shiftOpensCurrency": {
+          "type": "bool",
+          "default": true,
+          "label": "Hold Shift to open Currency tab",
+          "description": "When holding Shift while clicking your stash, open directly on your Currency tab.",
+          "applies": "now"
+        },
+        "collapseTabList": {
+          "type": "bool",
+          "default": true,
+          "label": "Start with tab list closed",
+          "description": "Collapse the top-right stash tab list drawer automatically when opening the stash (LECE client mod).",
+          "applies": "now"
+        }
+      }
+    },
     "requirements": {
       "type": "group",
       "label": "Item restrictions",
