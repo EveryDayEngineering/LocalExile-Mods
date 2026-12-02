@@ -32,68 +32,59 @@ public sealed class DeathRecapClientMod : IClientMod
     const int DebuffScrollTrackHeight = DebuffsHeight - SectionHeader - 12;
 
     // Debuff icons: PoE1's Ultimatum modifier art (77x78, indexed in UIImages); raw BuffIcons cannot be loaded by mod UI.
-    static readonly (string Kind, string Sprite)[] DebuffIcons =
-    [
-        // Elemental ailments
-        ("Ignited", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Flamethrower"),
-        ("Chilled", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection"),
-        ("Frozen", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection"),
-        ("Shocked", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/StormcallerRunes"),
-        // Alternate elemental ailments
-        ("Scorched", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ElementalTotem"),
-        ("Brittle", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/DeadlyMonsters"),
-        ("Sapped", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/OccasionalImpotence"),
-        // Damaging ailments & DoT debuffs
-        ("Bleeding", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/CorruptedBlood"),
-        ("Poisoned", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ChokingMiasma"),
-        ("CorruptedBlood", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/BloodAltar"),
-        ("Decay", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ChaoticTouch"),
-        // Combat non-damaging debuffs
-        ("Crushed", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/OverwhelmingMonsters"),
-        ("Maimed", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Sawblade"),
-        ("Hindered", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/HinderingFlasks"),
-        ("Blinded", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ScatteredProjectiles"),
-        ("Intimidated", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/EscalatingDamageTaken"),
-        ("Unnerved", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/LightningDamageFromMana"),
-        ("Withered", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/MonsterAppliesRuin"),
-        ("CoveredInAsh", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Flamethrower"),
-        ("CoveredInFrost", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection"),
-        ("Debilitated", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ReducedRecovery"),
-        // Exposures
-        ("FireExposure", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/PlayerDebuffMinusMaxElementalResistancesModifier"),
-        ("ColdExposure", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/PlayerDebuffMinusMaxElementalResistancesModifier"),
-        ("LightningExposure", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/PlayerDebuffMinusMaxElementalResistancesModifier"),
-        // Curses, Marks & Silence
-        ("Vulnerability", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/CurseAilmentReflection"),
-        ("TemporalChains", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/BuffsExpireFaster"),
-        ("Enfeeble", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/LessenedReach"),
-        ("ElementalWeakness", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/CurseAilmentReflection"),
-        ("Flammability", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Flamethrower"),
-        ("Frostbite", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection"),
-        ("Conductivity", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/StormcallerRunes"),
-        ("Despair", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ChaoticTouch"),
-        ("Punishment", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/EscalatingDamageTaken"),
-        ("Silence", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/LimitedFlasks"),
-        ("MarkedForDeath", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/LethalRareMonsters"),
-        ("Curse", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/CurseAilmentReflection"),
-        // Hostile grounds & hazards
-        ("BurningGround", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Flamethrower"),
-        ("CausticGround", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ChokingMiasma"),
-        ("DesecratedGround", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/GraveyardDemonModifier"),
-        ("ChilledGround", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection"),
-        ("ShockedGround", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/StormcallerRunes"),
-        ("Slowed", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/QuicksandDemonModifier"),
-        ("Other", "Art/2DArt/UIImages/InGame/Ultimatum/Icons/EncounterDaemonEffect"),
-    ];
-
-    static readonly Dictionary<string, int> DebuffSlotByKind = BuildDebuffSlotMap();
-
-    static Dictionary<string, int> BuildDebuffSlotMap()
+    static readonly Dictionary<string, string> DebuffSprites = new(StringComparer.Ordinal)
     {
-        var map = new Dictionary<string, int>(DebuffIcons.Length, StringComparer.Ordinal);
-        for (int i = 0; i < DebuffIcons.Length; i++) map[DebuffIcons[i].Kind] = i;
-        return map;
-    }
+        // Elemental ailments
+        ["Ignited"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Flamethrower",
+        ["Chilled"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection",
+        ["Frozen"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection",
+        ["Shocked"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/StormcallerRunes",
+        // Alternate elemental ailments
+        ["Scorched"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ElementalTotem",
+        ["Brittle"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/DeadlyMonsters",
+        ["Sapped"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/OccasionalImpotence",
+        // Damaging ailments & DoT debuffs
+        ["Bleeding"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/CorruptedBlood",
+        ["Poisoned"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ChokingMiasma",
+        ["CorruptedBlood"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/BloodAltar",
+        ["Decay"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ChaoticTouch",
+        // Combat non-damaging debuffs
+        ["Crushed"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/OverwhelmingMonsters",
+        ["Maimed"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Sawblade",
+        ["Hindered"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/HinderingFlasks",
+        ["Blinded"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ScatteredProjectiles",
+        ["Intimidated"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/EscalatingDamageTaken",
+        ["Unnerved"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/LightningDamageFromMana",
+        ["Withered"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/MonsterAppliesRuin",
+        ["CoveredInAsh"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Flamethrower",
+        ["CoveredInFrost"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection",
+        ["Debilitated"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ReducedRecovery",
+        // Exposures
+        ["FireExposure"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/PlayerDebuffMinusMaxElementalResistancesModifier",
+        ["ColdExposure"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/PlayerDebuffMinusMaxElementalResistancesModifier",
+        ["LightningExposure"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/PlayerDebuffMinusMaxElementalResistancesModifier",
+        // Curses, Marks & Silence
+        ["Vulnerability"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/CurseAilmentReflection",
+        ["TemporalChains"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/BuffsExpireFaster",
+        ["Enfeeble"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/LessenedReach",
+        ["ElementalWeakness"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/CurseAilmentReflection",
+        ["Flammability"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Flamethrower",
+        ["Frostbite"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection",
+        ["Conductivity"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/StormcallerRunes",
+        ["Despair"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ChaoticTouch",
+        ["Punishment"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/EscalatingDamageTaken",
+        ["Silence"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/LimitedFlasks",
+        ["MarkedForDeath"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/LethalRareMonsters",
+        ["Curse"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/CurseAilmentReflection",
+        // Hostile grounds & hazards
+        ["BurningGround"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/Flamethrower",
+        ["CausticGround"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/ChokingMiasma",
+        ["DesecratedGround"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/GraveyardDemonModifier",
+        ["ChilledGround"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/FrostInfection",
+        ["ShockedGround"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/StormcallerRunes",
+        ["Slowed"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/QuicksandDemonModifier",
+        ["Other"] = "Art/2DArt/UIImages/InGame/Ultimatum/Icons/EncounterDaemonEffect",
+    };
 
     // Hover description box, as headhunterqol's: gold title, blue lines.
     const int TipWidth = 450, TipMaxLines = 6, TipPadX = 12, TipPadY = 10, TipTitleHeight = 28, TipTitleGap = 4, TipLineHeight = 24, TipBottomPad = 12;
@@ -132,7 +123,7 @@ public sealed class DeathRecapClientMod : IClientMod
     static readonly string[] TypeColours =
         ["rgb( 210, 200, 190 )", "rgb( 255, 128, 64 )", "rgb( 110, 170, 255 )", "rgb( 255, 225, 90 )", "rgb( 215, 110, 235 )"];
 
-    // Initialized after DebuffIcons, TypeIcons, TypeBarColours, and TypeColours so all arrays are populated first.
+    // Build the layout after initializing the type icons and colours.
     static readonly string PanelMarkup = BuildMarkup();
     static readonly string ButtonMarkup = BuildButtonMarkup();
 
@@ -146,8 +137,8 @@ public sealed class DeathRecapClientMod : IClientMod
     ILabel? _subtitle, _killingBlow, _attackersHeader;
     readonly ILabel?[] _typeMain = new ILabel?[5], _typeDot = new ILabel?[5];
     readonly IUiControl?[] _typeRow = new IUiControl?[5], _typeTrack = new IUiControl?[5], _typeFill = new IUiControl?[5], _typeMit = new IUiControl?[5];
-    readonly IUiControl?[] _debuffSlots = new IUiControl?[DebuffIcons.Length];
-    readonly bool[] _slotShown = new bool[DebuffIcons.Length];
+    readonly IUiControl?[] _debuffSlots = new IUiControl?[SlotsPerRow];
+    readonly IPicture?[] _debuffPictures = new IPicture?[SlotsPerRow];
     ILabel? _debuffsHeader, _debuffsToggle, _debuffsNone;
     IUiControl? _debuffsBand, _debuffsBox, _debuffScrollTrack, _debuffScrollThumb;
     bool _debuffsOpen = true;
@@ -290,11 +281,10 @@ public sealed class DeathRecapClientMod : IClientMod
             _typeMit[i] = window.Find<IUiControl>($"type_mit_{i}");
             _typeZone[i] = window.Find<IUiControl>($"type_zone_{i}");
         }
-        for (int i = 0; i < DebuffIcons.Length; i++)
+        for (int i = 0; i < SlotsPerRow; i++)
         {
             _debuffSlots[i] = window.Find<IUiControl>($"debuff_slot_{i}");
-            if (_debuffSlots[i] is { } slot) slot.Visible = false;
-            _slotShown[i] = false;
+            _debuffPictures[i] = window.Find<IPicture>($"debuff_icon_{i}");
         }
         _debuffsHeader = window.Find<ILabel>("debuffs_header");
         _debuffsToggle = window.Find<ILabel>("debuffs_toggle");
@@ -427,7 +417,7 @@ public sealed class DeathRecapClientMod : IClientMod
         Array.Clear(_typeMain); Array.Clear(_typeDot); Array.Clear(_typeRow);
         Array.Clear(_typeTrack); Array.Clear(_typeFill); Array.Clear(_typeMit);
         Array.Clear(_debuffSlots);
-        Array.Clear(_slotShown);
+        Array.Clear(_debuffPictures);
         _debuffsHeader = _debuffsToggle = _debuffsNone = null;
         _debuffsBand = _debuffsBox = _debuffScrollTrack = _debuffScrollThumb = null;
         _debuffScroll = 0;
@@ -617,14 +607,18 @@ public sealed class DeathRecapClientMod : IClientMod
     {
         _hoverCells.Clear();
         _hoverByHandle.Clear();
+        _lastHandle = -1;
+        _lastMouseX = float.NaN;
+        HideTip();
         var debuffs = _recap?.Debuffs;
-        if (_debuffsOpen && debuffs is { Count: > 0 })
+        if (_debuffsOpen && debuffs is not null)
         {
-            for (int d = 0; d < debuffs.Count; d++)
+            int start = _debuffScroll * SlotsPerRow;
+            for (int i = 0; i < SlotsPerRow && start + i < debuffs.Count; i++)
             {
-                var debuff = debuffs[d];
-                if (DebuffSlotByKind.TryGetValue(debuff.Kind, out int k) && _slotShown[k] && _debuffSlots[k] is { } slot)
-                    RegisterHoverCell(new HoverCell(slot, debuff.Kind, () => (debuff.Name, debuff.Lines), IsDebuff: true));
+                if (_debuffSlots[i] is not { } slot) continue;
+                var debuff = debuffs[start + i];
+                RegisterHoverCell(new HoverCell(slot, $"debuff {start + i + 1}", () => (debuff.Name, debuff.Lines), IsDebuff: true));
             }
         }
         PopulateStaticHoverCells();
@@ -636,8 +630,6 @@ public sealed class DeathRecapClientMod : IClientMod
         return count <= SlotsPerRow ? 0 : (count - 1) / SlotsPerRow;
     }
 
-    /// <summary>One large icon box per active debuff (5 per row, scrollable by row with a PoE orange scrollbar when > 5);
-    /// only touches slots whose visibility or position changed, then refreshes the cached hover table.</summary>
     void RenderDebuffs()
     {
         IReadOnlyList<DeathRecapDebuff> debuffs = _recap?.Debuffs ?? [];
@@ -645,46 +637,18 @@ public sealed class DeathRecapClientMod : IClientMod
         _debuffScroll = Math.Clamp(_debuffScroll, 0, maxScroll);
         Set(_debuffsHeader, debuffs.Count > 0 ? $"Debuffs ({debuffs.Count})" : "Debuffs");
         Set(_debuffsToggle, _debuffsOpen ? "[-]" : "[+]");
-        Set(_debuffsNone, _debuffsOpen && debuffs.Count == 0 && _recap is { TotalDamage: > 0 } ? "None" : "");
+        Set(_debuffsNone, _debuffsOpen && debuffs.Count == 0 && _recap is not null ? "None" : "");
 
-        // Hide any previously shown slots before laying out the new active set.
-        for (int k = 0; k < _slotShown.Length; k++)
+        int start = _debuffScroll * SlotsPerRow;
+        for (int i = 0; i < SlotsPerRow; i++)
         {
-            if (_slotShown[k])
+            if (_debuffSlots[i] is not { } slot) continue;
+            bool visible = _debuffsOpen && start + i < debuffs.Count;
+            slot.Visible = visible;
+            if (visible && _debuffPictures[i] is { } picture)
             {
-                if (_debuffSlots[k] is { } oldSlot) { oldSlot.Visible = false; oldSlot.SetPosition(0f, Parked); }
-                _slotShown[k] = false;
-            }
-        }
-
-        _hoverCells.Clear();
-        _hoverByHandle.Clear();
-
-        UiRect box = _debuffsBox?.Rect ?? default;
-        if (_debuffsOpen && debuffs.Count > 0 && box.Width > 0f)
-        {
-            float unit = 1f, x = 0f, y = 0f;
-            int start = _debuffScroll * SlotsPerRow;
-            int shown = 0;
-            for (int d = start; d < debuffs.Count && shown < SlotsPerRow; d++)
-            {
-                var debuff = debuffs[d];
-                if (!DebuffSlotByKind.TryGetValue(debuff.Kind, out int k) || _slotShown[k]) continue;
-                if (_debuffSlots[k] is not { } slot) continue;
-                slot.Visible = true;
-                slot.SetPosition(0f, 0f); // measure where the layout centres it, then move it to its place
-                UiRect at = slot.Rect;
-                if (shown == 0)
-                {
-                    unit = at.Height > 0f ? at.Height / SlotSize : 1f;
-                    x = box.X + (14f * unit);
-                    y = box.Y + ((SectionHeader + 12f) * unit);
-                }
-                float sx = x + (shown * (SlotSize + SlotGap) * unit);
-                slot.SetPosition(sx - at.X, y - at.Y);
-                _slotShown[k] = true;
-                RegisterHoverCell(new HoverCell(slot, debuff.Kind, () => (debuff.Name, debuff.Lines), IsDebuff: true));
-                shown++;
+                string sprite = DebuffSprites.GetValueOrDefault(debuffs[start + i].Kind) ?? DebuffSprites["Other"];
+                if (picture.TexturePath != sprite) picture.SetTexture(sprite);
             }
         }
 
@@ -704,7 +668,7 @@ public sealed class DeathRecapClientMod : IClientMod
                 thumb.SetPosition(0f, top - ((DebuffScrollTrackHeight - thumbH) / 2f));
             }
         }
-        PopulateStaticHoverCells();
+        RebuildHoverCells();
     }
 
     void RegisterHoverCell(HoverCell cell)
@@ -1165,23 +1129,23 @@ public sealed class DeathRecapClientMod : IClientMod
             Zone(sb, $"attacker_row_{i}", rx + 6, attackersTop + (i * AttackerRow), RightWidth - 12, AttackerRow - 2);
         Zone(sb, "killing_blow_zone", Pad + 150, killingY, Inner - 300, 26);
 
-        // Debuff icon boxes, one per kind (a sprite is fixed in the layout); no location: code places the active ones.
-        for (int k = 0; k < DebuffIcons.Length; k++)
+        // Reuse one picture and one hover target per visible position.
+        for (int k = 0; k < SlotsPerRow; k++)
         {
             const int icon = SlotSize - 10;
             sb.AppendLine("\tbegin Frame");
             sb.AppendLine($"\t\tid = debuff_slot_{k};");
+            sb.AppendLine($"\t\tlocation = {rx + 14 + k * (SlotSize + SlotGap)}, {dy + SectionHeader + 12};");
             sb.AppendLine($"\t\tsize = {SlotSize}, {SlotSize};");
             sb.AppendLine("\t\tvisible = false;");
             sb.AppendLine("\t\tbackground_colour = argb( 255, 14, 11, 9 );");
             sb.AppendLine($"\t\tpixel_border_colour = {Rim};");
             sb.AppendLine("\t\tmouse_enabled = true;"); // a hover cell itself
-            sb.AppendLine("\t\tbegin Frame");
+            sb.AppendLine("\t\tbegin Picture");
             sb.AppendLine($"\t\t\tid = debuff_icon_{k};");
             sb.AppendLine($"\t\t\tlocation = 5, 5;");
             sb.AppendLine($"\t\t\tsize = {icon}, {icon};");
             sb.AppendLine("\t\t\tmouse_enabled = false;");
-            sb.AppendLine($"\t\t\tbackground = \"{DebuffIcons[k].Sprite}\", stretch;");
             sb.AppendLine("\t\tend");
             sb.AppendLine("\tend");
         }
