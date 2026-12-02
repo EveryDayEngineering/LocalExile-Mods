@@ -188,7 +188,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
             var active = Debuffs(player, now, recent ? state.Blind : default, includePlayerDebuffs: true);
             debuffs = recent && state.Debuffs is { Length: > 0 } observed
                 ? [.. active.Concat(observed.Where(d => d.Kind != "Blinded" || state.Blind.Until > now))
-                    .DistinctBy(d => d.Kind is "Curse" or "Other" ? d.Name : d.Kind)] : active;
+                    .DistinctBy(d => (d.Kind, d.Kind is "Curse" or "Other" or "Slowed" ? d.Name : null))] : active;
             state.Hits.Clear();
             state.Ticks.Clear();
             state.Debuffs = null;
@@ -536,8 +536,11 @@ public sealed class DeathRecapMod : IMod, IDisposable
         {
             int slow = Math.Abs(SumStat(Stat.BaseMovementVelocityPlusPct));
             string label = PrettyId(id);
+            int recovery = SumStat(Stat.LifeRecoveryRatePlusPct);
+            string effect = slow > 0 ? string.Create(c, $"{slow}% reduced Movement Speed")
+                : recovery < 0 ? string.Create(c, $"{-(long)recovery}% reduced Life Recovery Rate") : "Active debuff";
             return new("Slowed", slow > 0 ? string.Create(c, $"{label} ({slow}%)") : label,
-                WithRem(slow > 0 ? string.Create(c, $"{slow}% reduced Movement Speed") : "Movement impaired"));
+                WithRem(effect));
         }
 
         // Fallback for any other visible PlayerDebuff row
