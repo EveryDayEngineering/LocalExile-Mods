@@ -225,7 +225,7 @@ public sealed class DeathRecapClientMod : IClientMod
             _recap = recap;
             _attackerScroll = 0;
             _debuffScroll = 0;
-            if (recap.OpenPanel && !IsOpen) Open();
+            if (recap.OpenPanel && !IsOpen) Open(requestLatest: false);
             else Render();
         })));
         game.Lifecycle.AreaLeft += OnAreaLeft;
@@ -254,7 +254,7 @@ public sealed class DeathRecapClientMod : IClientMod
 
     void OnDisconnected(string? _) { _recap = null; Close(); CloseButton(); }
 
-    void Open()
+    void Open(bool requestLatest = true)
     {
         if (_unloading || _context is not { } ctx || IsOpen) return;
         IUiControl? hud = ctx.Game.Screens.GetPanelControl(GamePanel.Hud);
@@ -328,6 +328,7 @@ public sealed class DeathRecapClientMod : IClientMod
         SeedPollScale((2f * r.X) + r.Width, screenH);
         HideTip();
         Render();
+        if (requestLatest && ctx.Game.Screens.IsInGame) ctx.Net.Send(new DeathRecapRequest());
     }
 
     static void Discard(IUiWindow window)
@@ -376,6 +377,7 @@ public sealed class DeathRecapClientMod : IClientMod
         }
         _button = window;
         _buttonFrame = frame;
+        ctx.Net.Send(new DeathRecapRequest());
         // The native Button's Clicked when the SDK exposes it as IButton; otherwise the rect fallback in OnMouse toggles.
         _recapButton = window.Find<IButton>("recap_button");
         if (_recapButton is not null) _recapButton.Clicked += ToggleFromClick;

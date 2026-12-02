@@ -38,7 +38,7 @@ internal sealed class NativeBridgeProtocol
 
     public void Clear() => _clients.Clear();
 
-    public async Task<bool> TryHandleRulesetActionAsync(Player player, byte[] message)
+    public async Task<bool> TryHandleRulesetActionAsync(Player player, byte[] message, Func<Player, DeathRecapNotification?> lastRecap)
     {
         byte row;
         byte[] payload;
@@ -59,8 +59,11 @@ internal sealed class NativeBridgeProtocol
             return false;
         }
 
-        if (!string.Equals(channel, ModChannel, StringComparison.Ordinal)) return false;
+        if (!string.Equals(channel, ModChannel, StringComparison.Ordinal) || messageType != nameof(DeathRecapRequest))
+            return false;
         _clients.GetOrCreateValue(player).HasPlugin = true;
+        if (lastRecap(player) is { } last)
+            await SendRecapAsync(player, last).ConfigureAwait(false);
         return true;
     }
 

@@ -64,10 +64,12 @@ public sealed class DeathRecapMod : IMod, IDisposable
             _lastRecaps.TryRemove(Program.CharacterName(player), out _);
             return Task.CompletedTask;
         }));
-        _subscriptions.Add(GameEvents.Packet(InstanceRulesets.ActionId).Add(id, _bridge.TryHandleRulesetActionAsync));
+        Func<Player, DeathRecapNotification?> lastRecap = player => _lastRecaps.GetValueOrDefault(Program.CharacterName(player));
+        _subscriptions.Add(GameEvents.Packet(InstanceRulesets.ActionId).Add(id,
+            (player, message) => _bridge.TryHandleRulesetActionAsync(player, message, lastRecap)));
         _subscriptions.Add(GameEvents.Command(id, "recap", Usage, async (player, _) =>
         {
-            var last = _lastRecaps.GetValueOrDefault(Program.CharacterName(player));
+            var last = lastRecap(player);
             foreach (string line in last is null ? ["No death recorded yet this session."] : Describe(last))
                 await player.Commands!.Reply(line);
             if (last is not null && _bridge.IsPluginReady(player)) await _bridge.SendRecapAsync(player, last with { OpenPanel = true });

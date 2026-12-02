@@ -29,6 +29,9 @@ public sealed record DeathRecapType(string Type, int Taken, int Mitigated, int O
 /// (<see cref="DeathRecapProtocol.Types"/> order).</summary>
 public sealed record DeathRecapAttacker(string Name, int Hits, int Damage, int Physical, int Fire, int Cold, int Lightning, int Chaos);
 
+/// <summary>Fetch the last recap on this connection, including after a mod reload.</summary>
+public sealed record DeathRecapRequest;
+
 /// <summary>Server-to-client: the recap of the player's last death.</summary>
 public sealed record DeathRecapNotification(
     int TotalDamage,
