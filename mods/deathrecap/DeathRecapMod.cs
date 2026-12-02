@@ -16,7 +16,6 @@ namespace LocalExile.Mods.DeathRecap;
 public sealed class DeathRecapMod : IMod, IDisposable
 {
     const double WindowSeconds = 10;
-    const double TickBucketSeconds = 0.25; // over-time damage arrives every frame: kept in quarter-second buckets
     const double DebuffRefreshSeconds = 0.5; // non-lethal debuff snapshot cadence (lethal hits snapshot immediately)
     const string Usage = "/recap (your last death: damage taken by type and by attacker)";
 
@@ -32,28 +31,19 @@ public sealed class DeathRecapMod : IMod, IDisposable
         public int MitigatedAt(int i) => i switch { 0 => M0, 1 => M1, 2 => M2, 3 => M3, _ => M4 };
     }
 
-    /// <summary>Damage over time of one type and source within one bucket.</summary>
-    internal sealed class Tick(double start, int type, string source)
-    {
-        public readonly double Start = start;
-        public double Now = start;
-        public readonly int Type = type;
-        public readonly string Source = source;
-        public int Amount;
-    }
+    internal readonly record struct Tick(double Now, int Type, string Source, int Amount);
 
     sealed class State
     {
         public readonly object Gate = new();
         public readonly Queue<Hit> Hits = new();
         public readonly Queue<Tick> Ticks = new();
-        public readonly Tick?[] LastTick = new Tick?[5]; // O(1) current bucket per damage type
-        public DeathRecapNotification? Last;
         public DeathRecapDebuff[] Debuffs = []; // as of the lethal hit or latest throttled refresh
         public double DebuffsAt = double.NegativeInfinity;
     }
 
-    readonly ConcurrentDictionary<string, State> _states = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<Player, State> _states = new();
+    readonly ConcurrentDictionary<string, DeathRecapNotification> _lastRecaps = new(StringComparer.Ordinal);
     readonly NativeBridgeProtocol _bridge = new();
     readonly List<IDisposable> _subscriptions = [];
 
@@ -63,11 +53,21 @@ public sealed class DeathRecapMod : IMod, IDisposable
         _subscriptions.Add(GameEvents.MonsterHitTaken.Add(id, OnHit));
         _subscriptions.Add(GameEvents.PlayerDamageOverTime.Add(id, OnDamageOverTime));
         _subscriptions.Add(GameEvents.PlayerDeath.Add(id, OnDeath));
-        _subscriptions.Add(GameEvents.PlayerLeaving.Add(id, (player, _) => { _bridge.Remove(player); return Task.CompletedTask; }));
+        _subscriptions.Add(GameEvents.PlayerLeaving.Add(id, (player, instance) =>
+        {
+            _states.TryRemove(player, out _);
+            _bridge.Remove(player);
+            return Task.CompletedTask;
+        }));
+        _subscriptions.Add(GameEvents.CharacterAtRest.Add(id, player =>
+        {
+            _lastRecaps.TryRemove(Program.CharacterName(player), out _);
+            return Task.CompletedTask;
+        }));
         _subscriptions.Add(GameEvents.Packet(InstanceRulesets.ActionId).Add(id, _bridge.TryHandleRulesetActionAsync));
         _subscriptions.Add(GameEvents.Command(id, "recap", Usage, async (player, _) =>
         {
-            var last = StateOf(player) is { } s ? s.Last : null;
+            var last = _lastRecaps.GetValueOrDefault(Program.CharacterName(player));
             foreach (string line in last is null ? ["No death recorded yet this session."] : Describe(last))
                 await player.Commands!.Reply(line);
             if (last is not null && _bridge.IsPluginReady(player)) await _bridge.SendRecapAsync(player, last with { OpenPanel = true });
@@ -80,9 +80,8 @@ public sealed class DeathRecapMod : IMod, IDisposable
         _subscriptions.Clear();
         _bridge.Clear();
         _states.Clear();
+        _lastRecaps.Clear();
     }
-
-    State? StateOf(Player player) => _states.GetValueOrDefault(Program.CharacterName(player));
 
     static int TypeIndex(DamageType type) => type switch
     {
@@ -112,7 +111,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
         int tk3 = (int)Math.Round(t3 * scale), m3 = Math.Max(0, (int)Math.Round(hit.Incoming[DamageType.Lightning].Min) - tk3);
         int tk4 = (int)Math.Round(t4 * scale), m4 = Math.Max(0, (int)Math.Round(hit.Incoming[DamageType.Chaos].Min) - tk4);
 
-        var state = _states.GetOrAdd(Program.CharacterName(hit.Player), static _ => new State());
+        var state = _states.GetOrAdd(hit.Player, static _ => new State());
         DeathRecapDebuff[]? debuffs = null;
         if (hit.Player.PlayerLife == 0 || hit.Now - state.DebuffsAt >= DebuffRefreshSeconds)
             debuffs = Debuffs(hit.Player, hit.Now);
@@ -125,28 +124,20 @@ public sealed class DeathRecapMod : IMod, IDisposable
         }
     }
 
-    // Under the combat lock, every frame a damage over time ticks: O(1) bucket add, debuff refresh on lethal or at 2 Hz.
+    // Keep each payment's timestamp so the ten-second cutoff can split consecutive ticks of the same effect.
     void OnDamageOverTime(Player player, DamageType type, int amount, double now)
     {
         int index = TypeIndex(type);
         if (index < 0 || amount <= 0) return;
         string source = SourceOf(player, type, now);
-        var state = _states.GetOrAdd(Program.CharacterName(player), static _ => new State());
+        var state = _states.GetOrAdd(player, static _ => new State());
         DeathRecapDebuff[]? debuffs = null;
         if (player.PlayerLife <= (uint)amount || now - state.DebuffsAt >= DebuffRefreshSeconds)
             debuffs = Debuffs(player, now);
         lock (state.Gate)
         {
             if (debuffs is not null) { state.Debuffs = debuffs; state.DebuffsAt = now; }
-            var bucket = state.LastTick[index];
-            if (bucket is null || !string.Equals(bucket.Source, source, StringComparison.Ordinal) || now - bucket.Start >= TickBucketSeconds)
-            {
-                bucket = new Tick(now, index, source);
-                state.Ticks.Enqueue(bucket);
-                state.LastTick[index] = bucket;
-            }
-            bucket.Amount += amount;
-            bucket.Now = now;
+            state.Ticks.Enqueue(new Tick(now, index, source, amount));
             Prune(state, now);
         }
     }
@@ -154,11 +145,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
     static void Prune(State state, double now)
     {
         while (state.Hits.TryPeek(out var old) && now - old.Now > WindowSeconds) state.Hits.Dequeue();
-        while (state.Ticks.TryPeek(out var old) && now - old.Now > WindowSeconds)
-        {
-            state.Ticks.Dequeue();
-            if (ReferenceEquals(state.LastTick[old.Type], old)) state.LastTick[old.Type] = null;
-        }
+        while (state.Ticks.TryPeek(out var old) && now - old.Now > WindowSeconds) state.Ticks.Dequeue();
     }
 
     /// <summary>What a tick of damage over time came from, by the ailments the player has as it ticks.</summary>
@@ -175,23 +162,24 @@ public sealed class DeathRecapMod : IMod, IDisposable
     async Task OnDeath(PlayerDiedContext death)
     {
         var player = death.Player;
-        var state = _states.GetOrAdd(Program.CharacterName(player), static _ => new State());
+        var state = _states.GetOrAdd(player, static _ => new State());
         Hit[] hits;
         Tick[] ticks;
         DeathRecapDebuff[] debuffs;
         lock (state.Gate)
         {
+            double now = Game.AreaTime(player);
+            Prune(state, now);
             hits = [.. state.Hits];
             ticks = [.. state.Ticks];
-            debuffs = state.Debuffs;
+            debuffs = now - state.DebuffsAt <= WindowSeconds ? state.Debuffs : [];
             state.Hits.Clear();
             state.Ticks.Clear();
-            Array.Clear(state.LastTick);
             state.Debuffs = [];
             state.DebuffsAt = double.NegativeInfinity;
         }
         var recap = Build(hits, ticks, debuffs);
-        lock (state.Gate) state.Last = recap;
+        _lastRecaps[Program.CharacterName(player)] = recap;
 
         if (_bridge.IsPluginReady(player)) await _bridge.SendRecapAsync(player, recap);
         if (player.Commands is { } chat)
@@ -232,7 +220,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
 
         var dealt = new Dictionary<string, int>(StringComparer.Ordinal);
         Dictionary<string, int>?[] typeSources = new Dictionary<string, int>?[5];
-        Tick? lastTick = null;
+        Tick lastTick = default;
         for (int k = 0; k < ticks.Count; k++)
         {
             var tick = ticks[k];
@@ -241,7 +229,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
             dealt[tick.Source] = dealt.GetValueOrDefault(tick.Source) + tick.Amount;
             var map = typeSources[tick.Type] ??= new Dictionary<string, int>(StringComparer.Ordinal);
             map[tick.Source] = map.GetValueOrDefault(tick.Source) + tick.Amount;
-            if (lastTick is null || tick.Now > lastTick.Now) lastTick = tick;
+            if (k == 0 || tick.Now >= lastTick.Now) lastTick = tick;
         }
 
         var types = new DeathRecapType[5];
@@ -294,11 +282,11 @@ public sealed class DeathRecapMod : IMod, IDisposable
             }
         }
 
-        double first = Math.Min(hits.Count > 0 ? hits[0].Now : double.MaxValue, ticks.Count > 0 ? ticks[0].Start : double.MaxValue);
+        double first = Math.Min(hits.Count > 0 ? hits[0].Now : double.MaxValue, ticks.Count > 0 ? ticks[0].Now : double.MaxValue);
         double lastHitAt = hits.Count > 0 ? hits[^1].Now : double.MinValue;
         string killing;
         double end;
-        if (lastTick is not null && lastTick.Now > lastHitAt)
+        if (ticks.Count > 0 && lastTick.Now > lastHitAt)
         {
             killing = string.Create(c, $"Killing blow: {lastTick.Source}, {lastTick.Amount:N0} ({DeathRecapProtocol.Types[lastTick.Type]} over time)");
             end = lastTick.Now;
