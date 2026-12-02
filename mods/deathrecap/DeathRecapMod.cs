@@ -23,7 +23,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
     static readonly DamageType[] Order = [DamageType.Physical, DamageType.Fire, DamageType.Cold, DamageType.Lightning, DamageType.Chaos];
 
     internal readonly record struct Hit(
-        double Now, string Attacker, int Damage,
+        double Now, uint AttackerId, string Attacker, int Damage,
         int T0, int T1, int T2, int T3, int T4,
         int M0, int M1, int M2, int M3, int M4)
     {
@@ -115,7 +115,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
         DeathRecapDebuff[]? debuffs = null;
         if (hit.Player.PlayerLife == 0 || hit.Now - state.DebuffsAt >= DebuffRefreshSeconds)
             debuffs = Debuffs(hit.Player, hit.Now);
-        var entry = new Hit(hit.Now, NameOf(hit.Attacker), hit.Damage, tk0, tk1, tk2, tk3, tk4, m0, m1, m2, m3, m4);
+        var entry = new Hit(hit.Now, hit.AttackerId, NameOf(hit.Attacker), hit.Damage, tk0, tk1, tk2, tk3, tk4, m0, m1, m2, m3, m4);
         lock (state.Gate)
         {
             if (debuffs is not null) { state.Debuffs = debuffs; state.DebuffsAt = hit.Now; }
@@ -204,15 +204,15 @@ public sealed class DeathRecapMod : IMod, IDisposable
         Span<int> taken = stackalloc int[5];
         Span<int> mitigated = stackalloc int[5];
         Span<int> overTime = stackalloc int[5];
-        var attackerMap = new Dictionary<string, AttackerAcc>(Math.Min(hits.Count, 16), StringComparer.Ordinal);
+        var attackerMap = new Dictionary<uint, AttackerAcc>(Math.Min(hits.Count, 16));
 
         for (int h = 0; h < hits.Count; h++)
         {
             var hit = hits[h];
             taken[0] += hit.T0; taken[1] += hit.T1; taken[2] += hit.T2; taken[3] += hit.T3; taken[4] += hit.T4;
             mitigated[0] += hit.M0; mitigated[1] += hit.M1; mitigated[2] += hit.M2; mitigated[3] += hit.M3; mitigated[4] += hit.M4;
-            if (!attackerMap.TryGetValue(hit.Attacker, out var acc))
-                attackerMap[hit.Attacker] = acc = new AttackerAcc(hit.Attacker);
+            if (!attackerMap.TryGetValue(hit.AttackerId, out var acc))
+                attackerMap[hit.AttackerId] = acc = new AttackerAcc(hit.Attacker);
             acc.Hits++;
             acc.Damage += hit.Damage;
             acc.T0 += hit.T0; acc.T1 += hit.T1; acc.T2 += hit.T2; acc.T3 += hit.T3; acc.T4 += hit.T4;
