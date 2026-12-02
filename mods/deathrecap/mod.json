@@ -1,0 +1,43 @@
+{
+  "id": "deathrecap",
+  "name": "Death Recap",
+  "description": "A Path of Exile 2 style Death Summary for PoE1: after you die, see how much damage you took and how fast, each damage type taken and mitigated with paired DoTs, numbered scrollable attackers, active ailments and debuffs, and the killing blow. Alt+D toggles the panel (LECE); /recap prints it in chat. Lightweight and tested on a live client for performance checks.",
+  "author": "shefskii",
+  "version": "1.0.0",
+  "compatibleClientVersions": [
+    "0.7.2-beta"
+  ],
+  "tags": [
+    "Quality of Life",
+    "Statistics",
+    "UI"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ],
+  "leagues": "all",
+  "enabled": true,
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "deathrecap.Client.dll",
+    "overlays": [],
+    "replaces": [],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [],
+    "serverHalf": {
+      "id": "deathrecap",
+      "minVersion": "1.0.0",
+      "supportsGracefulFallback": true,
+      "channelName": "deathrecap"
+    }
+  }
+}
