@@ -98,26 +98,32 @@ public sealed class DeathRecapMod : IMod, IDisposable
     // Under the combat lock: zero-allocation struct enqueue, debuffs captured immediately on lethal hits or at 2 Hz.
     void OnHit(MonsterHitTaken hit)
     {
-        if (hit.Damage <= 0) return;
-        double t0 = Math.Max(0, hit.Taken[DamageType.Physical].Min);
-        double t1 = Math.Max(0, hit.Taken[DamageType.Fire].Min);
-        double t2 = Math.Max(0, hit.Taken[DamageType.Cold].Min);
-        double t3 = Math.Max(0, hit.Taken[DamageType.Lightning].Min);
-        double t4 = Math.Max(0, hit.Taken[DamageType.Chaos].Min);
-        double landedTotal = t0 + t1 + t2 + t3 + t4;
-        // Taken is per type before the last whole-hit scalings (fortification, guards); spread the final total over it.
-        double scale = landedTotal > 0 ? hit.Damage / landedTotal : 0;
-        int tk0 = (int)Math.Round(t0 * scale), m0 = Math.Max(0, (int)Math.Round(hit.Incoming[DamageType.Physical].Min) - tk0);
-        int tk1 = (int)Math.Round(t1 * scale), m1 = Math.Max(0, (int)Math.Round(hit.Incoming[DamageType.Fire].Min) - tk1);
-        int tk2 = (int)Math.Round(t2 * scale), m2 = Math.Max(0, (int)Math.Round(hit.Incoming[DamageType.Cold].Min) - tk2);
-        int tk3 = (int)Math.Round(t3 * scale), m3 = Math.Max(0, (int)Math.Round(hit.Incoming[DamageType.Lightning].Min) - tk3);
-        int tk4 = (int)Math.Round(t4 * scale), m4 = Math.Max(0, (int)Math.Round(hit.Incoming[DamageType.Chaos].Min) - tk4);
+        if (hit.Damage == 0 && hit.Incoming.MinTotal == 0) return;
+        // The event measures total life/ES loss. Round cumulative shares so even a one-point hit balances.
+        Span<int> taken = stackalloc int[5];
+        Span<int> mitigated = stackalloc int[5];
+        double landedTotal = hit.Taken.MinTotal;
+        double cumulative = 0;
+        int previous = 0;
+        for (int i = 0; i < Order.Length; i++)
+        {
+            DamageType type = Order[i];
+            double landed = hit.Taken[type].Min;
+            cumulative += landed;
+            int assigned = landedTotal > 0 ? (int)Math.Round(hit.Damage * (cumulative / landedTotal)) : 0;
+            taken[i] = assigned - previous;
+            previous = assigned;
+            // On death the resource loss is capped at remaining life. Overkill is not mitigation.
+            double afterDefences = hit.Player.PlayerLife == 0 ? landed : taken[i];
+            mitigated[i] = (int)Math.Clamp(Math.Round(hit.Incoming[type].Min - afterDefences), 0, int.MaxValue);
+        }
 
         var state = _states.GetOrAdd(hit.Player, static _ => new State());
         DeathRecapDebuff[]? debuffs = null;
         if (hit.Player.PlayerLife == 0 || hit.Now - state.DebuffsAt >= DebuffRefreshSeconds)
             debuffs = Debuffs(hit.Player, hit.Now);
-        var entry = new Hit(hit.Now, hit.AttackerId, NameOf(hit.Attacker), hit.Damage, tk0, tk1, tk2, tk3, tk4, m0, m1, m2, m3, m4);
+        var entry = new Hit(hit.Now, hit.AttackerId, NameOf(hit.Attacker), hit.Damage,
+            taken[0], taken[1], taken[2], taken[3], taken[4], mitigated[0], mitigated[1], mitigated[2], mitigated[3], mitigated[4]);
         lock (state.Gate)
         {
             if (debuffs is not null) { state.Debuffs = debuffs; state.DebuffsAt = hit.Now; }
@@ -185,7 +191,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
 
         if (_bridge.IsPluginReady(player)) await _bridge.SendRecapAsync(player, recap);
         if (player.Commands is { } chat)
-            await chat.Reply(recap.TotalDamage == 0
+            await chat.Reply(recap.TotalDamage == 0 && recap.Hits == 0
                 ? "Death Recap: no damage recorded in your last 10 seconds."
                 : string.Create(CultureInfo.InvariantCulture,
                     $"Death Recap: took {recap.TotalDamage:N0} damage in {recap.Seconds:0.0} seconds from {recap.Hits} hits and damage over time. {recap.KillingBlow}. /recap for details."));
@@ -207,10 +213,12 @@ public sealed class DeathRecapMod : IMod, IDisposable
         Span<int> mitigated = stackalloc int[5];
         Span<int> overTime = stackalloc int[5];
         var attackerMap = new Dictionary<uint, AttackerAcc>(Math.Min(hits.Count, 16));
+        int totalDamage = 0;
 
         for (int h = 0; h < hits.Count; h++)
         {
             var hit = hits[h];
+            totalDamage += hit.Damage;
             taken[0] += hit.T0; taken[1] += hit.T1; taken[2] += hit.T2; taken[3] += hit.T3; taken[4] += hit.T4;
             mitigated[0] += hit.M0; mitigated[1] += hit.M1; mitigated[2] += hit.M2; mitigated[3] += hit.M3; mitigated[4] += hit.M4;
             if (!attackerMap.TryGetValue(hit.AttackerId, out var acc))
@@ -226,6 +234,7 @@ public sealed class DeathRecapMod : IMod, IDisposable
         for (int k = 0; k < ticks.Count; k++)
         {
             var tick = ticks[k];
+            totalDamage += tick.Amount;
             overTime[tick.Type] += tick.Amount;
             taken[tick.Type] += tick.Amount;
             dealt[tick.Source] = dealt.GetValueOrDefault(tick.Source) + tick.Amount;
@@ -235,10 +244,8 @@ public sealed class DeathRecapMod : IMod, IDisposable
         }
 
         var types = new DeathRecapType[5];
-        int totalDamage = 0;
         for (int i = 0; i < 5; i++)
         {
-            totalDamage += taken[i];
             string sources = "";
             if (typeSources[i] is { Count: > 0 } srcMap)
             {
@@ -603,9 +610,9 @@ public sealed class DeathRecapMod : IMod, IDisposable
     {
         var c = CultureInfo.InvariantCulture;
         yield return string.Create(c, $"Death Summary: taken {r.TotalDamage:N0} damage in {r.Seconds:0.0} seconds ({r.Hits} hits)");
-        if (r.TotalDamage == 0) { yield return "No damage recorded in the last 10 seconds."; yield break; }
-        yield return "Damage taken: " + string.Join(", ", r.Types.Where(t => t.Taken > 0).Select(t =>
-            string.Create(c, $"{t.Type} {t.Taken:N0}{(t.OverTime > 0 ? $" ({t.OverTime:N0} over time)" : "")}")));
+        if (r.TotalDamage == 0 && r.Hits == 0) { yield return "No damage recorded in the last 10 seconds."; yield break; }
+        yield return "Damage taken: " + string.Join(", ", r.Types.Where(t => t.Taken > 0 || t.Mitigated > 0).Select(t =>
+            string.Create(c, $"{t.Type} {t.Taken:N0} ({t.Mitigated:N0} mitigated{(t.OverTime > 0 ? $", {t.OverTime:N0} over time" : "")})")));
         foreach (var a in r.Attackers.Take(DeathRecapProtocol.AttackerRows))
             yield return string.Create(c, $"  {a.Name}: {a.Damage:N0} in {a.Hits} hit{(a.Hits == 1 ? "" : "s")} ({Pct(a.Damage, r.TotalDamage)}%)");
         foreach (var d in r.Debuffs) yield return $"  {d.Name}: {string.Join(", ", d.Lines)}";
