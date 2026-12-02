@@ -89,6 +89,7 @@ public sealed class DeathRecapClientMod : IClientMod
     // Hover description box, as headhunterqol's: gold title, blue lines.
     const int TipWidth = 450, TipMaxLines = 6, TipPadX = 12, TipPadY = 10, TipTitleHeight = 28, TipTitleGap = 4, TipLineHeight = 24, TipBottomPad = 12;
     const int TipMaxChars = 38; // keeps every line on a single row at TipWidth so labels never wrap and overlap
+    const int KillingBlowMaxChars = 60;
     static int TipHeight(int lines) => TipPadY + TipTitleHeight + (lines > 0 ? TipTitleGap + (lines * TipLineHeight) : 0) + TipBottomPad;
     const float Parked = -100000f;
     const string FooterText = "Alt+D to toggle    /recap in chat    Alt+Shift+D: cursor check";
@@ -440,6 +441,12 @@ public sealed class DeathRecapClientMod : IClientMod
     void OnMouse(MouseEventArgs args)
     {
         if (_unloading) return;
+        if (args.Kind == InputEventKind.Wheel)
+        {
+            if (args.WheelDelta != 0 && IsOpen && _frame is { } frame && _context is { } context)
+                ScrollWheel(context, frame, args);
+            return;
+        }
         _eventX = args.X;
         _eventY = args.Y;
         _eventAt = Environment.TickCount64;
@@ -452,7 +459,7 @@ public sealed class DeathRecapClientMod : IClientMod
             return;
         }
         if (!IsOpen || _frame is null || !Inside(_frame.Rect, args.X, args.Y)) return;
-        if (args.Kind is InputEventKind.Down or InputEventKind.Wheel && _context is { } ctx) CalibratePoll(ctx, args);
+        if (args.Kind == InputEventKind.Down && _context is { } ctx) CalibratePoll(ctx, args);
         if (HitButton(_closeButton, args))
         {
             if (leftDown) _pendingClose = true;
@@ -492,35 +499,51 @@ public sealed class DeathRecapClientMod : IClientMod
             args.Handled = true;
             return;
         }
-        if (args.Kind == InputEventKind.Wheel && args.WheelDelta != 0)
+        if (leftDown) args.Handled = true;
+    }
+
+    void ScrollWheel(IClientContext ctx, IUiControl frame, MouseEventArgs args)
+    {
+        var hovered = ctx.Game.Hover.HoveredControl;
+        _hoverByHandle.TryGetValue(hovered?.NativeHandle ?? 0, out var cell);
+        bool overDebuffs;
+        if (cell is not null)
+            overDebuffs = cell.IsDebuff;
+        else
         {
-            if (_debuffsOpen && MaxDebuffScroll() > 0 && _debuffsBox is { } dBox && Inside(dBox.Rect, args.X, args.Y))
+            // LECE forwards WM_MOUSEWHEEL's desktop pixels. Convert to the game's UI coordinates for empty space.
+            var point = new NativePoint { X = args.X, Y = args.Y };
+            nint hwnd = GetActiveWindow();
+            if (hwnd != 0) ScreenToClient(hwnd, ref point);
+            if (!ctx.Game.Camera.GetState().TryScreenToUiPosition(point.X, point.Y, out float x, out float y))
             {
-                int next = Math.Clamp(_debuffScroll + (args.WheelDelta > 0 ? -1 : 1), 0, MaxDebuffScroll());
-                if (next != _debuffScroll)
-                {
-                    _debuffScroll = next;
-                    HideTip();
-                    RenderDebuffs();
-                }
-                args.Handled = true;
-                return;
+                x = point.X * _pollScaleX;
+                y = point.Y * _pollScaleY;
             }
-            if (MaxAttackerScroll() > 0)
+            if (!Inside(frame.Rect, x, y)) return;
+            overDebuffs = _debuffsBox is { } box && Inside(box.Rect, x, y);
+        }
+        int step = args.WheelDelta > 0 ? -1 : 1;
+        if (overDebuffs)
+        {
+            int next = Math.Clamp(_debuffScroll + step, 0, MaxDebuffScroll());
+            if (_debuffsOpen && next != _debuffScroll)
             {
-                int next = Math.Clamp(_attackerScroll + (args.WheelDelta > 0 ? -1 : 1), 0, MaxAttackerScroll());
-                if (next != _attackerScroll)
-                {
-                    _attackerScroll = next;
-                    HideTip();
-                    RenderAttackers();
-                    RebuildHoverCells();
-                }
-                args.Handled = true;
-                return;
+                _debuffScroll = next;
+                RenderDebuffs();
             }
         }
-        if (args.Kind == InputEventKind.Wheel || leftDown) args.Handled = true; // the window owns clicks on its body
+        else
+        {
+            int next = Math.Clamp(_attackerScroll + step, 0, MaxAttackerScroll());
+            if (next != _attackerScroll)
+            {
+                _attackerScroll = next;
+                RenderAttackers();
+                RebuildHoverCells();
+            }
+        }
+        args.Handled = true;
     }
 
     void ToggleFromClick()
@@ -556,8 +579,7 @@ public sealed class DeathRecapClientMod : IClientMod
 
         RenderAttackers();
         RenderDebuffs();
-        int more = Math.Max(0, (r?.Attackers.Count ?? 0) - Rows);
-        Set(_killingBlow, (r?.KillingBlow ?? "") + (more > 0 ? $"   (scroll: {r!.Attackers.Count} attackers)" : ""));
+        Set(_killingBlow, Clip(r?.KillingBlow ?? "", KillingBlowMaxChars));
     }
 
     int MaxAttackerScroll() => Math.Max(0, (_recap?.Attackers.Count ?? 0) - Rows);
@@ -745,9 +767,8 @@ public sealed class DeathRecapClientMod : IClientMod
             if (_attackerRow[i] is not { } cell || r.Attackers.ElementAtOrDefault(idx) is not { } a) continue;
             RegisterHoverCell(new HoverCell(cell, $"attacker {idx + 1}", () => ($"{idx + 1}. {a.Name}", AttackerLines(a, r.TotalDamage)), IsDebuff: false));
         }
-        if (_killingZone is { } zone && r.Attackers.Count > Rows)
-            RegisterHoverCell(new HoverCell(zone, "other attackers", () => ("Other attackers", [.. r.Attackers.Skip(Rows).Take(TipMaxLines).Select(a =>
-                string.Create(c, $"{a.Name}: {a.Damage:N0} ({Pct(a.Damage, r.TotalDamage)}%) in {a.Hits} hits"))]), IsDebuff: false));
+        if (_killingZone is { } zone && r.KillingBlow.Length > KillingBlowMaxChars)
+            RegisterHoverCell(new HoverCell(zone, "killing blow", () => ("Killing blow", [r.KillingBlow]), IsDebuff: false));
     }
 
     /// <summary>Every frame while open: O(1) native hit-test lookup against cached hover cells (zero allocations).</summary>
@@ -931,6 +952,12 @@ public sealed class DeathRecapClientMod : IClientMod
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool GetClientRect(IntPtr hWnd, out NativeRect rect);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ScreenToClient(nint hWnd, ref NativePoint point);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct NativePoint { public int X, Y; }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern IntPtr GetActiveWindow();
@@ -1127,7 +1154,7 @@ public sealed class DeathRecapClientMod : IClientMod
             Zone(sb, $"type_zone_{i}", lx + 6, typesTop + (i * TypeRow) + 2, LeftWidth - 12, TypeRow - 4);
         for (int i = 0; i < Rows; i++)
             Zone(sb, $"attacker_row_{i}", rx + 6, attackersTop + (i * AttackerRow), RightWidth - 12, AttackerRow - 2);
-        Zone(sb, "killing_blow_zone", Pad + 150, killingY, Inner - 300, 26);
+        Zone(sb, "killing_blow_zone", Pad, killingY, Inner, 26);
 
         // Reuse one picture and one hover target per visible position.
         for (int k = 0; k < SlotsPerRow; k++)
