@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "settings": {
+    "rename": {
+      "type": "group",
+      "label": "/rename",
+      "description": "Name the item on your cursor yourself.",
+      "settings": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Players can rename items",
+          "applies": "now"
+        },
+        "maxLength": {
+          "type": "integer",
+          "default": 40,
+          "min": 1,
+          "max": 120,
+          "label": "Longest name",
+          "description": "In characters.",
+          "applies": "now"
+        },
+        "rarities": {
+          "type": "choices",
+          "default": [
+            "normal",
+            "magic",
+            "rare",
+            "unique"
+          ],
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal"
+            },
+            {
+              "value": "magic",
+              "label": "Magic"
+            },
+            {
+              "value": "rare",
+              "label": "Rare"
+            },
+            {
+              "value": "unique",
+              "label": "Unique"
+            }
+          ],
+          "label": "Items that can be renamed",
+          "description": "The game shows a name of its own on rare and unique items; on normal and magic ones it may not show.",
+          "applies": "now"
+        },
+        "markup": {
+          "type": "bool",
+          "default": false,
+          "label": "Allow < > { }",
+          "description": "The game's text markup characters. Off: they are taken out of a name.",
+          "advanced": true,
+          "applies": "now"
+        }
+      }
+    },
+    "items": {
+      "type": "group",
+      "label": "Rare item names",
+      "description": "A rare item that drops gets a generated name in place of the game's two-word one.",
+      "settings": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Name rare drops",
+          "applies": "now"
+        },
+        "chance": {
+          "type": "number",
+          "default": 100,
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "format": "percent",
+          "label": "Chance",
+          "description": "How many rare drops get a generated name; the rest keep the game's.",
+          "applies": "now"
+        },
+        "kinds": {
+          "type": "choices",
+          "default": [
+            "sword",
+            "axe",
+            "mace",
+            "sceptre",
+            "bow",
+            "staff",
+            "wand",
+            "dagger",
+            "claw",
+            "shield",
+            "helmet",
+            "gloves",
+            "boots",
+            "body",
+            "ring",
+            "amulet",
+            "belt",
+            "quiver",
+            "jewel"
+          ],
+          "options": [
+            {
+              "value": "sword",
+              "label": "Sword"
+            },
+            {
+              "value": "axe",
+              "label": "Axe"
+            },
+            {
+              "value": "mace",
+              "label": "Mace"
+            },
+            {
+              "value": "sceptre",
+              "label": "Sceptre"
+            },
+            {
+              "value": "bow",
+              "label": "Bow"
+            },
+            {
+              "value": "staff",
+              "label": "Staff"
+            },
+            {
+              "value": "wand",
+              "label": "Wand"
+            },
+            {
+              "value": "dagger",
+              "label": "Dagger"
+            },
+            {
+              "value": "claw",
+              "label": "Claw"
+            },
+            {
+              "value": "shield",
+              "label": "Shield"
+            },
+            {
+              "value": "helmet",
+              "label": "Helmet"
+            },
+            {
+              "value": "gloves",
+              "label": "Gloves"
+            },
+            {
+              "value": "boots",
+              "label": "Boots"
+            },
+            {
+              "value": "body",
+              "label": "Body"
+            },
+            {
+              "value": "ring",
+              "label": "Ring"
+            },
+            {
+              "value": "amulet",
+              "label": "Amulet"
+            },
+            {
+              "value": "belt",
+              "label": "Belt"
+            },
+            {
+              "value": "quiver",
+              "label": "Quiver"
+            },
+            {
+              "value": "jewel",
+              "label": "Jewel"
+            }
+          ],
+          "label": "Kinds of item",
+          "applies": "now"
+        }
+      }
+    },
+    "monsters": {
+      "type": "group",
+      "label": "Rare monster names",
+      "description": "Needs the EX-citing Build (its monster naming hand-over).",
+      "settings": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Name monsters",
+          "applies": "now"
+        },
+        "chance": {
+          "type": "number",
+          "default": 100,
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "format": "percent",
+          "label": "Chance",
+          "applies": "now"
+        },
+        "rarities": {
+          "type": "choices",
+          "default": [
+            "rare"
+          ],
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal"
+            },
+            {
+              "value": "magic",
+              "label": "Magic"
+            },
+            {
+              "value": "rare",
+              "label": "Rare"
+            },
+            {
+              "value": "unique",
+              "label": "Unique"
+            }
+          ],
+          "label": "Monsters that get a name",
+          "description": "Rare by default. Unique: bosses lose their own names, so leave it off unless you want that.",
+          "applies": "now"
+        },
+        "friendly": {
+          "type": "bool",
+          "default": false,
+          "label": "Your minions too",
+          "applies": "now"
+        },
+        "named": {
+          "type": "bool",
+          "default": false,
+          "label": "Replace names the game gave",
+          "description": "Monsters a quest or encounter named itself keep their name unless this is on.",
+          "advanced": true,
+          "applies": "now"
+        }
+      }
+    }
+  }
+}

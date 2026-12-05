@@ -1,0 +1,14 @@
+{
+  "id": "namesmith",
+  "name": "Namesmith",
+  "description": "Gives rare drops and rare monsters rich thematic generated names (customizable in names.json) and lets you custom-name any item on your cursor with /rename.",
+  "author": "marshmellion",
+  "version": "0.1.3",
+  "compatibleClientVersions": [
+    "0.7.2-beta"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ]
+}
