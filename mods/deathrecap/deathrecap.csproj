@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Project mod built via src/GameServer.Modding/Mod.props against LocalExile (GameServer.Modding, Gateway, Core, Game).
+       The LECE client plugin lives under Client/ with its own Directory.Build.props and project. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Client\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Update="icon.png" Condition="Exists('icon.png')" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
