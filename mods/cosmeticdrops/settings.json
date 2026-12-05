@@ -319,6 +319,34 @@
           "label": "Upgrade scrolls drop too",
           "description": "The shop's upgrade and convert scrolls (Pet Upgrade Scroll, Goddess Set Upgrade Scroll ...). Off: they never drop, from a source or a Cosmetic Cache."
         },
+        "shopConsumables": {
+          "type": "bool",
+          "default": false,
+          "label": "Non-cosmetic shop consumables drop too",
+          "description": "Store-only items that do nothing in LocalExile (Stash Tabs, Tencent inventory expansions, Revive Coins, Salvage Fragments, Premium Messages, Passive Skill Refunds). Off: they never drop."
+        },
+        "fireworks": {
+          "type": "bool",
+          "default": true,
+          "label": "Firework consumables drop",
+          "description": "Off: firework consumables never drop from strongboxes, monsters, or random unlocks."
+        },
+        "consumableWeight": {
+          "type": "number",
+          "default": 0.1,
+          "min": 0,
+          "max": 5,
+          "label": "Consumable drop weight multiplier",
+          "description": "Scales how often Consumables (Fireworks, Skin Transfers, etc.) are picked compared to gear/skill/portal skins (0.1 = 10x rarer; 0 disables them)."
+        },
+        "portraitWeight": {
+          "type": "number",
+          "default": 0.15,
+          "min": 0,
+          "max": 5,
+          "label": "Portrait & Portrait Frame drop weight multiplier",
+          "description": "Scales how often Portrait Frames (Social Frames) and Portraits are picked compared to gear/skill/portal skins (0.15 = ~7x rarer; 0 disables them)."
+        },
         "expiredPets": {
           "type": "bool",
           "default": false,

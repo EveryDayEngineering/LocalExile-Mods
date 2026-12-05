@@ -23,7 +23,8 @@ public sealed class CosmeticDropsMod : IMod
     sealed record BoxChoices(int Bosses = 20, int Rare = 800, int Magic = 5000, int Normal = 20000, int Strongbox = 10, bool OnlyNew = true,
         bool Hideouts = true, bool PriceWeights = true, double PriceStrength = 1.0);
     sealed record OwnershipChoices(bool BoughtHideouts = true, bool FoundHideouts = true, bool Decorations = true, bool MysteryBoxes = false,
-        bool UpgradeScrolls = false, bool ExpiredPets = false, bool KeepShopGrants = false, int Copies = 100, int PetCopies = 100, int WeaponEffectCopies = 100, int InvisibleCopies = 100, int NonStackableCopies = 1, string[]? AlwaysOwned = null,
+        bool UpgradeScrolls = false, bool ShopConsumables = false, bool Fireworks = true, double ConsumableWeight = 0.10, double PortraitWeight = 0.15,
+        bool ExpiredPets = false, bool KeepShopGrants = false, int Copies = 100, int PetCopies = 100, int WeaponEffectCopies = 100, int InvisibleCopies = 100, int NonStackableCopies = 1, string[]? AlwaysOwned = null,
         string[]? AlwaysOwnedKinds = null, int DecorationsMin = 100, int DecorationsMax = 100);
     sealed record NoticeChoices(bool Chat = true, bool Overlay = true, bool Sound = true, bool InGame = true);
 
@@ -293,11 +294,39 @@ public sealed class CosmeticDropsMod : IMod
         || (!O.Decorations && c.Kind == "Hideout Item");
 
     bool Droppable(Cosmetic c) => !Free(c) && (O.MysteryBoxes || !c.Name.Contains("Mystery Box", StringComparison.OrdinalIgnoreCase))
-        && (O.UpgradeScrolls || !IsUpgradeScroll(c)) && (O.ExpiredPets || !IsExpiredPet(c));
+        && (O.UpgradeScrolls || !IsUpgradeScroll(c))
+        && (O.ShopConsumables || !IsShopConsumable(c))
+        && (O.Fireworks || !IsFirework(c))
+        && (c.Kind != "Consumable" || O.ConsumableWeight > 0)
+        && (c.Kind is not ("Social Frame" or "Portrait") || O.PortraitWeight > 0)
+        && (O.ExpiredPets || !IsExpiredPet(c));
 
     /// <summary>The shop's upgrade and convert scrolls (consumables that change another cosmetic: "Pet Upgrade Scroll",
     /// "Goddess Set Upgrade Scroll" ...): nothing to use them on here, so by default they don't drop.</summary>
     static bool IsUpgradeScroll(Cosmetic c) => c.Kind == "Consumable" && c.Name.Contains("Scroll", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Store-only / non-cosmetic service consumables (Stash Tabs, Tencent inventory expansions, Revive Coins,
+    /// Salvage Fragments, Premium Messages, Passive Skill Refunds, etc.) that do nothing in LocalExile.</summary>
+    static bool IsShopConsumable(Cosmetic c)
+    {
+        if (c.Kind != "Consumable") return false;
+        string n = c.Name;
+        return n.Contains("Tencent", StringComparison.OrdinalIgnoreCase)
+            || n.EndsWith(" Tab", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Tab Temporary", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Salvage", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Revive Coin", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Premium Message", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Passive Skill Refund", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Gift Wrapping", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Grandmaster Export", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Recover Cosmetic", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Bowl Box", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Soul Box", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Firework consumables ("Classic Fireworks", "Gore Fireworks", "Win Fireworks", etc.).</summary>
+    static bool IsFirework(Cosmetic c) => c.Kind == "Consumable" && c.Name.Contains("Fireworks", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>"... Premium Expired Pet": a premium pet's lapsed copy; by default it doesn't drop.</summary>
     static bool IsExpiredPet(Cosmetic c) => c.Kind == "Pet" && c.Name.Contains("Expired", StringComparison.OrdinalIgnoreCase);
@@ -493,7 +522,7 @@ public sealed class CosmeticDropsMod : IMod
             foreach (var c in _cosmetics)
                 if (Droppable(c) && (source is null || SourceOf(c) == source) && !(onlyNew && save.Cosmetics.Contains(c.Hash)
                     && (c.Kind != "Hideout Item" || Math.Max(save.Counts.GetValueOrDefault(c.Hash), O.DecorationsMin) >= decorationCap)))
-                    pool.Add((c.Index + 1, Weigh(c.Weight, c.Value, priced)));
+                    pool.Add((c.Index + 1, Weigh(c.Weight, c.Value, priced, c.Kind)));
             if (hideouts)
                 foreach (var h in _hideouts)
                     if (Locked(h) && (source is null || Resolve(h.Source) == source) && !(onlyNew && save.Hideouts.Contains(h.Row)))
@@ -505,12 +534,24 @@ public sealed class CosmeticDropsMod : IMod
         return pool[^1].Code;
     }
 
-    /// <summary>A pick's weight: its kind's, and from a Cosmetic Cache also its price (the shop's points; 0 for unknown): one at 400
-    /// points weighs a fifth of a free one at the default strength.</summary>
-    int Weigh(int weight, int value, bool priced)
+    /// <summary>A pick's weight: its kind's (scaled down for consumables and portrait frames), and from a random drop
+    /// also its price (shop points; unpriced supporter/challenge items use a neutral 150-point baseline so they do not
+    /// overwhelm shop armour/weapon/portal/pet skins).</summary>
+    int Weigh(int weight, int value, bool priced, string? kind = null)
     {
-        double w = Math.Max(1, weight) * 100;
-        if (priced && B.PriceWeights) w *= Math.Pow(100.0 / (100 + Math.Max(0, value)), Math.Max(0, B.PriceStrength));
+        double kindMult = kind switch
+        {
+            "Consumable" => Math.Max(0, O.ConsumableWeight),
+            "Social Frame" or "Portrait" => Math.Max(0, O.PortraitWeight),
+            _ => 1.0,
+        };
+        if (kindMult <= 0) return 0;
+        double w = Math.Max(1, weight) * 100 * kindMult;
+        if (priced && B.PriceWeights)
+        {
+            int effectiveValue = value > 0 ? value : 150;
+            w *= Math.Pow(100.0 / (100 + effectiveValue), Math.Max(0, B.PriceStrength));
+        }
         return Math.Max(1, (int)Math.Round(w));
     }
 
