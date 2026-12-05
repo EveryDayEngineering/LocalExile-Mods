@@ -18,8 +18,9 @@ public sealed partial class QolMod : IMod, IDisposable
     sealed record PriceChoices(bool Enabled = true, double MinimumChaos = 1, bool Standard = false, bool Overlay = true, double OverlayMinimum = 0.01,
         bool Remember = true, bool OverlayWithPopups = false, string PopupIcon = "gold", string Style = "float", double FloatSeconds = 3, double FloatHold = 1, string Place = "feet", int Scatter = 40, int FeetX = 0, int FeetY = 0, int FloatRise = 120, int FloatSize = 14);
     sealed record ButtonChoices(string Place = "below", int X = -1, int Y = 852);
-    sealed record LootChoices(int MaxItems = 250, bool Gold = true, bool AutoCollectGold = false, bool PlayerDropped = false, int LeaveWithin = 12,
-        string FilterFolder = "", bool IgnoreFilter = false);
+    sealed record LootChoices(int MaxItems = 250, bool Gold = true, bool AutoCollectGold = false,
+        bool AutoRemoveHidden = false, bool AutoStashCurrency = false, bool AutoStashFilterOnly = false,
+        bool PlayerDropped = false, int LeaveWithin = 12, string FilterFolder = "", bool IgnoreFilter = false);
     sealed record DepositChoices(string[] Keep, bool ShownTabLast = true, bool ChartLocker = true, bool SulphurToLocker = true);
     sealed record StashOpenChoices(bool DefaultLeftmost = true, bool ShiftOpensCurrency = true, bool CollapseTabList = true);
     sealed record MapChoices(string[] Rarities, bool Corrupted = false, int Top = 16);
@@ -50,6 +51,9 @@ public sealed partial class QolMod : IMod, IDisposable
         public bool Prices = true;
         public long PendingGold;
         public int SawGroundGold;
+        public object? AutoLootGround;
+        public uint AutoLootSeenId;
+        public DateTime AutoLootPendingSince;
         public DateTime LastPortalAt;
         public bool Busy;
         public DateTime NextWatch;
@@ -67,6 +71,8 @@ public sealed partial class QolMod : IMod, IDisposable
     // settings say otherwise): it no longer goes back to its default on each area change.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _pricesOn = new(StringComparer.OrdinalIgnoreCase);
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _autoGoldOn = new(StringComparer.OrdinalIgnoreCase);
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _autoRemoveHiddenOn = new(StringComparer.OrdinalIgnoreCase);
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _autoStashCurrencyOn = new(StringComparer.OrdinalIgnoreCase);
     string _pricesFile = "";
 
     PlayerState StateOf(Player player) => _states.GetValue(player, p =>
@@ -124,11 +130,11 @@ public sealed partial class QolMod : IMod, IDisposable
             }
         }));
         GameEvents.Command(id, "qol",
-            "/qol deposit | vendor | sort | sorttab | id | idtab | idground | maps | loot | portal | recipes | autogold [on|off] | prices [on|off] | status (quality of life; the overlay does the same)",
+            "/qol deposit | vendor | sort | sorttab | id | idtab | idground | maps | loot | portal | recipes | autogold [on|off] | autohide [on|off] | autostash [on|off] | prices [on|off] | status (quality of life; the overlay does the same)",
             async (player, args) =>
             {
                 string what = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
-                if (what is "prices" or "autogold" && args.Length > 1) what = what + "-" + args[1].ToLowerInvariant();
+                if (what is "prices" or "autogold" or "autohide" or "autostash" && args.Length > 1) what = what + "-" + args[1].ToLowerInvariant();
                 Ask(player, what);
                 await Task.CompletedTask;
             });
@@ -198,6 +204,8 @@ public sealed partial class QolMod : IMod, IDisposable
         if (DateTime.UtcNow >= state.NextWatch)
         {
             state.NextWatch = DateTime.UtcNow.AddMilliseconds(100);
+            if (AutoRemoveHiddenOn(player) || AutoStashCurrencyOn(player))
+                await SweepAutoLoot(player, state);
             await WatchPrices(player, state);
             await RefillUniques(player);
         }
@@ -277,12 +285,50 @@ public sealed partial class QolMod : IMod, IDisposable
                 _autoGoldOn[player.Character.Name ?? ""] = false;
                 Tell(player, "auto-collect gold off");
                 break;
+            case "autohide":
+            {
+                bool next = !AutoRemoveHiddenOn(player);
+                _autoRemoveHiddenOn[player.Character.Name ?? ""] = next;
+                if (next) { state.AutoLootSeenId = 0; state.AutoLootPendingSince = default; }
+                Tell(player, $"auto-remove hidden loot {(next ? "on" : "off")}");
+                break;
+            }
+            case "autohide-on":
+                _autoRemoveHiddenOn[player.Character.Name ?? ""] = true;
+                state.AutoLootSeenId = 0;
+                state.AutoLootPendingSince = default;
+                Tell(player, "auto-remove hidden loot on");
+                break;
+            case "autohide-off":
+                _autoRemoveHiddenOn[player.Character.Name ?? ""] = false;
+                Tell(player, "auto-remove hidden loot off");
+                break;
+            case "autostash":
+            {
+                bool next = !AutoStashCurrencyOn(player);
+                _autoStashCurrencyOn[player.Character.Name ?? ""] = next;
+                if (next) { state.AutoLootSeenId = 0; state.AutoLootPendingSince = default; }
+                Tell(player, $"auto-stash currency {(next ? "on" : "off")}");
+                break;
+            }
+            case "autostash-on":
+                _autoStashCurrencyOn[player.Character.Name ?? ""] = true;
+                state.AutoLootSeenId = 0;
+                state.AutoLootPendingSince = default;
+                Tell(player, "auto-stash currency on");
+                break;
+            case "autostash-off":
+                _autoStashCurrencyOn[player.Character.Name ?? ""] = false;
+                Tell(player, "auto-stash currency off");
+                break;
             case "prices": SetPrices(player, state, !state.Prices); Tell(player, $"price popups {(state.Prices ? "on" : "off")}"); break;
             case "prices-on": SetPrices(player, state, true); Tell(player, "price popups on"); break;
             case "prices-off": SetPrices(player, state, false); Tell(player, "price popups off"); break;
             case "status":
                 Tell(player, $"stash {(player.StashOpen ? "open" : "closed")}, price popups {(state.Prices ? "on" : "off")}, " +
-                    $"auto-collect gold {(AutoCollectGoldOn(player) ? "on" : "off")}, overlay port 127.0.0.1:{_choices.Port}");
+                    $"auto-collect gold {(AutoCollectGoldOn(player) ? "on" : "off")}, " +
+                    $"auto-remove hidden {(AutoRemoveHiddenOn(player) ? "on" : "off")}, " +
+                    $"auto-stash currency {(AutoStashCurrencyOn(player) ? "on" : "off")}, overlay port 127.0.0.1:{_choices.Port}");
                 break;
             case var hc when hc.StartsWith("hc:", StringComparison.Ordinal):
                 // A Harvest craft from the overlay's Harvest panel, run by the harvestcrafts mod as /hc would.

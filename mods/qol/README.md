@@ -18,6 +18,8 @@
 | `/qol portal` | | PoE's own Portal keybind | Opens a Town Portal directly without needing or consuming a Portal Scroll |
 | `/qol recipes` | | | Unlocks every Crafting Bench recipe in your current league immediately |
 | `/qol autogold [on\|off]` | | | Toggles zero-ground Auto-Collect Gold (gold goes straight to your stash with the native popup) |
+| `/qol autohide [on\|off]` | | | Toggles automatic removal of ground items hidden by your active loot filter (never removes gold, quest items, or player-dropped items) |
+| `/qol autostash [on\|off]` | | | Toggles automatic pickup & stashing of dropped currency, fragments, scarabs, essences, fossils, oils, catalysts, splinters, breachstones, divination cards, incubators, and vault keys into matching stash tabs |
 | `/qol prices [on\|off]` | **Prices** (HUD) | `F8` | Toggles currency pickup price popups (powered by Live Economy) |
 | `/qol status` | | | Prints current QoL status and toggle states in chat |
 | *(client only)* | | `F9` | Hides or shows the QoL HUD buttons |

@@ -78,6 +78,27 @@
           "description": "When on, gold never drops on the ground; any gold spawned from kills, chests, strongboxes, or encounters is collected directly into your stash with the native gold popup. Can also be toggled with /qol autogold [on|off].",
           "applies": "now"
         },
+        "autoRemoveHidden": {
+          "type": "bool",
+          "default": false,
+          "label": "Auto-remove ground loot hidden by filter (except gold)",
+          "description": "When on, items that drop on the ground and do not match your active loot filter are automatically removed (gold, quest items, and items you dropped yourself are never removed). Does nothing if no loot filter is active. Can also be toggled with /qol autohide [on|off].",
+          "applies": "now"
+        },
+        "autoStashCurrency": {
+          "type": "bool",
+          "default": false,
+          "label": "Auto-stash dropped currency, fragments & scarabs",
+          "description": "When on, currency-style drops (orbs, scrolls, fragments, scarabs, essences, fossils, resonators, oils, catalysts, splinters, breachstones, delirium orbs, divination cards, incubators, vault keys) are automatically picked up and deposited into matching stash tabs when they drop in your area. Items you dropped yourself are left alone, and anything that does not fit stays on the ground. Can also be toggled with /qol autostash [on|off].",
+          "applies": "now"
+        },
+        "autoStashFilterOnly": {
+          "type": "bool",
+          "default": false,
+          "label": "Auto-stash only items shown by loot filter",
+          "description": "When on, auto-stash only picks up currency-style items shown by your active loot filter (letting auto-remove delete hidden scrolls/low orbs instead of stashing them). Off: auto-stashes all currency-style drops even if hidden by your filter.",
+          "applies": "now"
+        },
         "playerDropped": {
           "type": "bool",
           "default": false,

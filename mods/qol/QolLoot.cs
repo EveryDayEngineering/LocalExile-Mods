@@ -231,6 +231,236 @@ public sealed partial class QolMod
         await Program.Send(player, packet, $"qol: auto-collected {added} gold (total {total})");
     }
 
+    // ---- auto-stash currency-style drops & auto-remove filter-hidden ground loot (except gold) ----
+
+    bool AutoRemoveHiddenOn(Player player) =>
+        _autoRemoveHiddenOn.TryGetValue(player.Character.Name ?? "", out bool on) ? on : _choices.Loot.AutoRemoveHidden;
+
+    bool AutoStashCurrencyOn(Player player) =>
+        _autoStashCurrencyOn.TryGetValue(player.Character.Name ?? "", out bool on) ? on : _choices.Loot.AutoStashCurrency;
+
+    static bool IsAutoStashCurrencyStyle(AccountStash stash, ItemCatalog.BaseType type, Item item)
+    {
+        if (type.Class == ItemDrops.GoldClass || type.Class == "QuestItem" || item.Components.Contains("Quest"))
+            return false;
+        if (MapTier(stash, type.Hash) is not null)
+            return false;
+        return type.Class is
+            "StackableCurrency"
+            or "DelveStackableSocketableCurrency"
+            or "DelveSocketableCurrency"
+            or "MapFragment"
+            or "MiscMapItem"
+            or "Breachstone"
+            or "DivinationCard"
+            or "IncubatorStackable"
+            or "Incubator"
+            or "VaultKey"
+            or "UniqueFragment";
+    }
+
+    static List<int> AutoStashCandidateTabs(AccountStash stash, IReadOnlyList<InstanceStash.Tab> tabs, ItemCatalog.BaseType type)
+    {
+        var affinities = AffinitiesOf(stash, type.Hash);
+        var order = new List<int>();
+        foreach (var t in tabs)
+            if (!IsGridType(t.Type) && t.Type is not (4 or 5) && stash.Holds(t.Index, type.Hash) && !order.Contains(t.Index))
+                order.Add(t.Index);
+        foreach (var t in tabs)
+            if (IsGridType(t.Type) && t.Type != 2 && affinities.Any(a => a < 32 && (t.Affinities & (1u << a)) != 0) && !order.Contains(t.Index))
+                order.Add(t.Index);
+        foreach (var t in tabs)
+            if (IsGridType(t.Type) && t.Type != 2 && NameHolds(t.Name, type.Class) && !order.Contains(t.Index))
+                order.Add(t.Index);
+        return order;
+    }
+
+    sealed class TabMutation
+    {
+        public readonly HashSet<uint> Gone = [];
+        public readonly HashSet<uint> AddedIds = [];
+        public readonly Dictionary<uint, InventoryItem> Now = [];
+    }
+
+    static void RecordTabMutation(int tabIndex, AccountStash.Stacking stacking, Dictionary<int, TabMutation> mutations)
+    {
+        if (!mutations.TryGetValue(tabIndex, out var mut)) mutations[tabIndex] = mut = new();
+        foreach (var item in stacking.Added)
+        {
+            mut.AddedIds.Add(item.Id);
+            mut.Now[item.Id] = item;
+        }
+        foreach (var item in stacking.Changed)
+        {
+            if (!mut.AddedIds.Contains(item.Id)) mut.Gone.Add(item.Id);
+            mut.Now[item.Id] = item;
+        }
+    }
+
+    async Task SweepAutoLoot(Player player, PlayerState state)
+    {
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0 || Game.HardcoreProgressBlocked(player) || !GameEvents.AllowsLoot(player))
+            return;
+        var ground = player.Instance.Ground;
+        if (!ReferenceEquals(state.AutoLootGround, ground))
+        {
+            state.AutoLootGround = ground;
+            state.AutoLootSeenId = 0;
+            state.AutoLootPendingSince = default;
+        }
+        var all = ground.All();
+        if (all.Count == 0)
+        {
+            state.AutoLootPendingSince = default;
+            return;
+        }
+        uint prevSeen = state.AutoLootSeenId;
+        uint maxId = 0;
+        foreach (var (id, _) in all)
+            if (id > prevSeen && id > maxId) maxId = id;
+        if (maxId == 0)
+        {
+            state.AutoLootPendingSince = default;
+            return;
+        }
+        // Brief settle window so drop bursts coalesce and other drop-scanning mods (e.g. Exciting Items) finish first.
+        var nowUtc = DateTime.UtcNow;
+        if (state.AutoLootPendingSince == default)
+        {
+            state.AutoLootPendingSince = nowUtc;
+            return;
+        }
+        if (nowUtc - state.AutoLootPendingSince < TimeSpan.FromMilliseconds(200))
+            return;
+        state.AutoLootPendingSince = default;
+
+        bool removeHidden = AutoRemoveHiddenOn(player);
+        bool stashCurrency = AutoStashCurrencyOn(player);
+        if (!removeHidden && !stashCurrency) return;
+
+        LootFilter? filter = (removeHidden || (stashCurrency && _choices.Loot.AutoStashFilterOnly)) ? Filter(out _) : null;
+        var catalog = Game.ItemsFor(player);
+        var stash = Game.PersonalStashOf(player);
+        int areaLevel = Game.MapRunOf(player)?.Area.Tier is int runTier and > 0 ? 67 + Math.Min(runTier, 17) : ServerLevels.AreaLevel(player.Layout.Id);
+        List<InstanceStash.Tab>? tabs = stashCurrency
+            ? stash.Records(null).Where(t => !t.Hidden && t.HiddenKey == 0 && t.Type != 16).ToList()
+            : null;
+        var depositExpandedItem = stashCurrency
+            ? AppDomain.CurrentDomain.GetData("localexile.expandedcurrencies.tryDepositItem") as Func<Player, Item, Task<bool>>
+            : null;
+
+        uint seenMax = maxId;
+        var tabMutations = new Dictionary<int, TabMutation>();
+        var removed = new List<(uint Id, bool Shared)>();
+        var replaced = new List<(uint OldId, uint NewId, WorldItemObject Remaining, bool Shared)>();
+        var priceEvents = new List<(ItemCatalog.BaseType Type, int Stack, int X, int Y)>();
+
+        foreach (var (id, lying) in all)
+        {
+            if (id <= prevSeen) continue;
+            if (lying.PlayerDropped) continue;
+            if (catalog.ByHash(lying.Item.TypeHash) is not { } type) continue;
+            if (type.Class == ItemDrops.GoldClass) continue;
+            if (type.Class == "QuestItem" || lying.Item.Components.Contains("Quest")) continue;
+            var (by, shared) = ground.Origin(id);
+            if (!shared && !ReferenceEquals(by, player)) continue;
+
+            bool? shown = null;
+            bool IsShown() => shown ??= (filter is null || filter.Shows(FactsOf(player, type, lying.Item, areaLevel, MapTier(stash, type.Hash) ?? 0)));
+
+            if (stashCurrency && IsAutoStashCurrencyStyle(stash, type, lying.Item)
+                && (!_choices.Loot.AutoStashFilterOnly || IsShown()))
+            {
+                int totalStack = Math.Max(1, (int)lying.Item.StackSize);
+                if (depositExpandedItem is not null && ground.Take(id, lying) is not null)
+                {
+                    bool deposited = false;
+                    try { deposited = await depositExpandedItem(player, lying.Item); }
+                    catch (Exception e) { _log($"auto-stash expandedcurrencies: {e.Message}"); }
+                    if (deposited)
+                    {
+                        removed.Add((id, shared));
+                        priceEvents.Add((type, totalStack, lying.GridX, lying.GridY));
+                        continue;
+                    }
+                    ground.Restore(id, lying, by, shared);
+                }
+
+                var candidateTabs = AutoStashCandidateTabs(stash, tabs!, type);
+                if (candidateTabs.Count > 0 && ground.Take(id, lying) is not null)
+                {
+                    int left = totalStack;
+                    Saves.Atomically(() =>
+                    {
+                        foreach (int tabIndex in candidateTabs)
+                        {
+                            if (left <= 0) break;
+                            if (stash.AddStacked(tabIndex, lying.Item with { StackSize = (ushort)left }, Game.ShapeOf, out _) is not { Any: true } added)
+                                continue;
+                            left = added.Left;
+                            RecordTabMutation(tabIndex, added, tabMutations);
+                        }
+                    });
+                    if (left == 0)
+                    {
+                        removed.Add((id, shared));
+                        priceEvents.Add((type, totalStack, lying.GridX, lying.GridY));
+                        continue;
+                    }
+                    if (left < totalStack)
+                    {
+                        var rest = lying with { Item = lying.Item with { StackSize = (ushort)left } };
+                        uint newId = ground.Add(rest, by, shared, justDropped: false);
+                        if (newId > seenMax) seenMax = newId;
+                        replaced.Add((id, newId, rest, shared));
+                        priceEvents.Add((type, totalStack - left, lying.GridX, lying.GridY));
+                        continue;
+                    }
+                    // No matching tab had free room: put it straight back on the ground with its original id.
+                    ground.Restore(id, lying, by, shared);
+                }
+            }
+
+            if (removeHidden && filter is not null && !IsShown())
+            {
+                if (ground.Take(id, lying) is not null)
+                    removed.Add((id, shared));
+            }
+        }
+
+        state.AutoLootSeenId = seenMax;
+
+        foreach (var (tabIndex, mut) in tabMutations)
+        {
+            if (mut.Now.Count == 0) continue;
+            if (!player.StashOpen && !player.Connection.StashTabsSent.Contains(tabIndex)) continue;
+            await Game.SendTabChange(player, stash, tabIndex, [.. mut.Gone], [.. mut.Now.Values],
+                $"qol: auto-stashed dropped currency into tab {tabIndex}");
+        }
+
+        foreach (var (oldId, newId, rest, shared) in replaced)
+        {
+            await Game.SendGroundItem(player, newId, rest, $"qol: partial auto-stash remainder 0x{oldId:x} -> 0x{newId:x}", justDropped: false);
+            await Game.SendWorldRemoval(player, oldId, $"qol: auto-stashed part of 0x{oldId:x}");
+            if (shared)
+                foreach (var peer in player.Instance.Presence.PlayersExcept(player.Id))
+                    if (!peer.Closed && !peer.LeavingArea)
+                        await Game.SendWorldRemoval(peer, oldId, $"qol: peer auto-stashed part of 0x{oldId:x}");
+        }
+
+        foreach (var (id, shared) in removed)
+        {
+            await Game.SendWorldRemoval(player, id, $"qol: auto-loot cleared 0x{id:x}");
+            if (shared)
+                foreach (var peer in player.Instance.Presence.PlayersExcept(player.Id))
+                    if (!peer.Closed && !peer.LeavingArea)
+                        await Game.SendWorldRemoval(peer, id, $"qol: peer auto-loot cleared 0x{id:x}");
+        }
+
+        if (priceEvents.Count > 0)
+            await NotifyAutoStashedPrices(player, state, priceEvents);
+    }
+
     // ---- open a portal without requiring a Portal Scroll ----
 
     async Task OpenFreePortal(Player player, PlayerState state)

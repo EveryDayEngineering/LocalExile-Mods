@@ -145,4 +145,32 @@ public sealed partial class QolMod
             foreach (var (id, v) in now) watch.OnGround[id] = v;
         }
     }
+
+    /// <summary>Shows the same price popup / overlay line for currency-style drops that were auto-stashed straight from the ground.</summary>
+    async Task NotifyAutoStashedPrices(Player player, PlayerState state, List<(ItemCatalog.BaseType Type, int Stack, int X, int Y)> events)
+    {
+        if (!state.Prices || events.Count == 0) return;
+        var prices = Prices();
+        if (prices is null) return;
+        double divine = prices.TryGetValue(ExchangeRates.Divine, out var d) ? d.Chaos : 0;
+        foreach (var (type, stack, x, y) in events)
+        {
+            if (stack <= 0 || !prices.TryGetValue(type.Id, out var price)) continue;
+            double chaos = price.Chaos * stack;
+            if (chaos <= 0) continue;
+            bool inDivines = divine > 0 && chaos >= divine && type.Id != ExchangeRates.Divine;
+            int amount = (int)Math.Round(inDivines ? chaos / divine : chaos);
+            bool popup = chaos >= Math.Max(1, _choices.Prices.MinimumChaos) && amount > 0;
+            if (_choices.Prices.Overlay && chaos >= _choices.Prices.OverlayMinimum && (!popup || _choices.Prices.OverlayWithPopups))
+                lock (state.Pickups)
+                {
+                    string worth = inDivines ? $"{chaos / divine:0.##} divine" : $"{chaos:0.##} chaos";
+                    state.Pickups.Add((++state.PickupId, DateTime.UtcNow, $"+{worth}  {(stack > 1 ? stack + " x " : "")}{type.Name}"));
+                    if (state.Pickups.Count > 8) state.Pickups.RemoveAt(0);
+                }
+            if (!popup) continue;
+            await Program.Send(player, InstanceEntities.WorldPopupIcon(x, y, player.Id, PopupIcon(inDivines), amount),
+                $"qol: auto-stashed {stack} {type.Name} worth {amount} {(inDivines ? "divine" : "chaos")}");
+        }
+    }
 }

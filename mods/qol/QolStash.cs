@@ -59,6 +59,13 @@ public sealed partial class QolMod
         ("gems", ["Active Skill Gem", "Support Skill Gem"]),
         ("quivers", ["Quiver"]),
         ("shields", ["Shield"]),
+        ("currency", ["StackableCurrency", "DelveStackableSocketableCurrency", "DelveSocketableCurrency"]),
+        ("orbs", ["StackableCurrency"]),
+        ("fragments", ["MapFragment", "MiscMapItem", "Breachstone", "VaultKey", "UniqueFragment"]),
+        ("scarabs", ["MapFragment"]),
+        ("divination", ["DivinationCard"]),
+        ("cards", ["DivinationCard"]),
+        ("incubators", ["IncubatorStackable", "Incubator"]),
         // The Allflame league's items: Deepwater charts and the embers (no stash tab type or affinity holds them).
         ("allflame", ["DeepwaterChart", "NecropolisPack"]),
         ("deepwater", ["DeepwaterChart"]),
