@@ -1,16 +1,17 @@
 {
-  "id": "statecontrol",
-  "name": "State Control",
-  "description": "Chat commands under /state for testing and practice: named character, account-set, and stash saves (/state save_character, load_character, saveall_characters, loadall_characters, save_stash, load_stash, undo_stash, list, delete), set level (/state level), unlock Pantheon (/state pantheon), rename characters (/state rename_character), manage stash tabs (/state clear_stash, fill_stash, add_tab, remove_tab, organise_stash), and create level 100 characters of every ascendancy (/state make_characters).",
-  "author": "marshmellion",
-  "version": "2.2.3",
-  "compatibleClientVersions": [
-    "0.6.1-beta",
-    "0.7.0-beta",
-    "0.7.1-beta"
-  ],
-  "kind": "feature",
-  "depends": [
-    "Game"
-  ]
+    "id":  "statecontrol",
+    "name":  "State Control",
+    "description":  "Chat commands under /state for testing and practice: named character, account-set, and stash saves (/state save_character, load_character, saveall_characters, loadall_characters, save_stash, load_stash, undo_stash, list, delete), set level (/state level), unlock Pantheon (/state pantheon), rename characters (/state rename_character), manage stash tabs (/state clear_stash, fill_stash, add_tab, remove_tab, organise_stash), and create level 100 characters of every ascendancy (/state make_characters).",
+    "author":  "marshmellion",
+    "version":  "2.2.3",
+    "compatibleClientVersions":  [
+                                     "0.6.1-beta",
+                                     "0.7.0-beta",
+                                     "0.7.1-beta",
+                                     "0.7.2-beta"
+                                 ],
+    "kind":  "feature",
+    "depends":  [
+                    "Game"
+                ]
 }
