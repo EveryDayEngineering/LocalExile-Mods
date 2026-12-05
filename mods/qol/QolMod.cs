@@ -19,9 +19,9 @@ public sealed partial class QolMod : IMod, IDisposable
         bool Remember = true, bool OverlayWithPopups = false, string PopupIcon = "gold", string Style = "float", double FloatSeconds = 3, double FloatHold = 1, string Place = "feet", int Scatter = 40, int FeetX = 0, int FeetY = 0, int FloatRise = 120, int FloatSize = 14);
     sealed record ButtonChoices(string Place = "below", int X = -1, int Y = 852);
     sealed record LootChoices(int MaxItems = 250, bool Gold = true, bool AutoCollectGold = false,
-        bool AutoRemoveHidden = false, bool AutoStashCurrency = false, bool AutoStashFilterOnly = false,
-        double AutoLootIntervalSeconds = 1.5, bool PlayerDropped = false, int LeaveWithin = 12,
-        string FilterFolder = "", bool IgnoreFilter = false);
+        bool AutoRemoveHidden = false, bool AutoRemoveKeepUniques = true, bool AutoRemoveKeepGems = true,
+        bool AutoStashCurrency = false, bool AutoStashFilterOnly = false, double AutoLootIntervalSeconds = 1.5,
+        bool PlayerDropped = false, int LeaveWithin = 12, string FilterFolder = "", bool IgnoreFilter = false);
     sealed record DepositChoices(string[] Keep, bool ShownTabLast = true, bool ChartLocker = true, bool SulphurToLocker = true);
     sealed record StashOpenChoices(bool DefaultLeftmost = true, bool ShiftOpensCurrency = true, bool CollapseTabList = true);
     sealed record MapChoices(string[] Rarities, bool Corrupted = false, int Top = 16);

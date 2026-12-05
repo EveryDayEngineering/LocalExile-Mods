@@ -85,6 +85,20 @@
           "description": "When on, items that drop on the ground and do not match your active loot filter are automatically removed (gold, quest items, and items you dropped yourself are never removed). Does nothing if no loot filter is active. Can also be toggled with /qol autohide [on|off].",
           "applies": "now"
         },
+        "autoRemoveKeepUniques": {
+          "type": "bool",
+          "default": true,
+          "label": "Never auto-remove hidden Unique items",
+          "description": "When on, Unique items hidden by your loot filter are spared from auto-removal and stay on the ground.",
+          "applies": "now"
+        },
+        "autoRemoveKeepGems": {
+          "type": "bool",
+          "default": true,
+          "label": "Never auto-remove hidden Skill/Support Gems",
+          "description": "When on, Active and Support Skill Gems hidden by your loot filter are spared from auto-removal and stay on the ground.",
+          "applies": "now"
+        },
         "autoStashCurrency": {
           "type": "bool",
           "default": false,

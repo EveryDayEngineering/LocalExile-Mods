@@ -278,6 +278,10 @@ public sealed partial class QolMod
     bool AutoStashCurrencyOn(Player player) =>
         _autoStashCurrencyOn.TryGetValue(player.Character.Name ?? "", out bool on) ? on : _choices.Loot.AutoStashCurrency;
 
+    bool KeepFromAutoRemove(ItemCatalog.BaseType type, Item item) =>
+        (_choices.Loot.AutoRemoveKeepUniques && item.Rarity == ItemRarity.Unique)
+        || (_choices.Loot.AutoRemoveKeepGems && (type.Class is "Active Skill Gem" or "Support Skill Gem" || type.Components.Contains("SkillGem")));
+
     static bool IsAutoStashCurrencyStyle(ItemCatalog.BaseType type, Item item)
     {
         if (type.Class == ItemDrops.GoldClass || type.Class == "QuestItem" || item.Components.Contains("Quest"))
@@ -422,7 +426,9 @@ public sealed partial class QolMod
                 }
             }
 
-            if (removeHidden && filter is not null && !IsShown())
+            if (removeHidden && filter is not null
+                && !KeepFromAutoRemove(type, lying.Item)
+                && !IsShown())
             {
                 if (ground.Take(id, lying) is not null)
                     removed.Add((id, shared));
@@ -471,7 +477,9 @@ public sealed partial class QolMod
                 else
                 {
                     // All matching tabs full: restore original item with same id (or remove if hidden by filter).
-                    if (removeHidden && filter is not null && !filter.Shows(FactsOf(player, type, lying.Item, areaLevel, 0)))
+                    if (removeHidden && filter is not null
+                        && !KeepFromAutoRemove(type, lying.Item)
+                        && !filter.Shows(FactsOf(player, type, lying.Item, areaLevel, 0)))
                         removed.Add((id, shared));
                     else
                         ground.Restore(id, lying, by, shared);
