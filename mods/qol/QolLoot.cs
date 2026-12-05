@@ -65,7 +65,7 @@ public sealed partial class QolMod
         var catalog = Game.ItemsFor(player);
         var stash = Game.StashOf(player);
         var me = Program.PlayerOf(player).Position;
-        int areaLevel = ServerLevels.AreaLevel(player.Layout.Id);
+        int areaLevel = Game.MapRunOf(player)?.Area.Tier is int runTier and > 0 ? 67 + Math.Min(runTier, 17) : ServerLevels.AreaLevel(player.Layout.Id);
         var rng = Game.AreaRng(player);
         var moved = new List<(uint Old, uint New, WorldItemObject Item)>();
         int hidden = 0;
@@ -80,7 +80,7 @@ public sealed partial class QolMod
             if (gold && !_choices.Loot.Gold) continue;
             double dx = lying.GridX - me.X, dy = lying.GridY - me.Y;
             if (dx * dx + dy * dy <= _choices.Loot.LeaveWithin * _choices.Loot.LeaveWithin) continue;
-            if (!gold && filter is not null && !filter.Shows(FactsOf(player, type, lying.Item, areaLevel, MapTier(stash, type.Hash) ?? 0)))
+            if (filter is not null && !filter.Shows(FactsOf(player, type, lying.Item, areaLevel, MapTier(stash, type.Hash) ?? 0)))
             {
                 hidden++;
                 continue;
@@ -98,6 +98,48 @@ public sealed partial class QolMod
         }
         Tell(player, moved.Count == 0 ? "no loot to bring" + (hidden > 0 ? $" ({hidden} hidden by the filter)" : "")
             : $"brought {moved.Count} item(s)" + (hidden > 0 ? $", left {hidden} the filter hides" : ""));
+    }
+
+    // ---- identify all filter-shown unidentified items on the ground in the current area/map ----
+
+    async Task IdentifyGround(Player player)
+    {
+        string why = "";
+        var filter = _choices.Loot.IgnoreFilter ? null : Filter(out why);
+        if (filter is null && !_choices.Loot.IgnoreFilter) { Tell(player, why + ": nothing identified (set ignoreFilter to identify everything)"); return; }
+        var ground = player.Instance.Ground;
+        var catalog = Game.ItemsFor(player);
+        var stash = Game.StashOf(player);
+        int areaLevel = Game.MapRunOf(player)?.Area.Tier is int runTier and > 0 ? 67 + Math.Min(runTier, 17) : ServerLevels.AreaLevel(player.Layout.Id);
+        bool partyArea = Program.InGame.Keys.Count(p => !p.Closed && ReferenceEquals(p.Instance, player.Instance)) > 1;
+        var replaced = new List<(uint Old, uint New, WorldItemObject Item)>();
+        int hidden = 0;
+        foreach (var (id, lying) in ground.All())
+        {
+            if (!CanIdentify(lying.Item)) continue;
+            if (catalog.ByHash(lying.Item.TypeHash) is not { } type) continue;
+            var (by, shared) = ground.Origin(id);
+            if (!shared && !ReferenceEquals(by, player)) continue;
+            if (filter is not null && !filter.Shows(FactsOf(player, type, lying.Item, areaLevel, MapTier(stash, type.Hash) ?? 0)))
+            {
+                hidden++;
+                continue;
+            }
+            if (ground.Take(id, lying) is null) continue;
+            var updated = lying with { Item = lying.Item with { Identified = true } };
+            // Solo: keep private to the player so Exciting Items' ground scanner will not re-roll it as a fresh drop
+            // while BringLoot (F5) still sees it; in a party area, preserve shared visibility.
+            uint newId = ground.Add(updated, partyArea ? by : player, shared: partyArea && shared, justDropped: false);
+            replaced.Add((id, newId, updated));
+        }
+        foreach (var (old, newId, updated) in replaced)
+        {
+            await Game.SendGroundItem(player, newId, updated, $"qol: identified ground item 0x{old:x} -> 0x{newId:x}", justDropped: false);
+            await Game.SendWorldRemoval(player, old, $"qol: replaced unidentified ground item 0x{old:x}");
+        }
+        Tell(player, replaced.Count == 0
+            ? "no unidentified ground items shown by your filter" + (hidden > 0 ? $" ({hidden} hidden)" : "")
+            : $"identified {replaced.Count} ground item(s)" + (hidden > 0 ? $", left {hidden} hidden by the filter" : ""));
     }
 
     // ---- auto-collect gold upon spawning (no ground drops) ----

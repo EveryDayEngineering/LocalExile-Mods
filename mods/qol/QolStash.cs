@@ -421,6 +421,73 @@ public sealed partial class QolMod
         Tell(player, $"sorted {now.Count} item(s) in \"{stash.NameOf(tab)}\"" + (failed is null ? "" : $" ({failed})"));
     }
 
+    // ---- identify all unidentified items in inventory or in the open stash tab ----
+
+    static bool CanIdentify(Item item) => !item.Identified && item.Components.Contains("Mods");
+
+    async Task IdentifyInventory(Player player)
+    {
+        var items = Game.ItemsOf(player);
+        var targets = items.Items(Main).Where(i => CanIdentify(i.Item)).ToList();
+        if (targets.Count == 0) { Tell(player, "no unidentified items in inventory"); return; }
+        var gone = new List<uint>(targets.Count);
+        var updated = new List<InventoryItem>(targets.Count);
+        Saves.Atomically(() =>
+        {
+            foreach (var it in targets)
+                if (items.Change(Main, it.Id, item => item with { Identified = true }) is { } changed)
+                {
+                    gone.Add(it.Id);
+                    updated.Add(changed);
+                }
+        });
+        if (updated.Count > 0)
+            await Program.Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(Main), items.NextRevision(Main),
+                gone, updated), $"qol: identified {updated.Count} item(s) in inventory");
+        Tell(player, $"identified {updated.Count} item(s) in inventory");
+    }
+
+    async Task IdentifyTab(Player player, int? tabOverride = null)
+    {
+        if (!player.StashOpen) { Tell(player, "open your stash first"); return; }
+        var stash = Game.StashOf(player);
+        int tab = ResolveTab(stash, tabOverride);
+        if (stash.TabType(tab) is not { } tabType || tabType == 16)
+        { Tell(player, "open a stash tab to identify its items"); return; }
+        var pages = tabType == 5
+            ? stash.MapChildren(tab).Prepend(tab).Distinct().ToList()
+            : new List<int> { tab };
+        var goneByPage = new Dictionary<int, List<uint>>();
+        var updatedByPage = new Dictionary<int, List<InventoryItem>>();
+        int total = 0;
+        Saves.Atomically(() =>
+        {
+            foreach (int page in pages)
+            {
+                var targets = stash.Inventory(page).Items.Where(i => CanIdentify(i.Item)).ToList();
+                if (targets.Count == 0) continue;
+                var gone = new List<uint>(targets.Count);
+                var updated = new List<InventoryItem>(targets.Count);
+                foreach (var it in targets)
+                    if (stash.Change(page, it.Id, item => item with { Identified = true }) is { } changed)
+                    {
+                        gone.Add(it.Id);
+                        updated.Add(changed);
+                        total++;
+                    }
+                if (updated.Count > 0)
+                {
+                    goneByPage[page] = gone;
+                    updatedByPage[page] = updated;
+                }
+            }
+        });
+        if (total == 0) { Tell(player, $"no unidentified items in \"{stash.NameOf(tab)}\""); return; }
+        foreach (int page in updatedByPage.Keys)
+            await Game.SendTabChange(player, stash, page, goneByPage[page], updatedByPage[page], $"qol: identified stash tab {page}");
+        Tell(player, $"identified {total} item(s) in \"{stash.NameOf(tab)}\"");
+    }
+
     // ---- upgrade maps: three of a tier make one of the next, as the blight tab's oils ----
 
     async Task UpgradeMaps(Player player)

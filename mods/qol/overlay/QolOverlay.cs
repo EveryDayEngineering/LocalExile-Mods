@@ -110,7 +110,7 @@ public sealed class QolOverlay : Form
     volatile bool _showGems;
     readonly FlowLayoutPanel _bar = new FlowLayoutPanel();
     readonly FlowLayoutPanel _stash = new FlowLayoutPanel();
-    readonly Button _prices, _vendor, _maps, _sortTab;
+    readonly Button _prices, _vendor, _maps, _sortTab, _idTab;
     volatile string _state = "";
     string _lastParsedState = "";
     bool _cachedConnected, _cachedPanels, _cachedFloating;
@@ -146,7 +146,9 @@ public sealed class QolOverlay : Form
         _bar.AutoSize = true;
         _bar.BackColor = Clear;
         _bar.Controls.Add(MakeButton("Loot", "loot", "Bring the loot your filter shows to your feet"));
+        _bar.Controls.Add(MakeButton("ID loot", "identifyground", "Identify all filter-shown unidentified items on the ground in this area"));
         _bar.Controls.Add(MakeButton("Sort", "sort", "Sort the inventory"));
+        _bar.Controls.Add(MakeButton("Identify", "identify", "Identify all unidentified items in your inventory"));
         _prices = MakeButton("Prices", "prices", "Price popups on picking up currency: on or off");
         _bar.Controls.Add(_prices);
         Controls.Add(_bar);
@@ -162,7 +164,10 @@ public sealed class QolOverlay : Form
         _stash.Controls.Add(_maps);
         _sortTab = MakeButton("Sort tab", "sorttab", "Sort the normal, premium or quad tab shown");
         _stash.Controls.Add(_sortTab);
+        _idTab = MakeButton("ID stash", "identifytab", "Identify all unidentified items in the tab shown");
+        _stash.Controls.Add(_idTab);
         _stash.Controls.Add(MakeButton("Sort inventory", "sort", "Sort the inventory"));
+        _stash.Controls.Add(MakeButton("Identify inventory", "identify", "Identify all unidentified items in your inventory"));
         _stash.Visible = false;
         Controls.Add(_stash);
 
@@ -411,6 +416,7 @@ public sealed class QolOverlay : Form
         string tabType = Field(state, "tabType");
         _maps.Visible = tabType == "MapStash";
         _sortTab.Visible = tabType == "NormalStash" || tabType == "PremiumStash" || tabType == "QuadStash";
+        _idTab.Visible = tabType == "NormalStash" || tabType == "PremiumStash" || tabType == "QuadStash" || tabType == "MapStash" || tabType == "FlaskStash" || tabType == "UniqueStash";
         _vendor.Visible = tabType == "NormalStash" || tabType == "PremiumStash" || tabType == "QuadStash";
         bool armed = Field(state, "vendorArmed") == "true";
         _vendor.Text = armed ? "Confirm: sell all?" : "Vendor tab";

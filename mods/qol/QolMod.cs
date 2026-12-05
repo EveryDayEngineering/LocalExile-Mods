@@ -124,7 +124,7 @@ public sealed partial class QolMod : IMod, IDisposable
             }
         }));
         GameEvents.Command(id, "qol",
-            "/qol deposit | vendor | sort | sorttab | maps | loot | portal | recipes | autogold [on|off] | prices [on|off] | status (quality of life; the overlay does the same)",
+            "/qol deposit | vendor | sort | sorttab | id | idtab | idground | maps | loot | portal | recipes | autogold [on|off] | prices [on|off] | status (quality of life; the overlay does the same)",
             async (player, args) =>
             {
                 string what = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
@@ -237,6 +237,20 @@ public sealed partial class QolMod : IMod, IDisposable
             case "vendor": await VendorTab(player, state, tabOverride); break;
             case "sort": await SortInventory(player); break;
             case "sorttab": await SortTab(player, tabOverride); break;
+            case "id":
+            case "identify":
+            case "idinv":
+                await IdentifyInventory(player);
+                break;
+            case "idtab":
+            case "identifytab":
+                await IdentifyTab(player, tabOverride);
+                break;
+            case "idground":
+            case "idloot":
+            case "identifyground":
+                await IdentifyGround(player);
+                break;
             case "maps": await UpgradeMaps(player); break;
             case "loot": await BringLoot(player); break;
             case "portal": await OpenFreePortal(player, state); break;

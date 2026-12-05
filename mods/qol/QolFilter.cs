@@ -113,6 +113,27 @@ public sealed class LootFilter
     static bool Flag(bool have, Condition c) =>
         c.Values.Length == 0 || (bool.TryParse(c.Values[0], out bool want) ? (c.Op is "!" or "!=" ? have != want : have == want) : true);
 
+    static readonly Dictionary<string, string[]> ClassAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Stackable Currency"] = ["Stackable Currency", "Currency"],
+        ["Currency"] = ["Currency", "Stackable Currency"],
+        ["Gold"] = ["Gold", "Currency"],
+        ["Skill Gems"] = ["Skill Gems", "Active Skill Gems"],
+        ["Active Skill Gems"] = ["Active Skill Gems", "Skill Gems"],
+        ["Support Gems"] = ["Support Gems", "Support Skill Gems"],
+        ["Support Skill Gems"] = ["Support Skill Gems", "Support Gems"],
+    };
+
+    static bool ClassMatches(string have, Condition c)
+    {
+        bool exact = c.Op == "==";
+        string[] candidates = ClassAliases.TryGetValue(have, out var aliases) ? aliases : [have];
+        bool any = c.Values.Any(v => candidates.Any(name =>
+            exact ? name.Equals(v, StringComparison.OrdinalIgnoreCase)
+                  : name.Contains(v, StringComparison.OrdinalIgnoreCase)));
+        return c.Op is "!" or "!=" ? !any : any;
+    }
+
     static bool Names(string have, Condition c)
     {
         bool exact = c.Op == "==";
@@ -126,7 +147,7 @@ public sealed class LootFilter
     {
         switch (c.Key)
         {
-            case "Class": return Names(item.Class, c);
+            case "Class": return ClassMatches(item.Class, c);
             case "BaseType": return Names(item.BaseType, c);
             case "Rarity":
                 int have = (int)item.Rarity;
@@ -154,8 +175,10 @@ public sealed class LootFilter
             case "Vestigial": return Flag(item.Vestigial, c);
             case "AnyEnchantment": return Flag(item.AnyEnchantment, c);
             case "ElderMap" or "ShapedMap" or "BlightedMap" or "UberBlightedMap" or "Replica" or "TransfiguredGem" or "Scourged"
-                or "HasCruciblePassiveTree" or "ZanaMemory" or "Imbued" or "Foulborn":
+                or "HasCruciblePassiveTree" or "ZanaMemory" or "Imbued" or "Foulborn" or "TwiceCorrupted" or "AlternateQuality":
                 return Flag(false, c);
+            case "HasEaterOfWorldsImplicit" or "HasSearingExarchImplicit" or "UnidentifiedItemTier":
+                return Number(0, c);
             case "HasInfluence":
                 if (c.Values.Any(v => v.Equals("None", StringComparison.OrdinalIgnoreCase))) return item.Influences == ItemInfluence.None;
                 var named = c.Values.Select(v => Enum.TryParse<ItemInfluence>(v, true, out var i) ? i : ItemInfluence.None).Where(i => i != ItemInfluence.None).ToList();

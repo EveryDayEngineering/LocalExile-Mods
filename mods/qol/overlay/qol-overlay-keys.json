@@ -1,11 +1,14 @@
 {
+  "identifyground": "F4",
   "loot": "F5",
   "sort": "F6",
   "deposit": "F7",
   "prices": "F8",
   "hide": "F9",
+  "gems": "F10",
+  "identify": "",
+  "identifytab": "",
   "maps": "",
   "vendor": "",
-  "gems": "F10",
   "sorttab": ""
 }
