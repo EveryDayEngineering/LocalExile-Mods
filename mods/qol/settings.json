@@ -99,6 +99,15 @@
           "description": "When on, auto-stash only picks up currency-style items shown by your active loot filter (letting auto-remove delete hidden scrolls/low orbs instead of stashing them). Off: auto-stashes all currency-style drops even if hidden by your filter.",
           "applies": "now"
         },
+        "autoLootIntervalSeconds": {
+          "type": "number",
+          "default": 1.5,
+          "min": 0.5,
+          "max": 10,
+          "label": "Auto-loot / culling sweep interval (seconds)",
+          "description": "How often auto-stash and auto-remove sweep newly dropped ground items in a single batched pass (default 1.5s to avoid combat stutter).",
+          "applies": "now"
+        },
         "playerDropped": {
           "type": "bool",
           "default": false,

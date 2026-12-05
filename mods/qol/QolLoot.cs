@@ -3,12 +3,20 @@ using GameServer.Core.Protocol.Instance;
 public sealed partial class QolMod
 {
     LootFilter? _filter;
+    DateTime _filterCheckedAt;
+    string _filterWhy = "";
 
     /// <summary>The filter the client has chosen (production_Config.ini's item_filter, in the LocalExile config folder),
-    /// read again when the choice or the file changes; null when none can be found.</summary>
-    LootFilter? Filter(out string why)
+    /// cached for 5 seconds so periodic sweeps do zero disk I/O, and re-read when the choice or file changes.</summary>
+    LootFilter? Filter(out string why, bool allowCache = false)
     {
-        why = "";
+        if (allowCache && DateTime.UtcNow - _filterCheckedAt < TimeSpan.FromSeconds(5))
+        {
+            why = _filterWhy;
+            return _filter;
+        }
+        _filterCheckedAt = DateTime.UtcNow;
+        why = _filterWhy = "";
         string documents = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games", "Path of Exile");
         string root = _choices.Loot.FilterFolder.Trim().Length > 0 ? _choices.Loot.FilterFolder.Trim() : documents;
         string? chosen = null;
@@ -19,39 +27,70 @@ public sealed partial class QolMod
                 .Select(l => l["item_filter=".Length..].Trim()).FirstOrDefault();
             if (chosen is not null) break;
         }
-        if (string.IsNullOrEmpty(chosen)) { why = "no loot filter is chosen in the game's options"; return null; }
+        if (string.IsNullOrEmpty(chosen)) { why = _filterWhy = "no loot filter is chosen in the game's options"; return _filter = null; }
         string name = chosen.TrimStart('|');
         string[] places = [Path.Combine(root, name), Path.Combine(root, "LocalExile", name), Path.Combine(root, "OnlineFilters", name)];
         string? path = places.FirstOrDefault(File.Exists);
-        if (path is null) { why = $"the chosen filter \"{chosen}\" is not in {root}"; return null; }
+        if (path is null) { why = _filterWhy = $"the chosen filter \"{chosen}\" is not in {root}"; return _filter = null; }
         if (_filter is { } known && known.Path == path && known.Written == File.GetLastWriteTimeUtc(path)) return known;
         try { return _filter = LootFilter.Read(path); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { why = $"the filter cannot be read: {e.Message}"; return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { why = _filterWhy = $"the filter cannot be read: {e.Message}"; return _filter = null; }
     }
 
     LootFilter.Facts FactsOf(Player player, ItemCatalog.BaseType type, Item item, int areaLevel, int mapTier)
     {
-        var mods = Game.ItemsFor(player).Mods;
-        var groups = new List<string>();
-        int at = 0;
-        string Letter(ItemSocket s) => s.Colour switch
+        IReadOnlyList<string> groups = Array.Empty<string>();
+        int maxLinks = 0;
+        if (item.Sockets.Count > 0)
         {
-            SocketColour.Red => "R", SocketColour.Green => "G", SocketColour.Blue => "B", SocketColour.White => "W",
-            SocketColour.Abyss => "A", SocketColour.Delve => "D", _ => "",
-        };
-        foreach (byte size in item.Links ?? [])
-        {
-            groups.Add(string.Concat(item.Sockets.Skip(at).Take(size).Select(Letter)));
-            at += size;
+            var g = new List<string>(item.Sockets.Count);
+            int at = 0;
+            static string Letter(ItemSocket s) => s.Colour switch
+            {
+                SocketColour.Red => "R", SocketColour.Green => "G", SocketColour.Blue => "B", SocketColour.White => "W",
+                SocketColour.Abyss => "A", SocketColour.Delve => "D", _ => "",
+            };
+            foreach (byte size in item.Links ?? [])
+            {
+                string grp = string.Concat(item.Sockets.Skip(at).Take(size).Select(Letter));
+                g.Add(grp);
+                if (grp.Length > maxLinks) maxLinks = grp.Length;
+                at += size;
+            }
+            if (at < item.Sockets.Count)
+            {
+                for (int i = at; i < item.Sockets.Count; i++)
+                {
+                    string grp = Letter(item.Sockets[i]);
+                    g.Add(grp);
+                    if (grp.Length > maxLinks) maxLinks = grp.Length;
+                }
+            }
+            groups = g;
         }
-        if (at < item.Sockets.Count) groups.AddRange(item.Sockets.Skip(at).Select(Letter));
+        IReadOnlyList<string> explicitMods = Array.Empty<string>();
+        IReadOnlyList<string> implicitMods = Array.Empty<string>();
+        IReadOnlyList<string> enchantMods = Array.Empty<string>();
+        bool anyEnchant = false;
+        if (item.Mods.Count > 0)
+        {
+            var mods = Game.ItemsFor(player).Mods;
+            List<string>? exp = null, imp = null, enc = null;
+            for (int i = 0; i < item.Mods.Count; i++)
+            {
+                var m = item.Mods[i];
+                if (m.Section == ModSection.Explicit) (exp ??= []).Add(mods.ByHash(m.Hash)?.Name ?? "");
+                else if (m.Section == ModSection.Implicit) (imp ??= []).Add(mods.ByHash(m.Hash)?.Name ?? "");
+                else if (m.Section == ModSection.Enchant) { anyEnchant = true; (enc ??= []).Add(mods.ByHash(m.Hash)?.Name ?? ""); }
+            }
+            if (exp is not null) explicitMods = exp;
+            if (imp is not null) implicitMods = imp;
+            if (enc is not null) enchantMods = enc;
+        }
         return new(ClassName(type.Class), type.Name, item.Rarity, item.ItemLevel, type.DropLevel, areaLevel, item.StackSize,
             item.Quality, item.Identified, item.Corrupted, item.Mirrored, item.FracturedCount > 0, item.Synthesised, item.Vestigial,
-            item.Sockets.Count, groups.Count == 0 ? 0 : groups.Max(g => g.Length), groups, type.Width, type.Height, mapTier,
-            item.Influences, [.. item.Mods.Where(m => m.Section == ModSection.Explicit).Select(m => mods.ByHash(m.Hash)?.Name ?? "")],
-            item.Mods.Any(m => m.Section == ModSection.Enchant), item.MemoryStrands,
-            [.. item.Mods.Where(m => m.Section == ModSection.Implicit).Select(m => mods.ByHash(m.Hash)?.Name ?? "")],
-            [.. item.Mods.Where(m => m.Section == ModSection.Enchant).Select(m => mods.ByHash(m.Hash)?.Name ?? "")]);
+            item.Sockets.Count, maxLinks, groups, type.Width, type.Height, mapTier,
+            item.Influences, explicitMods, anyEnchant, item.MemoryStrands, implicitMods, enchantMods);
     }
 
     // ---- bring the loot the filter shows to the player's feet ----
@@ -239,11 +278,9 @@ public sealed partial class QolMod
     bool AutoStashCurrencyOn(Player player) =>
         _autoStashCurrencyOn.TryGetValue(player.Character.Name ?? "", out bool on) ? on : _choices.Loot.AutoStashCurrency;
 
-    static bool IsAutoStashCurrencyStyle(AccountStash stash, ItemCatalog.BaseType type, Item item)
+    static bool IsAutoStashCurrencyStyle(ItemCatalog.BaseType type, Item item)
     {
         if (type.Class == ItemDrops.GoldClass || type.Class == "QuestItem" || item.Components.Contains("Quest"))
-            return false;
-        if (MapTier(stash, type.Hash) is not null)
             return false;
         return type.Class is
             "StackableCurrency"
@@ -306,45 +343,27 @@ public sealed partial class QolMod
         {
             state.AutoLootGround = ground;
             state.AutoLootSeenId = 0;
-            state.AutoLootPendingSince = default;
         }
         var all = ground.All();
-        if (all.Count == 0)
-        {
-            state.AutoLootPendingSince = default;
-            return;
-        }
+        if (all.Count == 0) return;
         uint prevSeen = state.AutoLootSeenId;
         uint maxId = 0;
-        foreach (var (id, _) in all)
-            if (id > prevSeen && id > maxId) maxId = id;
-        if (maxId == 0)
-        {
-            state.AutoLootPendingSince = default;
-            return;
-        }
-        // Brief settle window so drop bursts coalesce and other drop-scanning mods (e.g. Exciting Items) finish first.
-        var nowUtc = DateTime.UtcNow;
-        if (state.AutoLootPendingSince == default)
-        {
-            state.AutoLootPendingSince = nowUtc;
-            return;
-        }
-        if (nowUtc - state.AutoLootPendingSince < TimeSpan.FromMilliseconds(200))
-            return;
-        state.AutoLootPendingSince = default;
+        for (int i = 0; i < all.Count; i++)
+            if (all[i].Id > prevSeen && all[i].Id > maxId) maxId = all[i].Id;
+        if (maxId == 0) return;
 
         bool removeHidden = AutoRemoveHiddenOn(player);
         bool stashCurrency = AutoStashCurrencyOn(player);
         if (!removeHidden && !stashCurrency) return;
 
-        LootFilter? filter = (removeHidden || (stashCurrency && _choices.Loot.AutoStashFilterOnly)) ? Filter(out _) : null;
+        LootFilter? filter = (removeHidden || (stashCurrency && _choices.Loot.AutoStashFilterOnly)) ? Filter(out _, allowCache: true) : null;
         var catalog = Game.ItemsFor(player);
         var stash = Game.PersonalStashOf(player);
         int areaLevel = Game.MapRunOf(player)?.Area.Tier is int runTier and > 0 ? 67 + Math.Min(runTier, 17) : ServerLevels.AreaLevel(player.Layout.Id);
         List<InstanceStash.Tab>? tabs = stashCurrency
             ? stash.Records(null).Where(t => !t.Hidden && t.HiddenKey == 0 && t.Type != 16).ToList()
             : null;
+        var candidateCache = stashCurrency ? new Dictionary<uint, List<int>>() : null;
         var depositExpandedItem = stashCurrency
             ? AppDomain.CurrentDomain.GetData("localexile.expandedcurrencies.tryDepositItem") as Func<Player, Item, Task<bool>>
             : null;
@@ -354,9 +373,11 @@ public sealed partial class QolMod
         var removed = new List<(uint Id, bool Shared)>();
         var replaced = new List<(uint OldId, uint NewId, WorldItemObject Remaining, bool Shared)>();
         var priceEvents = new List<(ItemCatalog.BaseType Type, int Stack, int X, int Y)>();
+        var toStash = new List<(uint Id, WorldItemObject Lying, object? By, bool Shared, ItemCatalog.BaseType Type, List<int> Tabs)>();
 
-        foreach (var (id, lying) in all)
+        for (int i = 0; i < all.Count; i++)
         {
+            var (id, lying) = all[i];
             if (id <= prevSeen) continue;
             if (lying.PlayerDropped) continue;
             if (catalog.ByHash(lying.Item.TypeHash) is not { } type) continue;
@@ -366,12 +387,17 @@ public sealed partial class QolMod
             if (!shared && !ReferenceEquals(by, player)) continue;
 
             bool? shown = null;
-            bool IsShown() => shown ??= (filter is null || filter.Shows(FactsOf(player, type, lying.Item, areaLevel, MapTier(stash, type.Hash) ?? 0)));
+            bool IsShown()
+            {
+                if (shown.HasValue) return shown.Value;
+                if (filter is null) return (shown = true).Value;
+                int mapTier = type.Class is "Map" or "MapKey" ? (MapTier(stash, type.Hash) ?? 0) : 0;
+                return (shown = filter.Shows(FactsOf(player, type, lying.Item, areaLevel, mapTier))).Value;
+            }
 
-            if (stashCurrency && IsAutoStashCurrencyStyle(stash, type, lying.Item)
+            if (stashCurrency && IsAutoStashCurrencyStyle(type, lying.Item)
                 && (!_choices.Loot.AutoStashFilterOnly || IsShown()))
             {
-                int totalStack = Math.Max(1, (int)lying.Item.StackSize);
                 if (depositExpandedItem is not null && ground.Take(id, lying) is not null)
                 {
                     bool deposited = false;
@@ -380,44 +406,19 @@ public sealed partial class QolMod
                     if (deposited)
                     {
                         removed.Add((id, shared));
-                        priceEvents.Add((type, totalStack, lying.GridX, lying.GridY));
+                        priceEvents.Add((type, Math.Max(1, (int)lying.Item.StackSize), lying.GridX, lying.GridY));
                         continue;
                     }
                     ground.Restore(id, lying, by, shared);
                 }
 
-                var candidateTabs = AutoStashCandidateTabs(stash, tabs!, type);
+                if (!candidateCache!.TryGetValue(type.Hash, out var candidateTabs))
+                    candidateCache[type.Hash] = candidateTabs = AutoStashCandidateTabs(stash, tabs!, type);
+
                 if (candidateTabs.Count > 0 && ground.Take(id, lying) is not null)
                 {
-                    int left = totalStack;
-                    Saves.Atomically(() =>
-                    {
-                        foreach (int tabIndex in candidateTabs)
-                        {
-                            if (left <= 0) break;
-                            if (stash.AddStacked(tabIndex, lying.Item with { StackSize = (ushort)left }, Game.ShapeOf, out _) is not { Any: true } added)
-                                continue;
-                            left = added.Left;
-                            RecordTabMutation(tabIndex, added, tabMutations);
-                        }
-                    });
-                    if (left == 0)
-                    {
-                        removed.Add((id, shared));
-                        priceEvents.Add((type, totalStack, lying.GridX, lying.GridY));
-                        continue;
-                    }
-                    if (left < totalStack)
-                    {
-                        var rest = lying with { Item = lying.Item with { StackSize = (ushort)left } };
-                        uint newId = ground.Add(rest, by, shared, justDropped: false);
-                        if (newId > seenMax) seenMax = newId;
-                        replaced.Add((id, newId, rest, shared));
-                        priceEvents.Add((type, totalStack - left, lying.GridX, lying.GridY));
-                        continue;
-                    }
-                    // No matching tab had free room: put it straight back on the ground with its original id.
-                    ground.Restore(id, lying, by, shared);
+                    toStash.Add((id, lying, by, shared, type, candidateTabs));
+                    continue;
                 }
             }
 
@@ -425,6 +426,56 @@ public sealed partial class QolMod
             {
                 if (ground.Take(id, lying) is not null)
                     removed.Add((id, shared));
+            }
+        }
+
+        // Batch ALL auto-stash deposits into ONE single SQLite transaction so a burst of drops never stalls the tick thread.
+        if (toStash.Count > 0)
+        {
+            var leftCounts = new int[toStash.Count];
+            Saves.Atomically(() =>
+            {
+                for (int i = 0; i < toStash.Count; i++)
+                {
+                    var entry = toStash[i];
+                    int left = Math.Max(1, (int)entry.Lying.Item.StackSize);
+                    for (int t = 0; t < entry.Tabs.Count && left > 0; t++)
+                    {
+                        int tabIndex = entry.Tabs[t];
+                        if (stash.AddStacked(tabIndex, entry.Lying.Item with { StackSize = (ushort)left }, Game.ShapeOf, out _) is not { Any: true } added)
+                            continue;
+                        left = added.Left;
+                        RecordTabMutation(tabIndex, added, tabMutations);
+                    }
+                    leftCounts[i] = left;
+                }
+            });
+            for (int i = 0; i < toStash.Count; i++)
+            {
+                var (id, lying, by, shared, type, _) = toStash[i];
+                int totalStack = Math.Max(1, (int)lying.Item.StackSize);
+                int left = leftCounts[i];
+                if (left == 0)
+                {
+                    removed.Add((id, shared));
+                    priceEvents.Add((type, totalStack, lying.GridX, lying.GridY));
+                }
+                else if (left < totalStack)
+                {
+                    var rest = lying with { Item = lying.Item with { StackSize = (ushort)left } };
+                    uint newId = ground.Add(rest, by, shared, justDropped: false);
+                    if (newId > seenMax) seenMax = newId;
+                    replaced.Add((id, newId, rest, shared));
+                    priceEvents.Add((type, totalStack - left, lying.GridX, lying.GridY));
+                }
+                else
+                {
+                    // All matching tabs full: restore original item with same id (or remove if hidden by filter).
+                    if (removeHidden && filter is not null && !filter.Shows(FactsOf(player, type, lying.Item, areaLevel, 0)))
+                        removed.Add((id, shared));
+                    else
+                        ground.Restore(id, lying, by, shared);
+                }
             }
         }
 

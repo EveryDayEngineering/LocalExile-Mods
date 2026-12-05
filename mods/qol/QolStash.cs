@@ -7,15 +7,21 @@ public sealed partial class QolMod
 
     // ---- what the stash rules know, read through reflection (the private copy may lag main's names) ----
 
-    static object? Rules(AccountStash stash) =>
-        typeof(AccountStash).GetField("_rules", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(stash);
+    static readonly FieldInfo? StashRulesField =
+        typeof(AccountStash).GetField("_rules", BindingFlags.NonPublic | BindingFlags.Instance);
+    static readonly MethodInfo? RulesMapTierMethod =
+        StashRulesField?.FieldType.GetMethod("MapTier");
+    static readonly FieldInfo? RulesAffinitiesField =
+        StashRulesField?.FieldType.GetField("_affinities", BindingFlags.NonPublic | BindingFlags.Instance);
+
+    static object? Rules(AccountStash stash) => StashRulesField?.GetValue(stash);
 
     static int? MapTier(AccountStash stash, uint hash) =>
-        Rules(stash) is { } rules && rules.GetType().GetMethod("MapTier") is { } m ? (int?)m.Invoke(rules, [hash]) : null;
+        RulesMapTierMethod is not null && Rules(stash) is { } rules ? (int?)RulesMapTierMethod.Invoke(rules, [hash]) : null;
 
     static IReadOnlyCollection<int> AffinitiesOf(AccountStash stash, uint hash) =>
-        Rules(stash) is { } rules
-        && rules.GetType().GetField("_affinities", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(rules) is Dictionary<uint, HashSet<int>> all
+        RulesAffinitiesField is not null && Rules(stash) is { } rules
+        && RulesAffinitiesField.GetValue(rules) is Dictionary<uint, HashSet<int>> all
         && all.TryGetValue(hash, out var set) ? set : [];
 
     static bool IsGridType(byte type) => type is 0 or 1 or 2 or 7 or 10;

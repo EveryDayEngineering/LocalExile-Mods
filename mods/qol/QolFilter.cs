@@ -88,7 +88,13 @@ public sealed class LootFilter
         for (int i = 0; i < _blocks.Count; i++)
         {
             var block = _blocks[i];
-            if (!block.Conditions.All(c => Meets(c, item))) continue;
+            var conds = block.Conditions;
+            bool matched = true;
+            for (int j = 0; j < conds.Count; j++)
+            {
+                if (!Meets(conds[j], item)) { matched = false; break; }
+            }
+            if (!matched) continue;
             shown = block.Show;
             deciding = i + 1;
             if (!block.Continue) return (shown, deciding);
@@ -106,9 +112,18 @@ public sealed class LootFilter
         "!=" or "!" => have != want, _ => have == want,
     };
 
-    static bool Number(int have, Condition c) =>
-        c.Values.Length == 0 || (c.Op is "" or "=" or "==" ? c.Values.Any(v => int.TryParse(v, out int n) && n == have)
-            : int.TryParse(c.Values[0], out int want) && Compare(have, c.Op, want));
+    static bool Number(int have, Condition c)
+    {
+        var vals = c.Values;
+        if (vals.Length == 0) return true;
+        if (c.Op is "" or "=" or "==")
+        {
+            for (int i = 0; i < vals.Length; i++)
+                if (int.TryParse(vals[i], out int n) && n == have) return true;
+            return false;
+        }
+        return int.TryParse(vals[0], out int want) && Compare(have, c.Op, want);
+    }
 
     static bool Flag(bool have, Condition c) =>
         c.Values.Length == 0 || (bool.TryParse(c.Values[0], out bool want) ? (c.Op is "!" or "!=" ? have != want : have == want) : true);
@@ -127,17 +142,35 @@ public sealed class LootFilter
     static bool ClassMatches(string have, Condition c)
     {
         bool exact = c.Op == "==";
-        string[] candidates = ClassAliases.TryGetValue(have, out var aliases) ? aliases : [have];
-        bool any = c.Values.Any(v => candidates.Any(name =>
-            exact ? name.Equals(v, StringComparison.OrdinalIgnoreCase)
-                  : name.Contains(v, StringComparison.OrdinalIgnoreCase)));
+        bool any = false;
+        var vals = c.Values;
+        if (ClassAliases.TryGetValue(have, out var aliases))
+        {
+            for (int i = 0; i < vals.Length && !any; i++)
+            {
+                string v = vals[i];
+                for (int j = 0; j < aliases.Length; j++)
+                    if (exact ? aliases[j].Equals(v, StringComparison.OrdinalIgnoreCase) : aliases[j].Contains(v, StringComparison.OrdinalIgnoreCase))
+                    { any = true; break; }
+            }
+        }
+        else
+        {
+            for (int i = 0; i < vals.Length; i++)
+                if (exact ? have.Equals(vals[i], StringComparison.OrdinalIgnoreCase) : have.Contains(vals[i], StringComparison.OrdinalIgnoreCase))
+                { any = true; break; }
+        }
         return c.Op is "!" or "!=" ? !any : any;
     }
 
     static bool Names(string have, Condition c)
     {
         bool exact = c.Op == "==";
-        bool any = c.Values.Any(v => exact ? have.Equals(v, StringComparison.OrdinalIgnoreCase) : have.Contains(v, StringComparison.OrdinalIgnoreCase));
+        bool any = false;
+        var vals = c.Values;
+        for (int i = 0; i < vals.Length; i++)
+            if (exact ? have.Equals(vals[i], StringComparison.OrdinalIgnoreCase) : have.Contains(vals[i], StringComparison.OrdinalIgnoreCase))
+            { any = true; break; }
         return c.Op is "!" or "!=" ? !any : any;
     }
 
@@ -150,9 +183,17 @@ public sealed class LootFilter
             case "Class": return ClassMatches(item.Class, c);
             case "BaseType": return Names(item.BaseType, c);
             case "Rarity":
+            {
                 int have = (int)item.Rarity;
-                if (c.Op is "" or "=" or "==") return c.Values.Any(v => Array.IndexOf(RarityOrder, v) == have);
-                return c.Values.Length > 0 && Array.IndexOf(RarityOrder, c.Values[0]) is int want and >= 0 && Compare(have, c.Op, want);
+                var vals = c.Values;
+                if (c.Op is "" or "=" or "==")
+                {
+                    for (int i = 0; i < vals.Length; i++)
+                        if (Array.IndexOf(RarityOrder, vals[i]) == have) return true;
+                    return false;
+                }
+                return vals.Length > 0 && Array.IndexOf(RarityOrder, vals[0]) is int want and >= 0 && Compare(have, c.Op, want);
+            }
             case "ItemLevel": return Number(item.ItemLevel, c);
             case "DropLevel": return Number(item.DropLevel, c);
             case "AreaLevel": return Number(item.AreaLevel, c);
@@ -164,8 +205,14 @@ public sealed class LootFilter
             case "MemoryStrands": return Number(item.MemoryStrands, c);
             case "LinkedSockets": return Number(item.Links, c);
             case "Sockets":
-                return c.Values.Length == 0 || c.Values.All(v => int.TryParse(v, out _)) ? Number(item.Sockets, c)
-                    : SocketsLike(c, [string.Concat(item.Groups)], item.Sockets);
+            {
+                var vals = c.Values;
+                bool allNumeric = true;
+                for (int i = 0; i < vals.Length; i++)
+                    if (!int.TryParse(vals[i], out _)) { allNumeric = false; break; }
+                return allNumeric ? Number(item.Sockets, c)
+                    : SocketsLike(c, item.Groups.Count == 0 ? Array.Empty<string>() : [string.Concat(item.Groups)], item.Sockets);
+            }
             case "SocketGroup": return SocketsLike(c, item.Groups, item.Links);
             case "Identified": return Flag(item.Identified, c);
             case "Corrupted": return Flag(item.Corrupted, c);
@@ -180,12 +227,25 @@ public sealed class LootFilter
             case "HasEaterOfWorldsImplicit" or "HasSearingExarchImplicit" or "UnidentifiedItemTier":
                 return Number(0, c);
             case "HasInfluence":
-                if (c.Values.Any(v => v.Equals("None", StringComparison.OrdinalIgnoreCase))) return item.Influences == ItemInfluence.None;
-                var named = c.Values.Select(v => Enum.TryParse<ItemInfluence>(v, true, out var i) ? i : ItemInfluence.None).Where(i => i != ItemInfluence.None).ToList();
-                return c.Op == "==" ? named.All(i => item.Influences.HasFlag(i)) : named.Any(i => item.Influences.HasFlag(i));
+            {
+                var vals = c.Values;
+                for (int i = 0; i < vals.Length; i++)
+                    if (vals[i].Equals("None", StringComparison.OrdinalIgnoreCase)) return item.Influences == ItemInfluence.None;
+                if (item.Influences == ItemInfluence.None) return false;
+                bool exact = c.Op == "==";
+                bool any = false;
+                for (int i = 0; i < vals.Length; i++)
+                {
+                    if (!Enum.TryParse<ItemInfluence>(vals[i], true, out var inf) || inf == ItemInfluence.None) continue;
+                    bool has = item.Influences.HasFlag(inf);
+                    if (exact) { if (!has) return false; any = true; }
+                    else if (has) return true;
+                }
+                return exact && any;
+            }
             case "HasExplicitMod": return HasMods(c, item.ExplicitMods);
-            case "HasImplicitMod": return HasMods(c, item.ImplicitMods ?? []);
-            case "HasEnchantment": return HasMods(c, item.Enchantments ?? []);
+            case "HasImplicitMod": return HasMods(c, item.ImplicitMods ?? Array.Empty<string>());
+            case "HasEnchantment": return HasMods(c, item.Enchantments ?? Array.Empty<string>());
             case "CorruptedMods": return Number(0, c);
             default: return false;
         }
@@ -194,29 +254,55 @@ public sealed class LootFilter
     // HasExplicitMod [op count] "name" ...: the count, when given, is the first value.
     static bool HasMods(Condition c, IReadOnlyList<string> mods)
     {
-                var values = c.Values.ToList();
-                string op = c.Op;
-                int count = 1;
-                if (values.Count > 0 && int.TryParse(values[0], out int n)) { count = n; values.RemoveAt(0); if (op == "") op = ">="; }
-                else if (op is "" or "=" or "==") op = ">=";
-                int found = mods.Count(m => values.Any(v => c.Op == "==" ? m.Equals(v, StringComparison.OrdinalIgnoreCase)
-                    : m.Contains(v, StringComparison.OrdinalIgnoreCase)));
-                return Compare(found, op, count);
+        var vals = c.Values;
+        string op = c.Op;
+        int start = 0;
+        int count = 1;
+        if (vals.Length > 0 && int.TryParse(vals[0], out int n)) { count = n; start = 1; if (op == "") op = ">="; }
+        else if (op is "" or "=" or "==") op = ">=";
+        if (mods.Count == 0) return Compare(0, op, count);
+        bool exact = c.Op == "==";
+        int found = 0;
+        for (int i = 0; i < mods.Count; i++)
+        {
+            string mod = mods[i];
+            for (int j = start; j < vals.Length; j++)
+            {
+                if (exact ? mod.Equals(vals[j], StringComparison.OrdinalIgnoreCase) : mod.Contains(vals[j], StringComparison.OrdinalIgnoreCase))
+                { found++; break; }
+            }
+        }
+        return Compare(found, op, count);
     }
+
+    static readonly Regex SocketPattern = new("^(\\d*)([RGBWAD]*)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     // "5RGB", ">= 2GG", "RRR": a group (or the whole item) with at least that many sockets holding those colours.
     static bool SocketsLike(Condition c, IReadOnlyList<string> groups, int size)
     {
-        foreach (string v in c.Values)
+        if (groups.Count == 0) return false;
+        var vals = c.Values;
+        string op = c.Op == "" ? ">=" : c.Op;
+        for (int vi = 0; vi < vals.Length; vi++)
         {
-            var m = Regex.Match(v.ToUpperInvariant(), "^(\\d*)([RGBWAD]*)$");
+            var m = SocketPattern.Match(vals[vi]);
             if (!m.Success) continue;
-            int want = m.Groups[1].Value.Length > 0 ? int.Parse(m.Groups[1].Value) : 0;
+            int want = m.Groups[1].Length > 0 ? int.Parse(m.Groups[1].ValueSpan) : 0;
             string colours = m.Groups[2].Value;
-            foreach (string g in groups)
+            for (int gi = 0; gi < groups.Count; gi++)
             {
-                if (want > 0 && !Compare(g.Length, c.Op is "" ? ">=" : c.Op, want)) continue;
-                if (colours.GroupBy(ch => ch).All(x => g.Count(ch => ch == x.Key) >= x.Count())) return true;
+                string g = groups[gi];
+                if (want > 0 && !Compare(g.Length, op, want)) continue;
+                bool ok = true;
+                for (int ci = 0; ci < colours.Length; ci++)
+                {
+                    char ch = char.ToUpperInvariant(colours[ci]);
+                    int need = 0, have = 0;
+                    for (int k = 0; k < colours.Length; k++) if (char.ToUpperInvariant(colours[k]) == ch) need++;
+                    for (int k = 0; k < g.Length; k++) if (g[k] == ch) have++;
+                    if (have < need) { ok = false; break; }
+                }
+                if (ok) return true;
             }
         }
         return false;

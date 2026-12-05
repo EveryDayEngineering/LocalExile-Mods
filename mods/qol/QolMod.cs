@@ -20,7 +20,8 @@ public sealed partial class QolMod : IMod, IDisposable
     sealed record ButtonChoices(string Place = "below", int X = -1, int Y = 852);
     sealed record LootChoices(int MaxItems = 250, bool Gold = true, bool AutoCollectGold = false,
         bool AutoRemoveHidden = false, bool AutoStashCurrency = false, bool AutoStashFilterOnly = false,
-        bool PlayerDropped = false, int LeaveWithin = 12, string FilterFolder = "", bool IgnoreFilter = false);
+        double AutoLootIntervalSeconds = 1.5, bool PlayerDropped = false, int LeaveWithin = 12,
+        string FilterFolder = "", bool IgnoreFilter = false);
     sealed record DepositChoices(string[] Keep, bool ShownTabLast = true, bool ChartLocker = true, bool SulphurToLocker = true);
     sealed record StashOpenChoices(bool DefaultLeftmost = true, bool ShiftOpensCurrency = true, bool CollapseTabList = true);
     sealed record MapChoices(string[] Rarities, bool Corrupted = false, int Top = 16);
@@ -53,7 +54,7 @@ public sealed partial class QolMod : IMod, IDisposable
         public int SawGroundGold;
         public object? AutoLootGround;
         public uint AutoLootSeenId;
-        public DateTime AutoLootPendingSince;
+        public DateTime NextAutoLootSweep;
         public DateTime LastPortalAt;
         public bool Busy;
         public DateTime NextWatch;
@@ -201,11 +202,16 @@ public sealed partial class QolMod : IMod, IDisposable
         if (Interlocked.Read(ref state.PendingGold) > 0 || Volatile.Read(ref state.SawGroundGold) != 0)
             await FlushAutoGold(player, state);
         // The watches run ten times a second at most; the asked actions on every tick.
-        if (DateTime.UtcNow >= state.NextWatch)
+        var nowUtc = DateTime.UtcNow;
+        if (nowUtc >= state.NextWatch)
         {
-            state.NextWatch = DateTime.UtcNow.AddMilliseconds(100);
-            if (AutoRemoveHiddenOn(player) || AutoStashCurrencyOn(player))
+            state.NextWatch = nowUtc.AddMilliseconds(100);
+            if (nowUtc >= state.NextAutoLootSweep && (AutoRemoveHiddenOn(player) || AutoStashCurrencyOn(player)))
+            {
+                double secs = Math.Clamp(_choices.Loot.AutoLootIntervalSeconds, 0.5, 10.0);
+                state.NextAutoLootSweep = nowUtc.AddSeconds(secs);
                 await SweepAutoLoot(player, state);
+            }
             await WatchPrices(player, state);
             await RefillUniques(player);
         }
@@ -289,14 +295,14 @@ public sealed partial class QolMod : IMod, IDisposable
             {
                 bool next = !AutoRemoveHiddenOn(player);
                 _autoRemoveHiddenOn[player.Character.Name ?? ""] = next;
-                if (next) { state.AutoLootSeenId = 0; state.AutoLootPendingSince = default; }
+                if (next) { state.AutoLootSeenId = 0; state.NextAutoLootSweep = default; }
                 Tell(player, $"auto-remove hidden loot {(next ? "on" : "off")}");
                 break;
             }
             case "autohide-on":
                 _autoRemoveHiddenOn[player.Character.Name ?? ""] = true;
                 state.AutoLootSeenId = 0;
-                state.AutoLootPendingSince = default;
+                state.NextAutoLootSweep = default;
                 Tell(player, "auto-remove hidden loot on");
                 break;
             case "autohide-off":
@@ -307,14 +313,14 @@ public sealed partial class QolMod : IMod, IDisposable
             {
                 bool next = !AutoStashCurrencyOn(player);
                 _autoStashCurrencyOn[player.Character.Name ?? ""] = next;
-                if (next) { state.AutoLootSeenId = 0; state.AutoLootPendingSince = default; }
+                if (next) { state.AutoLootSeenId = 0; state.NextAutoLootSweep = default; }
                 Tell(player, $"auto-stash currency {(next ? "on" : "off")}");
                 break;
             }
             case "autostash-on":
                 _autoStashCurrencyOn[player.Character.Name ?? ""] = true;
                 state.AutoLootSeenId = 0;
-                state.AutoLootPendingSince = default;
+                state.NextAutoLootSweep = default;
                 Tell(player, "auto-stash currency on");
                 break;
             case "autostash-off":
