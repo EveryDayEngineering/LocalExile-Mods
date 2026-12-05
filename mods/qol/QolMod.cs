@@ -124,7 +124,7 @@ public sealed partial class QolMod : IMod, IDisposable
             }
         }));
         GameEvents.Command(id, "qol",
-            "/qol deposit | vendor | sort | sorttab | maps | loot | portal | autogold [on|off] | prices [on|off] | status (quality of life; the overlay does the same)",
+            "/qol deposit | vendor | sort | sorttab | maps | loot | portal | recipes | autogold [on|off] | prices [on|off] | status (quality of life; the overlay does the same)",
             async (player, args) =>
             {
                 string what = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
@@ -184,8 +184,12 @@ public sealed partial class QolMod : IMod, IDisposable
         state.LastTick = now;
         lock (_seen)
         {
-            _seen.RemoveAll(w => !w.TryGetTarget(out var p) || ReferenceEquals(p, player) || p.Closed);
-            _seen.Add(new(player));
+            int count = _seen.Count;
+            if (count == 0 || !_seen[count - 1].TryGetTarget(out var last) || !ReferenceEquals(last, player))
+            {
+                _seen.RemoveAll(w => !w.TryGetTarget(out var p) || ReferenceEquals(p, player) || p.Closed);
+                _seen.Add(new(player));
+            }
         }
         if (player.Closed || player.LeavingArea || !player.Connection.PlayerSent) return;
         if (Interlocked.Read(ref state.PendingGold) > 0 || Volatile.Read(ref state.SawGroundGold) != 0)
@@ -218,10 +222,14 @@ public sealed partial class QolMod : IMod, IDisposable
         if (q >= 0)
         {
             string query = what[(q + 1)..];
-            what = what[..q];
+            what = what[..q].ToLowerInvariant();
             foreach (string part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
                 if (part.StartsWith("tab=", StringComparison.OrdinalIgnoreCase) && int.TryParse(part[4..], out int parsed))
                     tabOverride = parsed;
+        }
+        else
+        {
+            what = what.ToLowerInvariant();
         }
         switch (what)
         {
@@ -232,6 +240,12 @@ public sealed partial class QolMod : IMod, IDisposable
             case "maps": await UpgradeMaps(player); break;
             case "loot": await BringLoot(player); break;
             case "portal": await OpenFreePortal(player, state); break;
+            case "recipes":
+            case "unlockrecipes":
+            case "crafts":
+            case "unlock":
+                await UnlockAllCraftingRecipes(player);
+                break;
             case "autogold":
             {
                 bool next = !AutoCollectGoldOn(player);

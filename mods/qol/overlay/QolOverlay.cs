@@ -112,6 +112,8 @@ public sealed class QolOverlay : Form
     readonly FlowLayoutPanel _stash = new FlowLayoutPanel();
     readonly Button _prices, _vendor, _maps, _sortTab;
     volatile string _state = "";
+    string _lastParsedState = "";
+    bool _cachedConnected, _cachedPanels, _cachedFloating;
     bool _hidden;
     DateTime _messageUntil;
     string _lastMessage = "";
@@ -297,40 +299,97 @@ public sealed class QolOverlay : Form
 
     static string Field(string json, string name)
     {
-        Match m = Regex.Match(json, "\"" + name + "\":(\"((?:[^\"\\\\]|\\\\.)*)\"|-?[a-z0-9.]+)");
-        if (!m.Success) return "";
-        return m.Groups[2].Success ? Regex.Unescape(m.Groups[2].Value) : m.Groups[1].Value;
+        if (string.IsNullOrEmpty(json)) return "";
+        string key = "\"" + name + "\":";
+        int at = json.IndexOf(key, StringComparison.Ordinal);
+        if (at < 0) return "";
+        int i = at + key.Length;
+        while (i < json.Length && (json[i] == ' ' || json[i] == '\t')) i++;
+        if (i >= json.Length) return "";
+        if (json[i] == '"')
+        {
+            i++;
+            StringBuilder sb = new StringBuilder();
+            while (i < json.Length)
+            {
+                char ch = json[i++];
+                if (ch == '"') break;
+                if (ch == '\\' && i < json.Length)
+                {
+                    char esc = json[i++];
+                    if (esc == 'n') sb.Append('\n');
+                    else if (esc == 'r') sb.Append('\r');
+                    else if (esc == 't') sb.Append('\t');
+                    else if (esc == 'u' && i + 4 <= json.Length)
+                    {
+                        int code;
+                        if (int.TryParse(json.Substring(i, 4), System.Globalization.NumberStyles.HexNumber, null, out code))
+                        { sb.Append((char)code); i += 4; }
+                    }
+                    else sb.Append(esc);
+                }
+                else sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+        int end = i;
+        while (end < json.Length && json[end] != ',' && json[end] != '}' && json[end] != ' ') end++;
+        return json.Substring(i, end - i);
     }
 
     void Step()
     {
         IntPtr game = QolNative.FindWindow("POEWindowClass", null);
         bool focused = game != IntPtr.Zero && QolNative.GetForegroundWindow() == game && !QolNative.IsIconic(game);
-        ReadKeys();
         string state = _state;
-        bool connected = Field(state, "connected") == "true";
-        // The in-game QoL panels are running: keep the overlay's button bars hidden, but still render smooth
-        // floating/fading price text (which honors floatSize, floatSeconds, floatHold, floatRise, scatter, and feet).
-        bool panels = Field(state, "panels") == "true" && Field(state, "overlayWithPanels") != "true";
-        if (!focused || _hidden || !connected)
+        bool stateChanged = !ReferenceEquals(state, _lastParsedState);
+        if (stateChanged)
+        {
+            _lastParsedState = state;
+            _cachedConnected = Field(state, "connected") == "true";
+            _cachedPanels = Field(state, "panels") == "true" && Field(state, "overlayWithPanels") != "true";
+            _cachedFloating = Field(state, "pickupStyle") != "box";
+        }
+        // Only poll keyboard when legacy overlay is active (in-game NativeMods UI handles its own keybinds).
+        if (!_cachedPanels) ReadKeys();
+        if (!focused || _hidden || !_cachedConnected)
         {
             if (Visible) Hide();
-            ClearFloats();
+            if (_floats.Count > 0) ClearFloats();
+            if (_timer.Interval != 250) _timer.Interval = 250;
             return;
         }
+        if (_cachedPanels)
+        {
+            if (Visible) Hide();
+            if (!_cachedFloating)
+            {
+                if (_floats.Count > 0) ClearFloats();
+                if (_timer.Interval != 250) _timer.Interval = 250;
+                return;
+            }
+            if (!stateChanged && _floats.Count == 0)
+            {
+                if (_timer.Interval != 200) _timer.Interval = 200;
+                return;
+            }
+            QolNative.RECT rcP;
+            QolNative.GetClientRect(game, out rcP);
+            QolNative.POINT originP = new QolNative.POINT();
+            QolNative.ClientToScreen(game, ref originP);
+            int wp = rcP.Right - rcP.Left, hp = rcP.Bottom - rcP.Top;
+            Float(state, originP, wp, hp, hp / 1080.0);
+            int wantInterval = _floats.Count > 0 ? 33 : 200;
+            if (_timer.Interval != wantInterval) _timer.Interval = wantInterval;
+            return;
+        }
+        if (_timer.Interval != 50) _timer.Interval = 50;
         QolNative.RECT rc;
         QolNative.GetClientRect(game, out rc);
         QolNative.POINT origin = new QolNative.POINT();
         QolNative.ClientToScreen(game, ref origin);
         int w = rc.Right - rc.Left, h = rc.Bottom - rc.Top;
         double scale = h / 1080.0;
-        if (panels)
-        {
-            if (Visible) Hide();
-            if (Field(state, "pickupStyle") != "box") Float(state, origin, w, h, scale);
-            else ClearFloats();
-            return;
-        }
         if (Left != origin.X || Top != origin.Y || Width != w || Height != h) SetBounds(origin.X, origin.Y, w, h);
         // The game's panels scale with the window height: at 1080 the stash and the inventory are each about 650 wide.
         int panel = (int)(652 * scale);

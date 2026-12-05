@@ -45,4 +45,35 @@ public sealed partial class QolMod
     }
 
     static bool SameUnique(Item a, Item b) => a.TypeHash == b.TypeHash && a.NameWords.SequenceEqual(b.NameWords);
+
+    /// <summary>Unlocks every Crafting Bench recipe in the player's current league and syncs the flags live to the client.</summary>
+    async Task UnlockAllCraftingRecipes(Player player)
+    {
+        var all = new HashSet<int>();
+        foreach (int id in Program.Bench.UnlockFlags)
+            if (id > 0) all.Add(id);
+        if (GameServer.Core.ClientTables.Has("RecipeUnlockDisplay"))
+        {
+            foreach (var r in GameServer.Core.ClientTables.Table("RecipeUnlockDisplay"))
+            {
+                int id = r.Int("RecipeId");
+                if (id > 0) all.Add(id);
+            }
+        }
+        if (all.Count == 0)
+        {
+            Tell(player, "no crafting bench recipes found in client data.");
+            return;
+        }
+        var stashFlags = Game.StashOf(player).LeagueQuestFlags;
+        var playerFlags = player.Character.LeagueQuestFlags;
+        var missing = all.Where(id => !stashFlags.Contains(id) || !playerFlags.Contains(id)).OrderBy(id => id).ToList();
+        if (missing.Count == 0)
+        {
+            Tell(player, $"all {all.Count} crafting bench recipes are already unlocked in this league.");
+            return;
+        }
+        await Game.SetLeagueQuestFlags(player, missing, on: true);
+        Tell(player, $"unlocked {missing.Count} crafting bench recipe(s) ({all.Count} total unlocked in this league).");
+    }
 }

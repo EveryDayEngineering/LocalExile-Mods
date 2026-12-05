@@ -1,11 +1,12 @@
 {
   "id": "qol",
   "name": "Quality of Life",
-  "description": "Quality-of-life actions with LECE in-game buttons, Windows overlay fallback, and /qol chat commands: smart Deposit All (special tabs, affinities, named tabs, Chart Locker, optional Expanded Currencies hand-off), stash-open leftmost/Shift-Currency tab defaults & auto-collapsed tab list, inventory/stash sort, Vendor Tab, 3-to-1 Map Upgrade, filter-aware Bring Loot, Auto-Collect Gold, scroll-free portal keybind, pickup price popups (with Live Economy), Unique Copies overflow, and optional requirement toggles.",
+  "description": "Quality-of-life actions with LECE in-game buttons, Windows overlay fallback, and /qol chat commands: smart Deposit All (special tabs, affinities, named tabs, Chart Locker, optional Expanded Currencies hand-off), stash-open leftmost/Shift-Currency tab defaults & auto-collapsed tab list, inventory/stash sort, Vendor Tab, 3-to-1 Map Upgrade, filter-aware Bring Loot, Auto-Collect Gold, scroll-free portal keybind, /qol recipes (unlock all Crafting Bench recipes), pickup price popups (with Live Economy), Unique Copies overflow, and optional requirement toggles.",
   "author": "marshmellion",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "compatibleClientVersions": [
-    "0.7.1-beta"
+    "0.7.1-beta",
+    "0.7.2-beta"
   ],
   "kind": "feature",
   "depends": [

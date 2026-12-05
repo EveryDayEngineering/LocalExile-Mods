@@ -16,6 +16,7 @@
 | `/qol maps` | **Upgrade maps** (map tab) | | Upgrades normal/magic/rare maps 3-to-1 inside your Map Stash tab |
 | `/qol loot` | **Loot** (HUD) | `F5` | Pulls nearby items shown by your active PoE loot filter (and gold) to your feet |
 | `/qol portal` | | PoE's own Portal keybind | Opens a Town Portal directly without needing or consuming a Portal Scroll |
+| `/qol recipes` | | | Unlocks every Crafting Bench recipe in your current league immediately |
 | `/qol autogold [on\|off]` | | | Toggles zero-ground Auto-Collect Gold (gold goes straight to your stash with the native popup) |
 | `/qol prices [on\|off]` | **Prices** (HUD) | `F8` | Toggles currency pickup price popups (powered by Live Economy) |
 | `/qol status` | | | Prints current QoL status and toggle states in chat |
@@ -44,6 +45,7 @@
 - **Filter-Aware Bring Loot (`/qol loot`):** Reads your active `.filter` file from `Documents\My Games\Path of Exile` and pulls filter-shown loot (and gold) to your feet.
 - **Auto-Collect Gold (`loot.autoCollectGold`, `/qol autogold [on|off]`):** Prevents gold from dropping on the ground; gold from kills, chests, strongboxes, and encounters goes straight to your stash with the native gold popup.
 - **Scroll-Free Portal Keybind (`freePortalKey`, `/qol portal`):** Reads your own **Use Portal Scroll** keybind from PoE's `production_Config.ini` and opens a portal directly without needing or consuming a Portal Scroll.
+- **Unlock All Crafting Bench Recipes (`/qol recipes`):** Unlocks every Crafting Bench recipe in your current league and syncs the flags live to the client.
 - **Pickup Price Popups (`prices.*`):** Uses **Live Economy**'s Faustus rates to show item worth as native in-game popups (`1+` chaos) and/or floating price lines. Per-character toggle state is saved in `data/mods/qol/prices.json`.
 - **Optional Item Restrictions (`requirements.*`, all off by default):** Optional toggles to ignore item level or Strength/Dexterity/Intelligence requirements on gear.
 
