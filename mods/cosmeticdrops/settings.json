@@ -361,6 +361,14 @@
           "label": "Copies of each invisible effect (always owned)",
           "description": "Invisible Buff Effect and Invisible Flask Effect, to hide buffs and flasks anywhere."
         },
+        "nonStackableCopies": {
+          "type": "integer",
+          "default": 1,
+          "min": 1,
+          "max": 127,
+          "label": "Copies of non-stackable / stat-tracking cosmetics",
+          "description": "Per-instance cosmetics that the game cannot stack in one slot (Toad Idols, Heart of the Grove, Tracking Scrolls, Mannequins, stat-tracking Map Devices & Rings). Defaults to 1 so they don't fill your tab with duplicate tiles."
+        },
         "alwaysOwned": {
           "type": "list",
           "item": {

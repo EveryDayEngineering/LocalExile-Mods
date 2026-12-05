@@ -23,7 +23,7 @@ public sealed class CosmeticDropsMod : IMod
     sealed record BoxChoices(int Bosses = 20, int Rare = 800, int Magic = 5000, int Normal = 20000, int Strongbox = 10, bool OnlyNew = true,
         bool Hideouts = true, bool PriceWeights = true, double PriceStrength = 1.0);
     sealed record OwnershipChoices(bool BoughtHideouts = true, bool FoundHideouts = true, bool Decorations = true, bool MysteryBoxes = false,
-        bool UpgradeScrolls = false, bool ExpiredPets = false, bool KeepShopGrants = false, int Copies = 100, int PetCopies = 100, int WeaponEffectCopies = 100, int InvisibleCopies = 100, string[]? AlwaysOwned = null,
+        bool UpgradeScrolls = false, bool ExpiredPets = false, bool KeepShopGrants = false, int Copies = 100, int PetCopies = 100, int WeaponEffectCopies = 100, int InvisibleCopies = 100, int NonStackableCopies = 1, string[]? AlwaysOwned = null,
         string[]? AlwaysOwnedKinds = null, int DecorationsMin = 100, int DecorationsMax = 100);
     sealed record NoticeChoices(bool Chat = true, bool Overlay = true, bool Sound = true, bool InGame = true);
 
@@ -59,6 +59,10 @@ public sealed class CosmeticDropsMod : IMod
     // Non-DNT, non-wearable MtxTypes not in cosmetics.json (vanilla free hideout props, NPCs, benches, stash tabs)
     // that should stay owned by default; all other uncatalogued / [DNT] / [UNUSED] MTX stay locked.
     readonly HashSet<uint> _freeUncatalogued = [];
+    // Per-instance / stat-tracking MTX (MtxTypes.__col17 == true or listed in StatisticTrackingMicrotransactions),
+    // such as Toad Idols, Heart of the Grove, Tracking Scrolls, Mannequins, and stat-tracking Map Devices/Rings.
+    // The client displays each copy of these as a separate unstacked tile, so cap them at NonStackableCopies (default 1).
+    readonly HashSet<uint> _nonStackable = [];
     readonly List<Hideout> _hideouts = [];
     readonly Dictionary<int, Hideout> _hideoutByRow = [];
     readonly Dictionary<string, string> _areaNames = new(StringComparer.Ordinal);
@@ -221,21 +225,39 @@ public sealed class CosmeticDropsMod : IMod
     void LoadFreeUncatalogued()
     {
         _freeUncatalogued.Clear();
-        if (ClientTables.TableOrNull("MtxTypes") is not { } table) return;
-        foreach (var row in table)
+        _nonStackable.Clear();
+        if (ClientTables.TableOrNull("MtxTypes") is { } table)
         {
-            uint hash = row.UInt("HASH32");
-            if (hash == 0 || _byHash.ContainsKey(hash)) continue;
-            string name = row.TextOrNull("Name") ?? "";
-            if (name.StartsWith("[DNT", StringComparison.OrdinalIgnoreCase)
-                || name.Contains("[UNUSED", StringComparison.OrdinalIgnoreCase)) continue;
-            string mid = row.TextOrNull("Id") ?? "";
-            if (mid.StartsWith("Metadata/Items/Hideout/", StringComparison.OrdinalIgnoreCase)
-                || mid.StartsWith("Metadata/Items/HideoutNPCs/", StringComparison.OrdinalIgnoreCase)
-                || mid.StartsWith("Metadata/Items/HideoutInteractables/", StringComparison.OrdinalIgnoreCase)
-                || mid.StartsWith("Metadata/Items/MicrotransactionCurrency/", StringComparison.OrdinalIgnoreCase)
-                || mid.Equals("Metadata/Items/Account/HideoutMusicPlayer", StringComparison.OrdinalIgnoreCase))
-                _freeUncatalogued.Add(hash);
+            bool hasPerInstance = table.HasColumn("__col17");
+            foreach (var row in table)
+            {
+                uint hash = row.UInt("HASH32");
+                if (hash == 0) continue;
+                if (hasPerInstance && row.BoolOrNull("__col17") == true)
+                    _nonStackable.Add(hash);
+                if (_byHash.ContainsKey(hash)) continue;
+                string name = row.TextOrNull("Name") ?? "";
+                if (name.StartsWith("[DNT", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("[UNUSED", StringComparison.OrdinalIgnoreCase)) continue;
+                string mid = row.TextOrNull("Id") ?? "";
+                if (mid.StartsWith("Metadata/Items/Hideout/", StringComparison.OrdinalIgnoreCase)
+                    || mid.StartsWith("Metadata/Items/HideoutNPCs/", StringComparison.OrdinalIgnoreCase)
+                    || mid.StartsWith("Metadata/Items/HideoutInteractables/", StringComparison.OrdinalIgnoreCase)
+                    || mid.StartsWith("Metadata/Items/MicrotransactionCurrency/", StringComparison.OrdinalIgnoreCase)
+                    || mid.Equals("Metadata/Items/Account/HideoutMusicPlayer", StringComparison.OrdinalIgnoreCase))
+                    _freeUncatalogued.Add(hash);
+            }
+        }
+        if (ClientTables.TableOrNull("StatisticTrackingMicrotransactions") is { } trackers
+            && ClientTables.TableOrNull("MtxTypeGameSpecific") is { } specific
+            && trackers.HasColumn("MtxTypeGameSpecific"))
+        {
+            foreach (var row in trackers)
+                if (row.IntOrNull("MtxTypeGameSpecific") is { } idx && specific.Row(idx) is { } gs)
+                {
+                    uint hash = gs.UInt("HASH32");
+                    if (hash != 0) _nonStackable.Add(hash);
+                }
         }
     }
 
@@ -253,6 +275,7 @@ public sealed class CosmeticDropsMod : IMod
         source is not null && T.FallbackUnbuilt && SourceById(source) is { Fallback: { } fb } ? fb : source;
 
     int CopiesOf(Cosmetic c, Save? save = null) => c.Kind == "Account" ? 1
+        : _nonStackable.Contains(c.Hash) ? Math.Clamp(O.NonStackableCopies, 1, 127)
         : c.Kind == "Hideout Item"
             ? (save is not null && save.Cosmetics.Contains(c.Hash)
                 ? Math.Clamp(Math.Max(save.Counts.GetValueOrDefault(c.Hash), O.DecorationsMin), 1, 127)
@@ -353,14 +376,15 @@ public sealed class CosmeticDropsMod : IMod
     async Task Unlock(Player player, Cosmetic c, string how)
     {
         var save = SaveOf(player);
-        bool fresh, decoration = c.Kind == "Hideout Item";
+        bool fresh, decoration = c.Kind == "Hideout Item", stackableDecoration = decoration && !_nonStackable.Contains(c.Hash);
         int had, now, gained = 0;
         lock (save)
         {
             fresh = save.Cosmetics.Add(c.Hash);
             had = fresh ? 0 : CopiesOf(c, save);
-            // Hideout decorations come several at a time, and more of one you have add up (127 at most).
-            if (decoration)
+            // Stackable hideout decorations come several at a time, and more of one you have add up (127 at most).
+            // Non-stackable / stat-tracking decorations render one tile per copy in the client, so keep them at NonStackableCopies.
+            if (stackableDecoration)
             {
                 int lo = Math.Clamp(O.DecorationsMin, 1, 127), hi = Math.Clamp(Math.Max(O.DecorationsMax, O.DecorationsMin), 1, 127);
                 gained = Random.Shared.Next(lo, hi + 1);
@@ -368,14 +392,14 @@ public sealed class CosmeticDropsMod : IMod
             }
             now = CopiesOf(c, save);
         }
-        if (fresh || decoration) Write(player);
+        if (fresh || stackableDecoration) Write(player);
         if (Game.Mtx.ByHash(c.Hash) is { } record)
         {
             if (fresh) await Program.Send(player, InstanceMicrotransactions.RecordUpsert(record, false, false, N.InGame), $"cosmeticdrops: unlocked {c.Name}");
             for (int k = Math.Max(1, had); k < now; k++)
                 await Program.Send(player, InstanceMicrotransactions.RecordUpsert(record with { Id = CopyId(c, k) }, false, false, false), $"cosmeticdrops: copy {k} of {c.Name}");
         }
-        string title = decoration ? $"Decoration{(gained == 1 ? "" : "s")}: {c.Name} x{gained}{(now > gained ? $" ({now} in all)" : "")}"
+        string title = stackableDecoration ? $"Decoration{(gained == 1 ? "" : "s")}: {c.Name} x{gained}{(now > gained ? $" ({now} in all)" : "")}"
             : fresh ? $"Cosmetic unlocked: {c.Name}{(now > 1 ? $" (x{now})" : "")}" : $"Already owned: {c.Name}";
         await Notice(player, title, $"{c.Kind} - {how}", $"LocalExileCosmetic{c.Index}");
     }
