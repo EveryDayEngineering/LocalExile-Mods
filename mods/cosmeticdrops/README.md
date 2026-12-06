@@ -1,7 +1,6 @@
 # Cosmetic Drops
 
-> **Compatibility:** LocalExile `0.7.2-beta`+ (uses `GameEvents.OwnedCosmetics`, `OwnedHideouts`, `Drops`, and `ChestDrops`; zero client patching required)  
-> **Optional companion:** Works with **Quality of Life** (shows toast popups + unlock chime on the QoL overlay when running).
+> **Compatibility:** LocalExile `0.7.2-beta`+ (uses `GameEvents.OwnedCosmetics`, `OwnedHideouts`, `Drops`, and `ChestDrops`; zero client patching required)
 
 Turns PoE's **6,520 microtransactions and 93 hideouts** into target-farmable progression unlocks earned directly from monster kills and strongboxes.
 
@@ -10,7 +9,7 @@ Turns PoE's **6,520 microtransactions and 93 hideouts** into target-farmable pro
 - **Starts Locked:** Your account starts with only vanilla free hideout props, hideout NPCs/benches, campaign hideouts, and Invisible Buff/Flask Effects. Unused `[DNT]` / uncatalogued cosmetics stay locked. Turning the mod off restores everything (your worn picks remain saved).
 - **Target Farming (`target` / `hybrid`):** Every cosmetic and hideout belongs to a thematic source — pinnacle bosses (Sirus, Shaper, Elder, Maven, Exarch, Eater, Atziri, Kitava), league monsters (Delirium, Legion, Breach, Harvest, Heist, etc.), strongboxes, or one of 15 map tilesets (whole armour sets stay together). Killing monsters there unlocks missing cosmetics from that source live in-game.
 - **Random Unlocks (`box` / `hybrid`):** Kills and strongboxes also roll a chance to unlock any random missing cosmetic or hideout, weighted by shop price (rarer/pricier cosmetics drop less often).
-- **100 Copies per Unlock:** Every unlocked cosmetic (armour, skill effects, pets, weapon effects, hideout decorations) grants **100 copies** by default (configurable up to 127) so you can use effects across multiple characters, skills, and slots.
+- **Configurable Copies per Unlock:** Unlocked cosmetics grant lightweight copy counts by default (1 per unlock, 2 for pets/weapon effects, 5 for invisible effects, 1–5 per hideout decoration drop stacking up to 127; all configurable up to 127 in settings).
 - **Per-Account Saves:** Saved in `data/mods/cosmeticdrops/saves/<account>.json`.
 
 ## Commands (`/cosmetics`)

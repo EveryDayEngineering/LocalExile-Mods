@@ -360,7 +360,7 @@
         },
         "copies": {
           "type": "integer",
-          "default": 100,
+          "default": 1,
           "min": 1,
           "max": 127,
           "label": "Copies of each unlocked cosmetic",
@@ -368,14 +368,14 @@
         },
         "petCopies": {
           "type": "integer",
-          "default": 100,
+          "default": 2,
           "min": 1,
           "max": 127,
           "label": "Copies of each pet"
         },
         "weaponEffectCopies": {
           "type": "integer",
-          "default": 100,
+          "default": 2,
           "min": 1,
           "max": 127,
           "label": "Copies of each weapon effect",
@@ -383,7 +383,7 @@
         },
         "invisibleCopies": {
           "type": "integer",
-          "default": 100,
+          "default": 5,
           "min": 1,
           "max": 127,
           "label": "Copies of each invisible effect (always owned)",
@@ -420,18 +420,18 @@
         },
         "decorationsMin": {
           "type": "integer",
-          "default": 100,
+          "default": 1,
           "min": 1,
           "max": 127,
           "label": "Hideout decorations per drop: at least"
         },
         "decorationsMax": {
           "type": "integer",
-          "default": 100,
+          "default": 5,
           "min": 1,
           "max": 127,
           "label": "Hideout decorations per drop: at most",
-          "description": "Defaults to 100 per unlock (stacks up to 127 if lowered)."
+          "description": "Defaults to 1-5 per drop (repeat drops stack up to 127)."
         }
       }
     },
@@ -443,16 +443,6 @@
           "type": "bool",
           "default": true,
           "label": "A chat line"
-        },
-        "overlay": {
-          "type": "bool",
-          "default": true,
-          "label": "A pop-up on the QoL overlay"
-        },
-        "sound": {
-          "type": "bool",
-          "default": true,
-          "label": "A chime with the pop-up"
         },
         "inGame": {
           "type": "bool",
