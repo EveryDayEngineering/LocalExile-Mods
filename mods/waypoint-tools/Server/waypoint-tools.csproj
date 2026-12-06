@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Waypoint Tools: the request folder Waypoint's tools write to (README.md). Everything else is in Directory.Build.props. -->
+
+</Project>

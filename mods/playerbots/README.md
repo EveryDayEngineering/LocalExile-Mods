@@ -44,9 +44,6 @@ where they were.
 | `idleSeconds` | 8 to 75 | how long a bot stands at each place in town |
 | `deathChancePerQuest` | 0.15 | a death makes the bot retry the quest |
 | `statusSeconds` | 10 | how often the status file and the state are rewritten |
-| `mcpEnabled` | off | external AI control of bots in your party (below) |
-| `mcpPort` | 6194 | its port, on 127.0.0.1 only |
-| `mcpLeaseSeconds` | 30 | seconds before an unattended bot goes back to its own play |
 
 ## What a bot is
 
@@ -84,19 +81,8 @@ that cannot be read is left as it is, and the mod does not start.
 | `data/mods/playerbots/logs/bots-<date>.log` | one line per event: `date time \| account \| character \| what` (errors too) |
 | `data/mods/playerbots/logs/status.txt` | every bot, its level, act and what it is doing, rewritten every `statusSeconds` |
 | `data/mods/playerbots/bots.json` | the bots' state for a restart |
-| `data/modules/PlayerBots-mcp.key` | the MCP endpoint's key, made at its first start (as before the move) |
 
-## External control (MCP)
-
-Off by default. With `mcpEnabled` on, the mod listens on `http://127.0.0.1:<mcpPort>/` (loopback only) for an AI client
-that observes and gives leased tactical orders to the bots in a human-led party. Every request needs the bearer key from
-`data/modules/PlayerBots-mcp.key`; requests from a browser origin are refused; the server sends nothing out. How to
-connect, the tools and the fallback rules: [MCP.md](MCP.md); `mcp.py` is the stdio bridge for an MCP client
-(`mcp-client.example.json`).
-
-Developer tools, not part of a release: `tools/collect_economy.py` fetches a poe.ninja snapshot into `economy/` (for
-trading bots to come; nothing reads it yet), and `tools/trace-stance.js` is a Frida script for the client's animation
-stance. `tests/` holds the bots' tests from LocalExile; they need LocalExile's test project and do not run here yet.
+`tests/` holds the bots' tests from LocalExile; they need LocalExile's test project and do not run here yet.
 
 ## Not done yet
 
