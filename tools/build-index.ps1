@@ -128,11 +128,11 @@ foreach ($folder in $folders) {
     $hasClientDir = Test-Path -LiteralPath $clientDir -PathType Container
 
     $rootProjects = @(Get-ChildItem -LiteralPath $folder.FullName -Filter '*.csproj' -File)
-    $serverProjects = if ($hasServerDir) { @(Get-ChildItem -LiteralPath $serverDir -Filter '*.csproj' -File) } else { @() }
-    $projects = @($serverProjects + $rootProjects)
+    $serverProjects = @(if ($hasServerDir) { Get-ChildItem -LiteralPath $serverDir -Filter '*.csproj' -File })
+    $projects = @($serverProjects) + @($rootProjects)
     $rootScripts = @(Get-ChildItem -LiteralPath $folder.FullName -Filter '*.cs' -File)
-    $serverScripts = if ($hasServerDir) { @(Get-ChildItem -LiteralPath $serverDir -Filter '*.cs' -File) } else { @() }
-    $scripts = @($serverScripts + $rootScripts)
+    $serverScripts = @(if ($hasServerDir) { Get-ChildItem -LiteralPath $serverDir -Filter '*.cs' -File })
+    $scripts = @($serverScripts) + @($rootScripts)
 
     if ($projects.Count -gt 1) { $problems.Add("${where}: more than one server project") }
     if ($projects.Count -eq 1 -and $projects[0].BaseName.ToLowerInvariant() -cne $id) { $problems.Add("${where}: the project's name in lower case is not the id") }

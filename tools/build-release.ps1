@@ -56,8 +56,8 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 
 $serverDir = Join-Path $folder 'Server'
 $rootProjects = @(Get-ChildItem -LiteralPath $folder -Filter '*.csproj' -File)
-$serverProjects = if (Test-Path -LiteralPath $serverDir -PathType Container) { @(Get-ChildItem -LiteralPath $serverDir -Filter '*.csproj' -File) } else { @() }
-$projects = @($serverProjects + $rootProjects)
+$serverProjects = @(if (Test-Path -LiteralPath $serverDir -PathType Container) { Get-ChildItem -LiteralPath $serverDir -Filter '*.csproj' -File })
+$projects = @($serverProjects) + @($rootProjects)
 $built = $null
 if ($projects.Count -gt 1) { throw "mods/$Id has more than one server project." }
 if ($projects.Count -eq 1) {
@@ -86,7 +86,7 @@ if ($projects.Count -eq 1) {
     $built = 'project'
 } else {
     $rootScripts = @(Get-ChildItem -LiteralPath $folder -Filter '*.cs' -File)
-    $serverScripts = if (Test-Path -LiteralPath $serverDir -PathType Container) { @(Get-ChildItem -LiteralPath $serverDir -Filter '*.cs' -File) } else { @() }
+    $serverScripts = @(if (Test-Path -LiteralPath $serverDir -PathType Container) { Get-ChildItem -LiteralPath $serverDir -Filter '*.cs' -File })
     if (-not ($rootScripts.Count + $serverScripts.Count)) { throw "mods/$Id has no scripts and no project." }
     Get-ChildItem -LiteralPath $folder -Force | Where-Object { $_.Name -notin 'README.md', 'bin', 'obj', 'Client', 'Server', 'tests' } |
         Copy-Item -Destination $stage -Recurse
