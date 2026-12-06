@@ -3,7 +3,7 @@
   "name": "Expanded Currencies",
   "description": "Adds a dynamic, mod-extensible Expanded Currencies stash panel for unspecialized vanilla currencies and custom mod orbs with quick-stash routing, optional LECE native UI, and /ec chat fallback.",
   "author": "marshmellion",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "compatibleClientVersions": [
     "0.7.1-beta",
     "0.7.2-beta"

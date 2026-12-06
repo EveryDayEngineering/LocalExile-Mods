@@ -515,27 +515,35 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         StashTabInfo? activeTab = null;
         try { activeTab = ctx.Game.Screens.ActiveStashTab; } catch (Exception) { }
 
+        bool vendorOrTradeOpen = false;
+        try
+        {
+            vendorOrTradeOpen = ctx.Game.Screens.IsPanelOpen(GamePanel.Vendor)
+                || ctx.Game.Screens.IsPanelOpen(GamePanel.PlayerTrade)
+                || ctx.Game.Screens.IsPanelOpen(GamePanel.NpcDialogue);
+        }
+        catch (Exception) { }
+
         bool stashPanelOpen = false;
         IUiControl? stashPanel = null;
         UiRect stashRect = default;
-        try
+        if (!vendorOrTradeOpen && activeTab is { IsGuild: false })
         {
-            stashPanelOpen = activeTab is not null || ctx.Game.Screens.IsPanelOpen(GamePanel.Stash);
-            if (stashPanelOpen || _btnWindow is { IsOpen: true })
+            try
             {
                 stashPanel = ctx.Game.Screens.GetPanelControl(GamePanel.Stash);
-                if (stashPanel is not null && stashPanel.NativeHandle != 0)
+                if (stashPanel is not null && stashPanel.NativeHandle != 0 && stashPanel.Visible
+                    && !IsForeignStashPanel(stashPanel))
                 {
                     stashRect = stashPanel.Rect;
-                    if (!stashPanel.Visible) stashPanelOpen = false;
-                }
-                else
-                {
-                    stashPanelOpen = false;
+                    if (stashRect.Width > 100f && stashRect.Height > 100f)
+                        stashPanelOpen = true;
                 }
             }
+            catch (Exception) { }
+            if (!stashPanelOpen)
+                stashPanel = null;
         }
-        catch (Exception) { }
 
         bool currencyTab = stashPanelOpen && activeTab?.Type == StashTabType.Currency;
         _stashOpen = stashPanelOpen;
@@ -577,19 +585,45 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         }
     }
 
+    static bool IsForeignStashPanel(IUiControl panel)
+    {
+        static bool HasForeignMarker(string? value) =>
+            !string.IsNullOrEmpty(value) && (
+                value.Contains("Trade", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Vendor", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Merchant", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Guild", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("Market", StringComparison.OrdinalIgnoreCase));
+        try
+        {
+            return HasForeignMarker(panel.ControlType)
+                || HasForeignMarker(panel.Id)
+                || HasForeignMarker(panel.Path);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     void SyncCurrencyTabButton(bool visible, IUiControl? stashPanel, UiRect stashRect, string label)
     {
         if (_uiFailed) return;
 
-        if (stashPanel is null || stashPanel.NativeHandle == 0)
+        if (!visible)
         {
-            if (!visible && _btnWindow is { IsOpen: true } w && w.Visible)
+            if (_btnWindow is { IsOpen: true } w && w.Visible)
                 try { w.Visible = false; } catch (Exception) { }
             return;
         }
 
+        if (stashPanel is null || stashPanel.NativeHandle == 0)
+            return;
+
         if (_btnWindow is { IsOpen: true } && _btnParentHandle != stashPanel.NativeHandle)
         {
+            try { _btnWindow.Visible = false; } catch (Exception) { }
+            try { _btnWindow.Close(); } catch (Exception) { }
             _btnWindow = null;
             _btnFace = null;
             _btnParentHandle = 0;
