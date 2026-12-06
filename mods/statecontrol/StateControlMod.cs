@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net.Sockets;
 using System.Text.Json;
 using GameServer.Core.Accounts;
 using GameServer.Core.Protocol.Instance;
@@ -31,7 +30,7 @@ public sealed class StateControlMod : IMod
     // is dropped, not loaded at some later logout.
     readonly ConcurrentDictionary<Guid, (CharacterState State, DateTimeOffset Asked)> _pending = new();
     static readonly TimeSpan PendingFor = TimeSpan.FromMinutes(2);
-    // The characters to rename once they have left the game (/state rename_character), by character id.
+    // The characters to rename once they have left the game (/sc rename_character), by character id.
     readonly ConcurrentDictionary<Guid, (string Name, DateTimeOffset Asked)> _renames = new();
     Choices _choices = new(1000, 24);
     Action<string> _log = _ => { };
@@ -63,13 +62,13 @@ public sealed class StateControlMod : IMod
         GameEvents.CommandsBuilding.Add(id, AddCommands);
     }
 
-    // Every command is /state <what> [...]: the mod's own word first, so no other mod's command can take its place.
+    // Every command is /sc <what> [...]: the mod's own prefix first, so it never clashes with gm-commands or LocalExile.
     ChatCommands AddCommands(ChatCommands commands, Player player)
     {
         var subs = Subcommands(player);
-        string usage = "/state <command> (State Control). Commands: " + string.Join(" | ", subs.Values.Select(v => v.Usage))
+        string usage = "/sc <command> (State Control). Commands: " + string.Join(" | ", subs.Values.Select(v => v.Usage))
             + ". A save name is letters, digits, _ and -; without one the name is \"default\".";
-        return commands.Add("state", usage, async args =>
+        return commands.Add("sc", usage, async args =>
         {
             if (args.Length == 0 || !subs.TryGetValue(args[0], out var sub))
             {
@@ -101,7 +100,7 @@ public sealed class StateControlMod : IMod
                 return null;
             });
             _log($"{record.Name}: {(why is null ? $"state saved as {slot}" : "not saved: " + why)}");
-            await player.Commands!.Reply(why is null ? $"State Control: {record.Name} saved as \"{slot}\". /state load_character {slot} puts it back." : $"State Control: not saved: {why}.");
+            await player.Commands!.Reply(why is null ? $"State Control: {record.Name} saved as \"{slot}\". /sc load_character {slot} puts it back." : $"State Control: not saved: {why}.");
         }),
         ["load_character"] = ("load_character [name] (put the character saved under that name back as it was; if it is the one you play, you return to character selection)", async args =>
         {
@@ -127,7 +126,7 @@ public sealed class StateControlMod : IMod
             });
             _log($"{record.Name}: {saved.Count} character(s) saved as set {slot}");
             await player.Commands!.Reply(saved.Count == 0 ? "State Control: no character of this account has a save yet."
-                : $"State Control: {saved.Count} character(s) saved as \"{slot}\" ({string.Join(", ", saved.Select(c => c.Record.Name))}). /state loadall_characters {slot} puts them back.");
+                : $"State Control: {saved.Count} character(s) saved as \"{slot}\" ({string.Join(", ", saved.Select(c => c.Record.Name))}). /sc loadall_characters {slot} puts them back.");
         }),
         ["loadall_characters"] = ("loadall_characters [name] (put every character of the set saved under that name back; you return to character selection if yours is among them)", async args =>
         {
@@ -155,7 +154,7 @@ public sealed class StateControlMod : IMod
             });
             _log($"stash {key}: {(items < 0 ? "nothing to save" : $"{items} item(s) saved as {slot}")}");
             await player.Commands!.Reply(items < 0 ? "State Control: the stash has not been opened yet: nothing to save."
-                : $"State Control: stash saved as \"{slot}\" ({items} item(s)). /state load_stash {slot} puts it back.");
+                : $"State Control: stash saved as \"{slot}\" ({items} item(s)). /sc load_stash {slot} puts it back.");
         }),
         ["load_stash"] = ("load_stash [name] (put the stash saved under that name back; undo_stash brings back the one it replaces)", async args =>
         {
@@ -165,7 +164,7 @@ public sealed class StateControlMod : IMod
             int? items = from.Length > 0 ? LoadStash(key, from, keepUndo: true) : null;
             if (items is not null) await ShowStashAgain(player);
             await player.Commands!.Reply(items is not null
-                ? $"State Control: stash \"{slot}\" loaded ({items} item(s)); /state undo_stash brings back the one it replaced."
+                ? $"State Control: stash \"{slot}\" loaded ({items} item(s)); /sc undo_stash brings back the one it replaced."
                 : $"State Control: no stash is saved as \"{slot}\". {Listed("stashes", StashScope(key))}");
         }),
         ["undo_stash"] = ("undo_stash (the stash as it was before the last load_stash, clear_stash, remove_tab or organise_stash)", async _ =>
@@ -187,7 +186,7 @@ public sealed class StateControlMod : IMod
         ["delete"] = ("delete character | set | stash <name> (forget one save)", async args =>
         {
             if (args.Length != 2 || SlotName(args[1..]) is not { } slot || args[0].ToLowerInvariant() is not ("character" or "set" or "stash") )
-            { await player.Commands!.Reply("State Control: /state delete character | set | stash <name>."); return; }
+            { await player.Commands!.Reply("State Control: /sc delete character | set | stash <name>."); return; }
             Guid? account = player.Character.Id is { } id ? Accounts.GetCharacter(id)?.AccountId : null;
             string? scope = args[0].ToLowerInvariant() switch
             {
@@ -201,7 +200,7 @@ public sealed class StateControlMod : IMod
         ["clear_stash"] = ("clear_stash confirm (empty every tab of this league's stash; undo_stash puts it back)", async args =>
         {
             if (args.Length == 0 || !args[0].Equals("confirm", StringComparison.OrdinalIgnoreCase))
-            { await player.Commands!.Reply("State Control: /state clear_stash confirm empties every stash tab of this league. /state undo_stash puts the items back."); return; }
+            { await player.Commands!.Reply("State Control: /sc clear_stash confirm empties every stash tab of this league. /sc undo_stash puts the items back."); return; }
             string key = StashOf(player);
             int removed = Saves.Atomically(() =>
             {
@@ -213,7 +212,7 @@ public sealed class StateControlMod : IMod
             });
             _log($"stash {key}: {(removed < 0 ? "nothing to clear" : $"{removed} item(s) cleared")}");
             if (removed >= 0) await ShowStashAgain(player);
-            await player.Commands!.Reply(removed < 0 ? "State Control: the stash has not been opened yet." : $"State Control: {removed} item(s) removed from the stash; /state undo_stash puts them back.");
+            await player.Commands!.Reply(removed < 0 ? "State Control: the stash has not been opened yet." : $"State Control: {removed} item(s) removed from the stash; /sc undo_stash puts them back.");
         }),
         ["fill_stash"] = ("fill_stash [amount] (put every item its special stash tabs hold into them)", async args =>
         {
@@ -221,7 +220,15 @@ public sealed class StateControlMod : IMod
             if (Game.ItemsFor(player).Error is { } error) { await player.Commands!.Reply(error); return; }
             var stash = Game.PersonalStashOf(player);
             var lines = new List<string>();
-            for (int tab = 0; tab < stash.Count; tab++) if (stash.IsShownTab(tab)) lines.AddRange(await Fill(player, stash, tab, amount));
+            bool gemsDone = false;
+            for (int tab = 0; tab < stash.Count; tab++)
+            {
+                if (!stash.IsShownTab(tab)) continue;
+                bool isGemRoot = stash.TabType(tab) == StashRules.Gem && !GemTabs.Any(g => g.Name == stash.NameOf(tab));
+                if (isGemRoot && gemsDone) continue;
+                lines.AddRange(await Fill(player, stash, tab, amount));
+                if (isGemRoot) gemsDone = true;
+            }
             lines.AddRange(FillUniqueTabs(player));
             // The tabs it added (gems, uniques) are in the client's tab list only once the list goes out again.
             await Game.SendTabListAgain(player, InstanceStash.Personal);
@@ -232,12 +239,12 @@ public sealed class StateControlMod : IMod
             if (args.Length == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase) || !TabTypes.TryGetValue(args[0], out var type))
             {
                 await player.Commands!.Reply((args.Length == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase) ? "" : $"State Control: no tab type \"{args[0]}\". ") +
-                    $"/state add_tab <type> [count] [name], types: {string.Join(", ", TabTypes.Keys)}. Folders are made in the stash: a tab's settings, Folder, Create New Folder.");
+                    $"/sc add_tab <type> [count] [name], types: {string.Join(", ", TabTypes.Keys)}. Folders are made in the stash: a tab's settings, Folder, Create New Folder.");
                 return;
             }
             int count = 1, nameAt = 1;
             if (args.Length > 1 && int.TryParse(args[1], out int n)) { count = n; nameAt = 2; }
-            if (count is < 1 or > 50) { await player.Commands!.Reply("State Control: /state add_tab adds 1 to 50 tabs at a time."); return; }
+            if (count is < 1 or > 50) { await player.Commands!.Reply("State Control: /sc add_tab adds 1 to 50 tabs at a time."); return; }
             string name = args.Length > nameAt ? string.Join(' ', args[nameAt..]).Trim() : "";
             if (name.Length > 64) { await player.Commands!.Reply("State Control: a tab name is at most 64 characters."); return; }
             var stash = Game.PersonalStashOf(player);
@@ -253,15 +260,15 @@ public sealed class StateControlMod : IMod
             await Game.SendTabListAgain(player, InstanceStash.Personal);
             await player.Commands!.Reply($"State Control: added {string.Join(", ", names)} ({type.Name}){(StashRules.NotShown(type.Id) ? "; the server does not show this kind's items yet" : "")}.");
         }),
-        ["organise_stash"] = ("organise_stash [fresh] confirm (a clean stash: themed, coloured folders; QoL deposits gear by the tab names)", async args =>
+        ["organise_stash"] = ("organise_stash [fresh] confirm (a clean stash: themed, coloured folders with special-tab affinities)", async args =>
         {
             bool fresh = args.Any(a => a.Equals("fresh", StringComparison.OrdinalIgnoreCase));
             if (!args.Any(a => a.Equals("confirm", StringComparison.OrdinalIgnoreCase)))
             {
-                await player.Commands!.Reply("State Control: /state organise_stash confirm rebuilds this league's stash into folders: Dump, Armour, Weapons, Jewellery, " +
+                await player.Commands!.Reply("State Control: /sc organise_stash confirm rebuilds this league's stash into folders: Dump, Armour, Weapons, Jewellery, " +
                     "Uniques, Currency & Crafting, Mapping, Gems, Flasks & Cards, Projects. Special tabs are kept with what is in them; the items of your " +
-                    "normal, premium and quad tabs go into the Dump tabs. /state organise_stash fresh confirm removes everything first (items too). " +
-                    "Either way /state undo_stash puts the old stash back.");
+                    "normal, premium and quad tabs go into the Dump tabs. /sc organise_stash fresh confirm removes everything first (items too). " +
+                    "Either way /sc undo_stash puts the old stash back.");
                 return;
             }
             string key = StashOf(player);
@@ -271,16 +278,16 @@ public sealed class StateControlMod : IMod
             AccountStash.Forget(key);
             await ShowStashAgain(player);
             _log($"stash {key}: organised ({string.Join("; ", lines)})");
-            await player.Commands!.Reply($"State Control: the stash is organised ({string.Join("; ", lines)}). Enter another area or log in again if a tab looks empty; /state undo_stash puts the old stash back.");
+            await player.Commands!.Reply($"State Control: the stash is organised ({string.Join("; ", lines)}). Enter another area or log in again if a tab looks empty; /sc undo_stash puts the old stash back.");
         }),
         ["organize_stash"] = ("organize_stash [fresh] confirm (the same as organise_stash)", args => Subcommands(player)["organise_stash"].Run(args)),
         ["remove_tab"] = ("remove_tab <name> | all confirm (remove stash tabs with what is in them; undo_stash puts them back)", async args =>
         {
             if (args.Length == 0)
-            { await player.Commands!.Reply("State Control: /state remove_tab <name> removes the tabs of that name with their items; /state remove_tab all confirm removes every tab. /state undo_stash puts them back."); return; }
+            { await player.Commands!.Reply("State Control: /sc remove_tab <name> removes the tabs of that name with their items; /sc remove_tab all confirm removes every tab. /sc undo_stash puts them back."); return; }
             bool all = args[0].Equals("all", StringComparison.OrdinalIgnoreCase);
             if (all && !(args.Length > 1 && args[1].Equals("confirm", StringComparison.OrdinalIgnoreCase)))
-            { await player.Commands!.Reply("State Control: /state remove_tab all confirm removes every tab of this league's stash with its items, and leaves one empty tab. /state undo_stash puts them back."); return; }
+            { await player.Commands!.Reply("State Control: /sc remove_tab all confirm removes every tab of this league's stash with its items, and leaves one empty tab. /sc undo_stash puts them back."); return; }
             string name = string.Join(' ', args).Trim();
             string key = StashOf(player);
             var stash = Game.PersonalStashOf(player);
@@ -300,12 +307,12 @@ public sealed class StateControlMod : IMod
                 stash.Rename(stash.AddTabs(1, 1, "Stash", 0x7c, 0x54, 0x36)[0], "Stash");
             await Game.SendTabListAgain(player, InstanceStash.Personal);
             _log($"stash {key}: removed {names.Count} tab(s), {items} item(s)");
-            await player.Commands!.Reply($"State Control: removed {(all ? $"all {names.Count} tabs" : string.Join(", ", names))} ({items} item(s)). /state undo_stash puts them back.");
+            await player.Commands!.Reply($"State Control: removed {(all ? $"all {names.Count} tabs" : string.Join(", ", names))} ({items} item(s)). /sc undo_stash puts them back.");
         }),
         ["level"] = ("level <1-100> (set this character's level: its passive points follow, and going down takes back the last passives allocated)", async args =>
         {
             if (args.Length != 1 || !int.TryParse(args[0], out int level) || level is < 1 or > 100)
-            { await player.Commands!.Reply("State Control: /state level <1-100>."); return; }
+            { await player.Commands!.Reply("State Control: /sc level <1-100>."); return; }
             int before = player.Pools.Level;
             if (level == before) { await player.Commands!.Reply($"State Control: this character is level {level} already."); return; }
             int allocated = player.Character.Passives.Count;
@@ -334,7 +341,7 @@ public sealed class StateControlMod : IMod
         ["rename_character"] = ("rename_character <new name> (rename this character: 3 to 23 letters, digits, _ or -; you return to character selection)", async args =>
         {
             if (args.Length != 1 || args[0].Length is < 3 or > 23 || !args[0].All(c => char.IsLetterOrDigit(c) || c is '_' or '-'))
-            { await player.Commands!.Reply("State Control: /state rename_character <new name>: one word of 3 to 23 letters, digits, _ or -."); return; }
+            { await player.Commands!.Reply("State Control: /sc rename_character <new name>: one word of 3 to 23 letters, digits, _ or -."); return; }
             string name = args[0];
             if (player.Character.Id is not { } id || Accounts.GetCharacter(id) is not { } record) { await player.Commands!.Reply("State Control: this character has no account record."); return; }
             if (string.Equals(record.Name, name, StringComparison.Ordinal)) { await player.Commands!.Reply("State Control: that is its name already."); return; }
@@ -548,9 +555,7 @@ public sealed class StateControlMod : IMod
     }
 
     /// <summary>The tab kinds /add_tab makes: a StashType row (AccountStash.Types), the name new tabs get, and a colour.</summary>
-    // /state organise_stash: the folders, in order, each with its colour and tabs. A tab is (StashType, name): quads named
-    // after an item kind are where QoL's Deposit All puts that kind ("One Hand Maces / Sceptres": either); the special
-    // tabs get their affinity. "Unique Copies" is the quad QoL puts a unique the unique tab already holds in.
+    // /sc organise_stash: the folders, in order, each with its colour, tabs, and special-tab affinities.
     static readonly (string Folder, (byte R, byte G, byte B) Colour, (byte Type, string Name)[] Tabs)[] Layout =
     [
         ("Dump", (0x8a, 0x7a, 0x66), [(7, "Dump 1"), (7, "Dump 2"), (7, "Dump 3")]),
@@ -575,20 +580,30 @@ public sealed class StateControlMod : IMod
     };
     static readonly Dictionary<string, byte> NameAffinity = new(StringComparer.OrdinalIgnoreCase) { ["Incubators"] = 1 };
 
-    /// <summary>A kept special tab in its folder's colour: a new tab of its kind with everything moved over, the old one removed.
-    /// Map and Unique tabs keep their own (their items are on pages), and so does a tab whose items do not all move.</summary>
+    /// <summary>A kept special tab in its folder's colour: a new tab of its kind with everything moved over at its exact
+    /// coordinates, the old one removed. Map and Unique tabs keep their own (their items are on pages), and so does a tab
+    /// whose items do not all move.</summary>
     static int Recoloured(AccountStash stash, int old, byte type, string name, (byte R, byte G, byte B) colour)
     {
         if (type is StashRules.Map or StashRules.Unique) return old;
         int fresh = stash.AddTabs(type, 1, name, colour.R, colour.G, colour.B)[0];
+        var moved = new List<(int X, int Y, uint NewId)>();
         foreach (var it in stash.Inventory(old).Items.ToList())
         {
             if (stash.Take(old, it.Id) is not { } taken) continue;
-            if (stash.AddStacked(fresh, taken.Item, Game.ShapeOf, out _) is { Left: 0 }) continue;
-            // Something did not fit: put it back and keep the old tab, moving the rest back too.
-            stash.AddStacked(old, taken.Item, Game.ShapeOf, out _);
-            foreach (var back in stash.Inventory(fresh).Items.ToList())
-                if (stash.Take(fresh, back.Id) is { } b) stash.AddStacked(old, b.Item, Game.ShapeOf, out _);
+            var put = stash.Place(fresh, it.X, it.Y, taken, Game.ShapeOf, out _);
+            if (put is { Placed: var placed, Displaced: null })
+            {
+                moved.Add((it.X, it.Y, placed.Id));
+                continue;
+            }
+            if (put is { Placed: var unexpected }) stash.Take(fresh, unexpected.Id);
+            stash.Place(old, it.X, it.Y, taken, Game.ShapeOf, out _);
+            for (int j = moved.Count - 1; j >= 0; j--)
+            {
+                var (ox, oy, nid) = moved[j];
+                if (stash.Take(fresh, nid) is { } back) stash.Place(old, ox, oy, back, Game.ShapeOf, out _);
+            }
             stash.RemoveTab(fresh);
             return old;
         }
@@ -601,7 +616,7 @@ public sealed class StateControlMod : IMod
     /// <summary>Rebuilds the stash into <see cref="Layout"/>: special tabs kept with their items (fresh: none kept), every other tab
     /// removed and its items moved into the Dump tabs (more Dump tabs when they fill), the rest made, named, coloured, put in
     /// their folders in order, special tabs with their affinity. Returns what it did, for the reply.</summary>
-    static List<string> OrganiseStash(AccountStash stash, bool fresh)
+    static List<string> OrganiseStash(AccountStash stash, bool fresh) => Saves.Atomically(() =>
     {
         var lines = new List<string>();
         var moving = new List<Item>();
@@ -657,6 +672,7 @@ public sealed class StateControlMod : IMod
         int placed = 0, lost = 0;
         foreach (var item in moving)
         {
+            Item remaining = item;
             bool done = false;
             for (int i = 0; !done; i++)
             {
@@ -669,7 +685,10 @@ public sealed class StateControlMod : IMod
                     order.Insert(order.IndexOf(dumps[^1]) + 1, extra);
                     dumps.Add(extra);
                 }
-                if (stash.AddStacked(dumps[i], item, Game.ShapeOf, out _) is { Left: 0 }) done = true;
+                var res = stash.AddStacked(dumps[i], remaining, Game.ShapeOf, out _);
+                if (res is { Left: 0 }) done = true;
+                else if (res is { Left: > 0 } partial && partial.Left < remaining.StackSize)
+                    remaining = remaining with { StackSize = (ushort)partial.Left };
             }
             if (done) placed++; else lost++;
         }
@@ -677,7 +696,7 @@ public sealed class StateControlMod : IMod
         stash.SetPositions(order.Select((tab, at) => ((ushort)tab, (ushort)at)));
         lines.Add($"{Layout.Length} folders, {order.Count - Layout.Length} tabs");
         return lines;
-    }
+    });
 
     static readonly Dictionary<string, (byte Id, string Name, (byte, byte, byte) Colour)> TabTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -701,13 +720,17 @@ public sealed class StateControlMod : IMod
         var stash = Game.PersonalStashOf(player);
         static List<int> Parents(AccountStash s) => [.. Enumerable.Range(0, s.Count).Where(t => s.IsShownTab(t) && s.TabType(t) == StashRules.Unique)];
         if (Parents(stash).Count == 0) return told;
-        bool added = false;
-        foreach (var (name, roll) in UniqueTabs)
-            if (roll != 0 && !Parents(stash).Any(t => stash.NameOf(t) == name))
-            {
-                stash.Rename(stash.AddTabs(StashRules.Unique, 1, name, 0xaf, 0x60, 0x25)[0], name);
-                added = true;
-            }
+        bool added = Saves.Atomically(() =>
+        {
+            bool made = false;
+            foreach (var (name, roll) in UniqueTabs)
+                if (roll != 0 && !Parents(stash).Any(t => stash.NameOf(t) == name))
+                {
+                    stash.Rename(stash.AddTabs(StashRules.Unique, 1, name, 0xaf, 0x60, 0x25)[0], name);
+                    made = true;
+                }
+            return made;
+        });
         // A unique tab's pages are made when the stash is read: read it again with the new tabs.
         if (added) { AccountStash.Forget(key); stash = Game.PersonalStashOf(player); }
         var uniques = Game.UniquesFor(player);
@@ -718,17 +741,35 @@ public sealed class StateControlMod : IMod
             if (parent < 0) continue;
             try
             {
-                var fill = stash.FillUniques(parent, uniques, Game.ShapeOf);
-                if (roll != 0)
-                    foreach (int page in stash.UniqueChildren(parent))
-                        foreach (var held in stash.Inventory(page).Items.ToList())
-                            stash.Change(page, held.Id, item => Rolled(item, roll, uniques, mods));
+                var fill = Saves.Atomically(() =>
+                {
+                    var res = stash.FillUniques(parent, uniques, Game.ShapeOf);
+                    if (roll != 0)
+                        foreach (int page in stash.UniqueChildren(parent))
+                            foreach (var held in stash.Inventory(page).Items.ToList())
+                            {
+                                var rolled = Rolled(held.Item, roll, uniques, mods);
+                                if (!SameRolls(held.Item, rolled))
+                                    stash.Change(page, held.Id, _ => rolled);
+                            }
+                    return res;
+                });
                 told.Add($"{stash.NameOf(parent)}: {fill.Added} unique(s){(fill.Skipped.Count > 0 ? $", {fill.Skipped.Count} the server cannot make" : "")}");
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException) { told.Add($"{stash.NameOf(parent)}: {e.Message}"); }
         }
         told.Add("enter another area to see the unique tabs");
         return told;
+    }
+
+    static bool SameRolls(Item a, Item b)
+    {
+        if (a.DefenceBaseRoll != b.DefenceBaseRoll || a.Mods.Count != b.Mods.Count) return false;
+        for (int i = 0; i < a.Mods.Count; i++)
+            if (a.Mods[i].Hash != b.Mods[i].Hash || a.Mods[i].Section != b.Mods[i].Section
+                || !a.Mods[i].Values.SequenceEqual(b.Mods[i].Values))
+                return false;
+        return true;
     }
 
     /// <summary>The item at its worst (-1) or its best (1): every implicit and explicit value at that end of its range,
@@ -757,6 +798,7 @@ public sealed class StateControlMod : IMod
     /// Jewel's seed, conqueror and version, Thread of Hope's ring, a veiled modifier's seed.</summary>
     static bool PicksSomething(string stat) => stat.Contains("_index", StringComparison.Ordinal)
         || stat.StartsWith("local_unique_jewel_alternate_tree_", StringComparison.Ordinal)
+        || stat.StartsWith("unique_jewel_grants_notable_hash_part_", StringComparison.Ordinal)
         || stat is "local_jewel_variable_ring_radius_value" or "veiled_mod_seed";
 
     /// <summary>A stat where less is better: damage the character takes, what a skill costs, flask charges used,
@@ -812,7 +854,7 @@ public sealed class StateControlMod : IMod
                 });
                 if (stash.FillCells(at, wanted, i => $"{i.TypeHash:x8}:{i.GemVariant}", Game.ShapeOf, out string gemWhy) is not { } put) { told.Add($"{tabName}: {gemWhy}"); continue; }
                 if (!added && put.Added.Count > 0) await Game.SendTabChange(player, stash, at, [], put.Added, $"0x00bf stash tab {at}: /fill_stash, {put.Added.Count} gem(s)");
-                told.Add($"{tabName}: {put.Added.Count} gem(s){(put.Skipped > 0 ? $", {put.Skipped} found no room" : "")}{(added ? " (a new tab: enter another area to see it)" : "")}");
+                told.Add($"{tabName}: {put.Added.Count} gem(s){(put.Skipped > 0 ? $", {put.Skipped} found no room" : "")}");
             }
             return told;
         }
@@ -820,12 +862,34 @@ public sealed class StateControlMod : IMod
         {
             var catalog = Game.ItemsFor(player);
             Item? Create(uint hash) => catalog.ByHash(hash) is { Supported: true } made ? ItemCatalog.Create(made) : null;
-            if (stash.FillSlots(tab, amount, Create, Game.ShapeOf, out string why) is not { } fill) { told.Add($"{name}: {why}"); return told; }
-            var now = fill.Changed.Concat(fill.Added).ToList();
-            // The server fills a card's slot to one complete set; a card tab holds as many as any other slot.
-            if (type == StashRules.Divination)
-                now = [.. stash.Inventory(tab).Items.Select(i => i.Item.StackSize == amount ? null : stash.Change(tab, i.Id, card => card with { StackSize = (ushort)Math.Min(amount, StashRules.SlotStack) })).OfType<InventoryItem>()];
-            if (now.Count > 0) await Game.SendTabChange(player, stash, tab, [.. fill.Changed.Select(i => i.Id)], now, $"0x00bf stash tab {tab}: /fill_stash {amount}, {now.Count} slot(s)");
+            var preExistingIds = new HashSet<uint>(stash.Inventory(tab).Items.Select(i => i.Id));
+            string? fillWhy = null;
+            var (fill, now) = Saves.Atomically(() =>
+            {
+                if (stash.FillSlots(tab, amount, Create, Game.ShapeOf, out fillWhy) is not { } filled)
+                    return ((AccountStash.SlotFill?)null, new List<InventoryItem>());
+                var updatedById = new Dictionary<uint, InventoryItem>();
+                foreach (var item in filled.Changed) updatedById[item.Id] = item;
+                foreach (var item in filled.Added) updatedById[item.Id] = item;
+                // The server fills a card's slot to one complete set; a card tab holds as many as any other slot.
+                if (type == StashRules.Divination)
+                {
+                    int target = Math.Min(amount, StashRules.SlotStack);
+                    foreach (var i in stash.Inventory(tab).Items.ToList())
+                    {
+                        if (i.Item.StackSize == target) continue;
+                        if (stash.Change(tab, i.Id, card => card with { StackSize = (ushort)target }) is { } changed)
+                            updatedById[changed.Id] = changed;
+                    }
+                }
+                return ((AccountStash.SlotFill?)filled, updatedById.Values.ToList());
+            });
+            if (fill is null) { told.Add($"{name}: {fillWhy}"); return told; }
+            if (now.Count > 0)
+            {
+                var gone = now.Where(i => preExistingIds.Contains(i.Id)).Select(i => i.Id).ToList();
+                await Game.SendTabChange(player, stash, tab, gone, now, $"0x00bf stash tab {tab}: /fill_stash {amount}, {now.Count} slot(s)");
+            }
             told.Add($"{name}: {now.Count} kind(s)");
         }
         return told;
