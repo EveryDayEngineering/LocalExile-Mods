@@ -9,7 +9,6 @@
     <InternalsVisibleTo Include="GameServer.Gateway.Tests" />
     <!-- Its tests from LocalExile, kept with the mod: they need LocalExile's test project, and are not built here until
          this repository runs tests. -->
-    <Compile Remove="tests\**" />
   </ItemGroup>
 
 </Project>

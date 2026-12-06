@@ -8,7 +8,6 @@
     <None Update="story-main.md;story-side.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- The bots' tests from LocalExile, kept with the mod: they need LocalExile's test project, and are not built here
          until this repository runs tests. -->
-    <Compile Remove="tests\**" />
   </ItemGroup>
 
 </Project>

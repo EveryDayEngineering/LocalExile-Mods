@@ -9,8 +9,4 @@
     <StartupObject>LiveEconomy.Server</StartupObject>
   </PropertyGroup>
 
-  <ItemGroup>
-    <None Update="icon.png" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
 </Project>
