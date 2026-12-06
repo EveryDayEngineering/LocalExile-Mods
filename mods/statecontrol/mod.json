@@ -1,7 +1,7 @@
 {
   "id": "statecontrol",
   "name": "State Control",
-  "description": "Chat commands under /sc for testing and practice: named character, account-set, and stash saves (/sc save_character, load_character, saveall_characters, loadall_characters, save_stash, load_stash, undo_stash, list, delete), set level (/sc level), unlock Pantheon (/sc pantheon), rename characters (/sc rename_character), manage stash tabs (/sc clear_stash, fill_stash, add_tab, remove_tab, organise_stash), and create level 100 characters of every ascendancy (/sc make_characters).",
+  "description": "Chat commands under /scon for testing and practice: named character, account-set, and stash saves (/scon save_character, load_character, saveall_characters, loadall_characters, save_stash, load_stash, undo_stash, list, delete), set level (/scon level), unlock Pantheon (/scon pantheon), rename characters (/scon rename_character), manage stash tabs (/scon clear_stash, fill_stash, add_tab, remove_tab, organise_stash), and create level 100 characters of every ascendancy (/scon make_characters).",
   "author": "marshmellion",
   "version": "2.2.3",
   "compatibleClientVersions": [
