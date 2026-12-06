@@ -21,9 +21,7 @@ public sealed class QolClientMod : IClientMod
 
     IClientContext? _ctx;
     Settings _s = new();
-    volatile string _stateJson = "";
-    string _parsedJson = "";
-    State _parsedState = State.None;
+    volatile State _latestState = State.None;
     volatile bool _wantGems, _wantCrafts;
     bool _sentWantGems, _sentWantCrafts, _shiftHeld;
     volatile bool _dirty = true;
@@ -105,6 +103,7 @@ public sealed class QolClientMod : IClientMod
         _sentWantGems = false;
         _sentWantCrafts = false;
         _shiftHeld = false;
+        _latestState = State.None;
         _s = Settings.Read(Path.Combine(context.ModDirectory, "settings.json"), context.Logger);
         IGameServices game = context.Game;
 
@@ -141,9 +140,10 @@ public sealed class QolClientMod : IClientMod
         game.Screens.ActiveStashTabChanged += OnActiveStashTabChanged;
         game.Lifecycle.AreaLeft += OnAreaLeft;
         game.Lifecycle.AreaEntered += OnAreaEntered;
-        context.TrackDisposable(context.Net.On<JsonElement>(el =>
+        context.TrackDisposable(context.Net.On<QolStatePush>(push =>
         {
-            _stateJson = el.GetRawText();
+            if (push is null) return;
+            _latestState = State.FromPush(push);
             _dirty = true;
         }, "StatePush"));
         SendPoll();
@@ -545,7 +545,9 @@ public sealed class QolClientMod : IClientMod
     void OnFrame(float dt)
     {
         if (_unloading || _ctx is null) return;
-        bool shift = (_ctx.Game.Input.ActiveModifiers & KeyModifiers.Shift) != 0;
+        bool shift = false;
+        try { shift = (_ctx.Game.Input.ActiveModifiers & KeyModifiers.Shift) != 0; }
+        catch (Exception) { }
         if (shift != _shiftHeld)
         {
             _shiftHeld = shift;
@@ -606,13 +608,7 @@ public sealed class QolClientMod : IClientMod
             _buttonsFailed = false;
             foreach (Btn b in _buttons) b.Failed = false;
         }
-        string raw = _stateJson;
-        if (!ReferenceEquals(raw, _parsedJson) && !string.Equals(raw, _parsedJson, StringComparison.Ordinal))
-        {
-            _parsedJson = raw;
-            _parsedState = State.Parse(raw);
-        }
-        State st = _parsedState;
+        State st = _latestState;
         SyncPortalKeybind(ctx, st);
         bool show = st.Connected && !_hidden && ctx.Game.Screens.IsInGame;
         float sw = ScreenWidth();
@@ -1024,28 +1020,34 @@ public sealed class QolClientMod : IClientMod
 
     // ---- the server mod's StatePush payload ----
 
+    sealed class QolStatePush
+    {
+        public bool Connected { get; set; }
+        public bool Prices { get; set; }
+        public bool FreePortalKey { get; set; }
+        public bool CollapseTabList { get; set; } = true;
+        public string? TabType { get; set; }
+        public bool VendorArmed { get; set; }
+        public string? Message { get; set; }
+        public string? Pickups { get; set; }
+        public string? Toast { get; set; }
+        public string? ToastSound { get; set; }
+        public int ToastId { get; set; } = -1;
+        public string? Gems { get; set; }
+        public bool Harvest { get; set; }
+        public string? Crafts { get; set; }
+    }
+
     sealed record State(bool Connected, bool Prices, bool FreePortalKey, bool CollapseTabList, string TabType, bool VendorArmed, string Message, string Pickups,
         string Toast, string ToastSound, int ToastId, string Gems, bool Harvest, string Crafts)
     {
         public static readonly State None = new(false, false, false, true, "", false, "", "", "", "", -1, "", false, "");
 
-        public static State Parse(string json)
-        {
-            if (json.Length == 0) return None;
-            try
-            {
-                using var doc = JsonDocument.Parse(json);
-                var r = doc.RootElement;
-                string S(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-                bool B(string n, bool def = false) => r.TryGetProperty(n, out var v)
-                    ? (v.ValueKind == JsonValueKind.True ? true : v.ValueKind == JsonValueKind.False ? false : def)
-                    : def;
-                int I(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int x) ? x : -1;
-                return new(B("connected"), B("prices"), B("freePortalKey"), B("collapseTabList", true), S("tabType"), B("vendorArmed"), S("message"), S("pickups"), S("toast"),
-                    S("toastSound"), I("toastId"), S("gems"), B("harvest"), S("crafts"));
-            }
-            catch (JsonException) { return None; }
-        }
+        public static State FromPush(QolStatePush p) => new(
+            p.Connected, p.Prices, p.FreePortalKey, p.CollapseTabList,
+            p.TabType ?? "", p.VendorArmed, p.Message ?? "", p.Pickups ?? "",
+            p.Toast ?? "", p.ToastSound ?? "", p.ToastId, p.Gems ?? "",
+            p.Harvest, p.Crafts ?? "");
     }
 
     /// <summary>Where a button is, in the game's 1600-high coordinates (at 1080p one pixel is about 1.48). A negative
