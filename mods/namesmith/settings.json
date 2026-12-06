@@ -26,8 +26,7 @@
           "default": [
             "normal",
             "magic",
-            "rare",
-            "unique"
+            "rare"
           ],
           "options": [
             {
@@ -48,7 +47,7 @@
             }
           ],
           "label": "Items that can be renamed",
-          "description": "The game shows a name of its own on rare and unique items; on normal and magic ones it may not show.",
+          "description": "The game shows a custom name on rare and unique items; on normal and magic ones it may not show. Unique is off by default because core LocalExile uses CustomName on certain uniques/relics for mercenary and anoint checks.",
           "applies": "now"
         },
         "markup": {
@@ -192,7 +191,7 @@
     "monsters": {
       "type": "group",
       "label": "Rare monster names",
-      "description": "Needs the EX-citing Build (its monster naming hand-over).",
+      "description": "Assign thematic generated names to monsters on spawn via GameEvents.MonsterName.",
       "settings": {
         "enabled": {
           "type": "bool",
