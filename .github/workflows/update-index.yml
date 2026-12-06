@@ -1,0 +1,44 @@
+# After a merge to main: regenerate mods.json and the Mods table in README.md from mods/*/mod.json.
+# Pushes one commit to main using the repository's write deploy key (secret INDEX_DEPLOY_KEY): the Protect Main
+# ruleset lets deploy keys bypass it, since GitHub Actions' own token cannot be a ruleset bypass actor.
+name: Update mod index and README
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mods/**"
+      - "tools/build-index.ps1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mod-index-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          ssh-key: ${{ secrets.INDEX_DEPLOY_KEY }}
+      - name: Regenerate mods.json and README.md
+        shell: pwsh
+        run: ./tools/build-index.ps1
+      - name: Commit and push if changed
+        shell: bash
+        run: |
+          if git diff --quiet -- mods.json README.md; then
+            echo "mods.json and README.md are already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mods.json README.md
+          git commit -m "chore(index): regenerate mods.json and README.md"
+          git push origin HEAD:main
