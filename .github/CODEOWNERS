@@ -1,0 +1,6 @@
+# Only maintainers approve changes outside mods/ (or to shared build configuration).
+# GitHub reads this file from the branch a pull request merges into, so a pull request cannot remove its own owner.
+
+* @Wrathen
+/mods/
+/mods/Directory.Build.props @Wrathen

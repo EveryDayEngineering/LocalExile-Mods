@@ -155,7 +155,7 @@ public sealed class DeathRecapClientMod : IClientMod
     readonly ILabel?[] _tipLines = new ILabel?[TipMaxLines];
     object? _hovered; // the row index (boxed int) or debuff under the cursor
     float _pollScaleX = 1f, _pollScaleY = 1f, _lastMouseX = float.NaN, _lastMouseY = float.NaN;
-    NativePoint? _pointerPixels;
+    (int X, int Y)? _pointerPixels;
     nint _lastHandle;
     bool _gameHoverWorks;     // the game's hit test has reported one of our cells
     bool _debug;              // Alt+Shift+D: the footer shows where the cursor is and what it is over
@@ -438,19 +438,19 @@ public sealed class DeathRecapClientMod : IClientMod
     void OnMouse(MouseEventArgs args)
     {
         if (_unloading || _context is not { } ctx || (!IsOpen && _buttonFrame is null)) return;
-        var point = new NativePoint { X = args.X, Y = args.Y };
         if (args.Kind == InputEventKind.Wheel)
         {
-            // Windows gives wheel positions in desktop pixels and other mouse positions in client pixels.
-            nint hwnd = GetActiveWindow();
-            if (hwnd != 0) ScreenToClient(hwnd, ref point);
+            // Wheel events carry screen coordinates on Windows; read client-area coordinates from the game engine instead
+            // so scrolling stays cross-platform (Windows and Linux/Proton/Wine) without Win32 P/Invoke.
+            var point = _pointerPixels ?? ctx.Game.Input.MousePosition;
             _pointerPixels = point;
             if (args.WheelDelta != 0 && IsOpen && _frame is { } frame) ScrollWheel(ctx, frame, args, point);
             return;
         }
-        _pointerPixels = point;
+        var movePoint = (X: args.X, Y: args.Y);
+        _pointerPixels = movePoint;
         if (args.Button != MouseButton.Left || args.Kind != InputEventKind.Down) return;
-        var (x, y) = PixelsToUi(ctx, point.X, point.Y);
+        var (x, y) = PixelsToUi(ctx, movePoint.X, movePoint.Y);
         // Our buttons: left unhandled so the native button still raises Clicked (the main path); the rect test is a
         // fallback, and ToggleFromClick ignores the second of the two.
         if (_buttonFrame is not null && Inside(_buttonFrame.Rect, x, y))
@@ -501,7 +501,7 @@ public sealed class DeathRecapClientMod : IClientMod
         args.Handled = true;
     }
 
-    void ScrollWheel(IClientContext ctx, IUiControl frame, MouseEventArgs args, NativePoint point)
+    void ScrollWheel(IClientContext ctx, IUiControl frame, MouseEventArgs args, (int X, int Y) point)
     {
         var hovered = ctx.Game.Hover.HoveredControl;
         _hoverByHandle.TryGetValue(hovered?.NativeHandle ?? 0, out var cell);
@@ -886,16 +886,13 @@ public sealed class DeathRecapClientMod : IClientMod
         if (_tipBox is { } tip) { tip.Visible = false; tip.SetPosition(0f, Parked); }
     }
 
-    /// <summary>Seeds the pixel→UI-unit ratio from the game window's client size (headhunterqol's).</summary>
+    /// <summary>Seeds the pixel→UI-unit ratio from LECE's camera viewport size (cross-platform, no Win32 P/Invoke).</summary>
     void SeedPollScale(float uiScreenW, float uiScreenH)
     {
-        if (uiScreenW <= 0f || uiScreenH <= 0f) return; // the fallback when the camera conversion is unavailable
-        IntPtr hwnd = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle;
-        if (hwnd == IntPtr.Zero) hwnd = GetActiveWindow();
-        if (hwnd == IntPtr.Zero || !GetClientRect(hwnd, out NativeRect cr)) return;
-        int w = cr.Right - cr.Left, h = cr.Bottom - cr.Top;
-        if (w < 320 || h < 240) return;
-        SetPollScale(uiScreenW / w, uiScreenH / h);
+        if (uiScreenW <= 0f || uiScreenH <= 0f || _context is not { } ctx) return; // fallback when camera conversion is unavailable
+        CameraState cam = ctx.Game.Camera.GetState();
+        if (cam.ViewportWidth < 320f || cam.ViewportHeight < 240f) return;
+        SetPollScale(uiScreenW / cam.ViewportWidth, uiScreenH / cam.ViewportHeight);
     }
 
     (float X, float Y, string Source) CursorUi(IClientContext ctx)
@@ -920,21 +917,6 @@ public sealed class DeathRecapClientMod : IClientMod
         _lastMouseX = float.NaN;
         return true;
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern bool GetClientRect(IntPtr hWnd, out NativeRect rect);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern bool ScreenToClient(nint hWnd, ref NativePoint point);
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    struct NativePoint { public int X, Y; }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern IntPtr GetActiveWindow();
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    struct NativeRect { public int Left, Top, Right, Bottom; }
 
     static string Split(DeathRecapAttacker a)
     {

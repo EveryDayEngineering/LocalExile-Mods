@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Crucible (3.21) league mod (README.md): weapon/shield passive skill trees, in-zone Crucible Forges, Geodes/Remnants,
+       and Forge of the Titans, built on LocalExile's generic item/currency hooks (#1718). Brings the Crucible league (Leagues/). -->
+
+  <ItemGroup>
+    <Using Include="Program" Static="true" />
+    <Using Include="Game" Static="true" />
+    <InternalsVisibleTo Include="GameServer.Gateway.Tests" />
+  </ItemGroup>
+
+</Project>

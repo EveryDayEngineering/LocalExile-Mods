@@ -2,6 +2,7 @@ name: Mod index
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -13,6 +14,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: mods.json matches the mods
+        with:
+          fetch-depth: 0
+      - name: Check PR scope and Server/ layout
+        if: github.event_name == 'pull_request'
         shell: pwsh
-        run: ./tools/build-index.ps1 -Check
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HAS_MAINT_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'repo-maintenance') }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $changed = @(git diff --name-only "origin/$env:BASE_REF...HEAD")
+          $maint = $env:HAS_MAINT_LABEL -eq 'true'
+          $outside = @()
+          $touchedMods = New-Object System.Collections.Generic.HashSet[string]
+          foreach ($file in $changed) {
+              if ($file -match '^mods/([^/]+)/.+$') {
+                  $modId = $Matches[1]
+                  if (Test-Path -LiteralPath "mods/$modId" -PathType Container) {
+                      [void]$touchedMods.Add($modId)
+                  }
+              } else {
+                  $outside += $file
+              }
+          }
+          if ($outside.Count -gt 0 -and -not $maint) {
+              Write-Host 'error: mod pull requests may only touch files inside mods/<id>/ (README.md and mods.json are generated automatically after merge):'
+              $outside | ForEach-Object { Write-Host "  - $_" }
+              exit 1
+          }
+          $modIds = @($touchedMods | Sort-Object)
+          if ($modIds.Count -gt 0) {
+              ./tools/build-index.ps1 -Validate -RequireServerFolder $modIds
+          } else {
+              ./tools/build-index.ps1 -Validate
+          }
+      - name: Validate mods on main
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: ./tools/build-index.ps1 -Validate

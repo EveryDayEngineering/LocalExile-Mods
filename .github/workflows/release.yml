@@ -27,21 +27,30 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      # What a mod's client half builds against (nativeClient in mod.json): pinned, and checked before it is used.
-      - name: Get the client SDK
+      # Supported LECE client SDK packages (nativeClient in mod.json): pinned and SHA-256 verified.
+      # NuGet resolves whichever version each mod's Client/*.csproj requests from this local feed.
+      - name: Get the client SDKs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          version=1.2.3
-          sha256=270938d9f4854d64e17f614a7cb60ce91bfcd3e3a1e733469e6e9194ec8002dc
-          if [[ "$GITHUB_REF_NAME" == prestige-v* ]]; then
-            version=1.3.0
-            sha256=ec7eafc665f9a639101083b211d5b5dc48d1168ab29bcfa628558ff96bd248c1
+          id="${TAG%-v*}"
+          assembly="$(jq -r '.nativeClient.assembly // empty' "LocalExile-Mods/mods/$id/mod.json")"
+          mkdir -p client-sdk
+          if [[ -z "$assembly" ]]; then
+            echo "Mod $id has no client assembly; skipping client SDK download."
+            exit 0
           fi
-          asset="LocalExile.Client.Sdk.$version.nupkg"
-          gh release download "$version" --repo LocalExile/LocalExile-ClientExtender --pattern "$asset" --dir client-sdk
-          echo "$sha256  client-sdk/$asset" | sha256sum -c
+          while read -r version sha256; do
+            [[ -z "$version" ]] && continue
+            asset="LocalExile.Client.Sdk.$version.nupkg"
+            gh release download "$version" --repo LocalExile/LocalExile-ClientExtender --pattern "$asset" --dir client-sdk
+            echo "$sha256  client-sdk/$asset" | sha256sum -c
+          done <<'EOF'
+          1.2.3 270938d9f4854d64e17f614a7cb60ce91bfcd3e3a1e733469e6e9194ec8002dc
+          1.3.0 ec7eafc665f9a639101083b211d5b5dc48d1168ab29bcfa628558ff96bd248c1
+          EOF
       - name: Build the zip
         shell: pwsh
         run: ./LocalExile-Mods/tools/build-release.ps1 -Tag "$env:GITHUB_REF_NAME" -LocalExileRoot LocalExile -ClientSdkFeed client-sdk -OutFolder out

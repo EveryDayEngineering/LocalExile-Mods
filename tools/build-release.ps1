@@ -5,13 +5,14 @@
   The zip holds exactly what goes into a LocalExile's Mods/Binaries/<id>/ (AGENTS.md, "Releases"):
   - a project mod: its build output, <id>.dll with mod.json, settings.json and the other files it copies, without the
     server's own assemblies (the Gateway has them) or .pdb files, and with the Leagues/ and sql/ folders it brings;
-  - a script mod: its folder, without README.md.
+  - a script mod: its root files (shared *.cs, mod.json, settings.json, icon.png, data/assets) and its Server/*.cs
+    scripts, without README.md, Client/, bin/, obj/, or tests/.
   A project mod builds against GameServer.Modding, the Gateway, Core and Game of the LocalExile checkout in -LocalExileRoot (by default LocalExile/
   beside this repository); the notes name that checkout's commit. The mod's build goes to out/, never into that checkout's
   Mods/Binaries/. The LocalExile modules it references (Game, and Harvest or Social for some) are built in Release into
   their own bin/ there, which a running Gateway reloads: stop it first, or use another checkout.
   A mod with a nativeClient block in its mod.json also ships its client half for LECE: its Client/*.csproj, built against
-  the LocalExile.Client.Sdk package in -ClientSdkFeed (a folder holding the .nupkg of a LocalExile-ClientExtender release),
+  the LocalExile.Client.Sdk package in -ClientSdkFeed (a folder holding the .nupkg files of LocalExile-ClientExtender releases),
   and its payload folder.
   -Tag (<id>-v<version>, as the release workflow passes it) fails when the mod's mod.json has another version.
   Run from the repository root: tools/build-release.ps1 itemquantity
@@ -53,9 +54,12 @@ $stage = Join-Path $OutFolder $name
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
 
-$projects = @(Get-ChildItem -LiteralPath $folder -Filter '*.csproj' -File)
+$serverDir = Join-Path $folder 'Server'
+$rootProjects = @(Get-ChildItem -LiteralPath $folder -Filter '*.csproj' -File)
+$serverProjects = @(if (Test-Path -LiteralPath $serverDir -PathType Container) { Get-ChildItem -LiteralPath $serverDir -Filter '*.csproj' -File })
+$projects = @($serverProjects) + @($rootProjects)
 $built = $null
-if ($projects.Count -gt 1) { throw "mods/$Id has more than one project." }
+if ($projects.Count -gt 1) { throw "mods/$Id has more than one server project." }
 if ($projects.Count -eq 1) {
     if (-not (Test-Path -LiteralPath (Join-Path $LocalExileRoot 'src/GameServer.Modding/GameServer.Modding.csproj'))) {
         throw "$LocalExileRoot is not a LocalExile checkout (no src/GameServer.Modding); pass -LocalExileRoot."
@@ -81,9 +85,18 @@ if ($projects.Count -eq 1) {
         Copy-Item -Destination $stage -Recurse
     $built = 'project'
 } else {
-    if (-not @(Get-ChildItem -LiteralPath $folder -Filter '*.cs' -File).Count) { throw "mods/$Id has no scripts and no project." }
-    Get-ChildItem -LiteralPath $folder -Force | Where-Object { $_.Name -notin 'README.md', 'bin', 'obj' } |
+    $rootScripts = @(Get-ChildItem -LiteralPath $folder -Filter '*.cs' -File)
+    $serverScripts = @(if (Test-Path -LiteralPath $serverDir -PathType Container) { Get-ChildItem -LiteralPath $serverDir -Filter '*.cs' -File })
+    if (-not ($rootScripts.Count + $serverScripts.Count)) { throw "mods/$Id has no scripts and no project." }
+    Get-ChildItem -LiteralPath $folder -Force | Where-Object { $_.Name -notin 'README.md', 'bin', 'obj', 'Client', 'Server', 'tests' } |
         Copy-Item -Destination $stage -Recurse
+    if (Test-Path -LiteralPath $serverDir -PathType Container) {
+        foreach ($item in Get-ChildItem -LiteralPath $serverDir -Force | Where-Object { $_.Name -notin 'bin', 'obj' }) {
+            $dest = Join-Path $stage $item.Name
+            if (Test-Path -LiteralPath $dest) { throw "mods/$Id has duplicate file '$($item.Name)' in both root and Server/." }
+            Copy-Item -LiteralPath $item.FullName -Destination $stage -Recurse
+        }
+    }
     $built = 'script'
 }
 
