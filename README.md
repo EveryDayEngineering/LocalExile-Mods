@@ -55,7 +55,6 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [fastcampaign](mods/fastcampaign/) | A faster campaign: 5x kill experience, +50% movement speed, and /fast lists the commands that skip ahead. |
 | [globalchat](mods/globalchat/) | Talk to other LocalExile players: global, trade and whisper chat go through the LocalExile global chat server. |
 | [gm-commands](mods/gm-commands/) | The development and testing chat commands: teleport, items, monsters, experience, quest flags, test hits and protocol probes. |
-| [gm-web](mods/gm-web/) | Serves the GM commands page at http://127.0.0.1:6111/ (loopback only): pick a command in the browser and it runs in game. Snapshots the saves before the first command of a window, and the page searches gems and jewels as well as areas, monsters and items. |
 | [harvestheartofthegrove](mods/harvestheartofthegrove/) | The 3.13 Heart of the Grove: on rare occasions a map's Sacred Grove holds Oshabi's encounter instead of crops (a league's mod) |
 | [idols](mods/idols/) | Legacy of Phrecia's Idols: items with map modifiers that affect every map you open while they lie in the Idol inventory, with an optional LECE 32-cell Idol Board (a league's mod) |
 | [itemquantity](mods/itemquantity/) | 10 times as many item drops from every kill. |
@@ -69,7 +68,6 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [petloot](mods/petloot/) | Worn pets collect selected currency with per-character filters and an immediate pause switch. |
 | [phreciaascendancies](mods/phreciaascendancies/) | Legacy of Phrecia's alternate ascendancy classes and the Phrecia league, which also needs the idols mod (a league's mod) |
 | [playerbots](mods/playerbots/) | Server-driven characters that play the campaign, visit the towns and can join a party, so a server feels lived in (a league's mod) |
-| [pob](mods/pob/) | Preview and import a character build through a configured external PoB converter. |
 | [prestige](mods/prestige/) | Retire your exile with Navali, earn a permanent bonus or gold, and begin another life with your waypoints and Book of Lives (a league's mod) |
 | [siphon-orb](mods/siphon-orb/) | Adds Orb of Siphoning and Charged Orb of Siphoning custom currencies with a native Recombinator-style modifier picker UI (and /siphon chat fallback) to steal an explicit modifier from one Magic or Rare item and imbue it onto another. |
 | [skip-campaign](mods/skip-campaign/) | Adds an opt-in Skip Campaign toggle to character creation (with LECE, formerly NativeMods) and /skipcampaign fallback so eligible characters start directly in Karui Shores with campaign quest flags, passive books, Kitava penalties, waypoints, refund points, and ascendancy trials applied. |

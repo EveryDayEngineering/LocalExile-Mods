@@ -11,7 +11,6 @@ namespace GameServer.Modules.PlayerBots;
 sealed record BotSettings(int MaxBots = 100, int SpawnIntervalSeconds = 60, int FirstSpawnSeconds = 60,
     string League = "Standard", int[]? QuestMinutes = null, int[]? TownActivities = null, int[]? IdleSeconds = null,
     double DeathChancePerQuest = 0.15, int StatusSeconds = 10,
-    bool McpEnabled = false, int McpPort = 6194, int McpLeaseSeconds = 30,
     string TownBotsMode = "auto", int[]? TownBots = null, string PersistenceMode = "cycling");
 
 /// <summary>One quest of the bots' guides (story-main.md, story-side.md).</summary>
@@ -69,8 +68,6 @@ sealed class Bot
     public Player? Body;
     public (int X, int Y)? WalkOrderedTo;
     public DateTime WalkStartedAt;
-    public Guid ControlEpoch = Guid.NewGuid();
-    public BotControlLease? Control;
 }
 
 /// <summary>Creates bots up to the limit, runs their campaign/endgame life cycle, materializes visible server-driven bodies
@@ -88,7 +85,6 @@ sealed partial class BotDirector
     int _stopped;
     bool _resumed;
     Task? _running;
-    BotMcpServer? _mcp;
     static int _nextPeer = 0x38000000;
     const int StandApart = 20, MaxTownBots = 25;
     const string EndgameTown = "2_11_endgame_town";
@@ -150,12 +146,6 @@ sealed partial class BotDirector
         foreach (var party in _bots.Where(b => b.Leader is not null).GroupBy(b => b.Party))
             _ = SendPartyWhenReady(party.First().Leader!, party.Key);
         _running = Task.Run(Run);
-        if (_settings.McpEnabled)
-        {
-            try { _mcp = new(this, _settings.McpPort, _console); }
-            catch (Exception error) when (error is System.Net.HttpListenerException or IOException or UnauthorizedAccessException)
-            { _console($"bots MCP not started: {error.Message}"); }
-        }
     }
 
     // The bots a restart left: their progress from bots.json; in cycling mode a marked bot account the file does not know
@@ -283,10 +273,9 @@ sealed partial class BotDirector
     public void Stop()
     {
         if (Interlocked.Exchange(ref _stopped, 1) != 0) return;
-        _mcp?.Dispose();
         _stop.Cancel();
         _running?.GetAwaiter().GetResult();
-        lock (_bots) foreach (var bot in _bots) { bot.Control = null; StopBody(bot); }
+        lock (_bots) foreach (var bot in _bots) StopBody(bot);
         // A state file that could not be read is left as it is.
         if (_resumed) try { SaveState(); } catch (IOException) { }
         uint[] parties;
@@ -883,7 +872,6 @@ sealed partial class BotDirector
 
     async Task StepCombat(Bot bot)
     {
-        lock (_bots) ExpireControl(bot);
         var leader = bot.Leader;
         if (_stop.IsCancellationRequested || bot.Phase != BotPhase.Following || leader is not { Closed: false, Connection.PlayerSent: true }
             || leader.LeavingArea || Program.GameLogicOrNull is null)
@@ -896,7 +884,6 @@ sealed partial class BotDirector
             var player = BotPlay.Open(record, bot.Account, leader);
             player.PartySize = PartyRoster.Size(bot.Party);
             bot.Body = player;
-            bot.ControlEpoch = Guid.NewGuid();
             await BotPlay.InitializeControlledPlayer(player, leader, _stop.Token);
             if (_stop.IsCancellationRequested || bot.Phase != BotPhase.Following || !ReferenceEquals(bot.Leader, leader))
             { StopBody(bot); return; }

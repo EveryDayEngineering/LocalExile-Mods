@@ -32,16 +32,6 @@ The mod writes the current league's name into its own `settings.json`, for the l
 With the address empty, the mod reads GGG's public digest (`https://web.poecdn.com/api/currency-exchange/<hour>`) from your machine: about 150 MB and 4 minutes the
 first time, then about 1 MB an hour. It keeps them in `data/liveeconomy/`, and the Gateway uses up to about 230 MB more memory while it reads them.
 
-## Running a rates server
-
-The same dll is the server, on a machine with .NET and no Gateway. It reads GGG's digests once an hour and serves the prices at `/rates.json`, so its users never contact GGG:
-
-```
-dotnet liveeconomy.dll --serve
-```
-
-`Game_RATES_PORT` (default 6114), `Game_RATES_FOLDER` (default `rates-data`), `Game_RATES_HOURS` (default 168). With `--once <file>` it writes the file and exits.
-
 ## Chat commands
 
 None. LocalExile's `/exchange` opens the window.
