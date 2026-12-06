@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <None Update="icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="Prestige.Tests" />
   </ItemGroup>
 </Project>

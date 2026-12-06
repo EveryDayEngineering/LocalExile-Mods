@@ -1,7 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <Compile Remove="tests\**;Client\**" />
-    <InternalsVisibleTo Include="Prestige.Tests" />
-    <None Update="icon.png" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-</Project>
