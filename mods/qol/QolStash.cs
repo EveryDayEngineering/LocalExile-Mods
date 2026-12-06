@@ -565,21 +565,7 @@ public sealed partial class QolMod
             : $"made {string.Join(", ", counts.Select(c => $"{c.Value} tier {c.Key}"))}" + (problem is null ? "" : $"; stopped: {problem}"));
     }
 
-    // ---- Default stash tab on open (leftmost tab including folders, or Currency tab while holding Shift) ----
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern short GetAsyncKeyState(int vKey);
-
-    static bool IsShiftHeld(InstanceTransfer.UseSkillOnObject use)
-    {
-        if ((use.Flags & 0x0001) != 0) return true;
-        if (OperatingSystem.IsWindows())
-        {
-            try { return (GetAsyncKeyState(0x10) & 0x8000) != 0; }
-            catch { }
-        }
-        return false;
-    }
+    // ---- Default stash tab on open (leftmost tab including folders, or Currency tab while holding Shift via LECE/packet flag) ----
 
     void HookStashOpen(string id)
     {
@@ -595,7 +581,7 @@ public sealed partial class QolMod
         if (!so.DefaultLeftmost && !so.ShiftOpensCurrency)
             return false;
 
-        bool shiftHeld = so.ShiftOpensCurrency && IsShiftHeld(use);
+        bool shiftHeld = so.ShiftOpensCurrency && ((use.Flags & 0x0001) != 0 || _bridge.IsShiftHeld(player));
         var stash = Game.PersonalStashOf(player);
         var allTabs = stash.Records(null);
         int? target = shiftHeld

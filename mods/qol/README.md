@@ -3,11 +3,11 @@
 > **Needs:** LocalExile `0.7.1-beta` or newer.  
 > **Recommended companion mod:** **State Control** — run `/state organise_stash confirm` (or `/state organize_stash confirm`) in chat to create 9 pre-organised stash folders and named quad tabs (`Dump`, `Armour`, `Weapons`, `Jewellery`, `Unique Copies`, `Currency & Crafting`, `Mapping`, `Gems`, `Flasks & Cards`, `Projects`) so QoL's **Deposit All** can automatically sort every item type by extra tab affinities. *(You can always revert with `/state undo_stash`.)*  
 > **Also works with:** **Live Economy** (for live currency pickup price popups) and **Expanded Currencies** (Deposit All automatically routes registered currencies there when installed).  
-> **In-game UI:** Includes an optional LECE client mod (`Client/`, `qol.Client.dll`, `LocalExile.Client.Sdk >=1.3.0 <2.0.0`). With LECE enabled, Waypoint installs it into `Client\Mods\qol`. Without LECE, the included Windows overlay (`overlay/`) provides buttons and hotkeys, and every action also works via `/qol` chat commands.
+> **In-game UI:** Includes an optional LECE client mod (`Client/`, `qol.Client.dll`, `LocalExile.Client.Sdk >=1.3.0 <2.0.0`). With LECE enabled, Waypoint installs it into `Client\Mods\qol`. Every action also works via `/qol` chat commands.
 
 ## Commands, Buttons & Default Keys
 
-| Command | Button (LECE / Overlay) | Default Key | What it does |
+| Command | Button (LECE) | Default Key | What it does |
 |---|---|---|---|
 | `/qol deposit` | **Deposit all** (stash open) | `F7` | Deposits your inventory into your stash: Chart Locker, Expanded Currencies (if installed), special tabs, affinity tabs, named tabs, then the active tab |
 | `/qol sort` | **Sort** (inventory open) | `F6` | Compacts and sorts your 12×5 inventory cleanly |
@@ -48,11 +48,10 @@
 - **Auto-Collect Gold (`loot.autoCollectGold`, `/qol autogold [on|off]`):** Prevents gold from dropping on the ground; gold from kills, chests, strongboxes, and encounters goes straight to your stash with the native gold popup.
 - **Scroll-Free Portal Keybind (`freePortalKey`, `/qol portal`):** Reads your own **Use Portal Scroll** keybind from PoE's `production_Config.ini` and opens a portal directly without needing or consuming a Portal Scroll.
 - **Unlock All Crafting Bench Recipes (`/qol recipes`):** Unlocks every Crafting Bench recipe in your current league and syncs the flags live to the client.
-- **Pickup Price Popups (`prices.*`):** Uses **Live Economy**'s Faustus rates to show item worth as native in-game popups (`1+` chaos) and/or floating price lines. Per-character toggle state is saved in `data/mods/qol/prices.json`.
+- **Pickup Price Popups (`prices.*`):** Uses **Live Economy**'s Faustus rates to show item worth as native in-game popups (`1+` chaos) and/or LECE HUD price lines. Per-character toggle state is saved in `data/mods/qol/prices.json`.
 - **Optional Item Restrictions (`requirements.*`, all off by default):** Optional toggles to ignore item level or Strength/Dexterity/Intelligence requirements on gear.
 
 ## Settings & Client Notes
 
 - Every feature and threshold is configurable via Waypoint's **Mods** settings panel (`settings.json`) or `data/mods/qol.json` and hot-reloads cleanly while playing.
-- With **LECE** enabled, `qol.Client.dll` attaches lightweight, event-driven buttons directly inside the HUD, Inventory, and Stash panels (zero idle per-frame polling), binds PoE's portal keybind, and collapses the stash tab list drawer on open.
-- Without LECE, the Windows overlay (`overlay/qol-overlay.ps1`) works in windowed or borderless windowed mode (custom keys in `overlay/qol-overlay-keys.json`), and all actions remain available via `/qol` chat commands.
+- With **LECE** enabled, `qol.Client.dll` attaches lightweight, event-driven buttons directly inside the HUD, Inventory, and Stash panels (zero idle per-frame polling), binds PoE's portal keybind, and collapses the stash tab list drawer on open. Without LECE, all actions remain available via `/qol` chat commands.

@@ -21,8 +21,7 @@ public sealed partial class QolMod
         return _rates?.Prices(_choices.Prices.Standard);
     }
 
-    /// <summary>The price lines of the last 6 seconds, for the overlay; with their ids ("id|text") for the floating
-    /// style, which shows each line once.</summary>
+    /// <summary>The price lines of the last 6 seconds, for the LECE HUD panel.</summary>
     static string Pickups(PlayerState state, bool ids)
     {
         lock (state.Pickups)
@@ -44,19 +43,17 @@ public sealed partial class QolMod
 
     void HookPriceWatch(string id)
     {
-        if (typeof(GameEvents).GetField("GroundItemPreparing")?.GetValue(null) is GameEvent<Func<Player, Item, Item>> preparing)
-            preparing.Add(id, (player, item) =>
-            {
-                if (_watches.TryGetValue(player, out var w)) Volatile.Write(ref w.GroundDirty, 1);
-                return item;
-            });
-        if (typeof(GameEvents).GetField("InventoryChanged")?.GetValue(null) is GameEvent<Func<Player, byte, Task>> moved)
-            moved.Add(id, (player, row) =>
-            {
-                if (row is PlayerInventories.MainInventory or PlayerInventories.Cursor && _watches.TryGetValue(player, out var w))
-                    Volatile.Write(ref w.InvDirty, 1);
-                return Task.CompletedTask;
-            });
+        GameEvents.GroundItemPreparing.Add(id, (player, item) =>
+        {
+            if (_watches.TryGetValue(player, out var w)) Volatile.Write(ref w.GroundDirty, 1);
+            return item;
+        });
+        GameEvents.InventoryChanged.Add(id, (player, row) =>
+        {
+            if (row is PlayerInventories.MainInventory or PlayerInventories.Cursor && _watches.TryGetValue(player, out var w))
+                Volatile.Write(ref w.InvDirty, 1);
+            return Task.CompletedTask;
+        });
     }
 
     byte? _chaosIcon, _divineIcon, _goldIcon;
@@ -124,7 +121,7 @@ public sealed partial class QolMod
                         bool inDivines = divine > 0 && chaos >= divine && type.Id != ExchangeRates.Divine;
                         int amount = (int)Math.Round(inDivines ? chaos / divine : chaos);
                         bool popup = chaos >= Math.Max(1, _choices.Prices.MinimumChaos) && amount > 0;
-                        // The overlay's line: any worth, to the cent (the game's own popup shows whole numbers only). Only where
+                        // The LECE HUD line: any worth, to the cent (the game's own popup shows whole numbers only). Only where
                         // the game's popup does not show already, unless overlayWithPopups asks for both.
                         if (_choices.Prices.Overlay && chaos >= _choices.Prices.OverlayMinimum && (!popup || _choices.Prices.OverlayWithPopups))
                             lock (state.Pickups)
@@ -146,7 +143,7 @@ public sealed partial class QolMod
         }
     }
 
-    /// <summary>Shows the same price popup / overlay line for currency-style drops that were auto-stashed straight from the ground.</summary>
+    /// <summary>Shows the same price popup / LECE HUD line for currency-style drops that were auto-stashed straight from the ground.</summary>
     async Task NotifyAutoStashedPrices(Player player, PlayerState state, List<(ItemCatalog.BaseType Type, int Stack, int X, int Y)> events)
     {
         if (!state.Prices || events.Count == 0) return;

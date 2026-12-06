@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -9,15 +7,14 @@ using GameServer.Core.Protocol.Instance;
 /// Quality of life tools: deposit all, vendor a stash tab, sort the inventory and stash tabs, upgrade maps in the map
 /// tab, filter-aware loot magnet, auto-collect gold, scroll-free portal keybind, pickup price popups, optional item
 /// requirement toggles, and a Unique Copies overflow tab.
-/// <para>The actions are triggered via the LECE in-game client mod, the Windows overlay (overlay/qol-overlay.ps1) over
-/// loopback HTTP (127.0.0.1), or chat commands (/qol ...). They run on the player's next area tick, inside the game's
-/// frame, as the game's own moves do.</para>
+/// <para>The actions are triggered via the LECE in-game client mod over <c>HostRuleset</c> (<c>qol</c> channel) or
+/// chat commands (<c>/qol ...</c>). They run on the player's next area tick, inside the game's frame, as the game's own
+/// moves do.</para>
 /// </summary>
 public sealed partial class QolMod : IMod, IDisposable
 {
     sealed record PriceChoices(bool Enabled = true, double MinimumChaos = 1, bool Standard = false, bool Overlay = true, double OverlayMinimum = 0.01,
-        bool Remember = true, bool OverlayWithPopups = false, string PopupIcon = "gold", string Style = "float", double FloatSeconds = 3, double FloatHold = 1, string Place = "feet", int Scatter = 40, int FeetX = 0, int FeetY = 0, int FloatRise = 120, int FloatSize = 14);
-    sealed record ButtonChoices(string Place = "below", int X = -1, int Y = 852);
+        bool Remember = true, bool OverlayWithPopups = false, string PopupIcon = "gold");
     sealed record LootChoices(int MaxItems = 250, bool Gold = true, bool AutoCollectGold = false,
         bool AutoRemoveHidden = false, bool AutoRemoveKeepUniques = true, bool AutoRemoveKeepGems = true,
         bool AutoStashCurrency = false, bool AutoStashFilterOnly = false, double AutoLootIntervalSeconds = 1.5,
@@ -25,20 +22,17 @@ public sealed partial class QolMod : IMod, IDisposable
     sealed record DepositChoices(string[] Keep, bool ShownTabLast = true, bool ChartLocker = true, bool SulphurToLocker = true);
     sealed record StashOpenChoices(bool DefaultLeftmost = true, bool ShiftOpensCurrency = true, bool CollapseTabList = true);
     sealed record MapChoices(string[] Rarities, bool Corrupted = false, int Top = 16);
-    sealed record Choices(int Port, DepositChoices Deposit, LootChoices Loot, PriceChoices Prices, MapChoices Maps,
-        bool UniqueCopies = true, bool VendorConfirm = true, bool StartOverlay = true,
+    sealed record Choices(DepositChoices Deposit, LootChoices Loot, PriceChoices Prices, MapChoices Maps,
+        bool UniqueCopies = true, bool VendorConfirm = true,
         RequirementChoices? Requirements = null, bool HarvestPanel = true, bool Toasts = true, bool ToastSounds = true,
-        int ToastSeconds = 7, ButtonChoices? StashButtons = null, bool OverlayWithInGameUi = false, bool FreePortalKey = true,
+        int ToastSeconds = 7, bool FreePortalKey = true,
         StashOpenChoices? StashOpen = null);
 
-    Choices _choices = new(6170, new(["Portal Scroll", "Scroll of Wisdom"]), new(), new(), new(["normal", "magic", "rare"]));
+    Choices _choices = new(new(["Portal Scroll", "Scroll of Wisdom"]), new(), new(), new(["normal", "magic", "rare"]));
     Action<string> _log = _ => { };
-    TcpListener? _listener;
-    CancellationTokenSource? _stop;
+    readonly QolNativeBridge _bridge = new();
 
-    // The players this server has ticked lately, newest last: the overlay acts for the one ticked most recently.
     readonly ConditionalWeakTable<Player, PlayerState> _states = new();
-    readonly List<WeakReference<Player>> _seen = [];
 
     sealed class PlayerState
     {
@@ -58,7 +52,7 @@ public sealed partial class QolMod : IMod, IDisposable
         public DateTime LastPortalAt;
         public bool Busy;
         public DateTime NextWatch;
-        // The overlay's price lines: what was picked up and its worth, newest last.
+        // Recent price lines for the LECE HUD panel: what was picked up and its worth, newest last.
         public readonly List<(int Id, DateTime At, string Text)> Pickups = [];
         public int PickupId;
         // Pop-ups other mods ask for (localexile.qol.toast): the newest one shows, with its sound.
@@ -117,7 +111,7 @@ public sealed partial class QolMod : IMod, IDisposable
         HookStashOpen(id);
         HookAutoGold(id);
         HookPriceWatch(id);
-        // Any mod can show a pop-up on the overlay: (player, text, the full path of a .wav to play or null).
+        // Any mod can show a toast in the LECE HUD: (player, text, virtual audio path or null).
         AppDomain.CurrentDomain.SetData("localexile.qol.toast", (Action<Player, string, string?>)((player, text, sound) =>
         {
             if (!_choices.Toasts) return;
@@ -129,9 +123,10 @@ public sealed partial class QolMod : IMod, IDisposable
                 state.ToastAt = DateTime.UtcNow;
                 state.ToastId++;
             }
+            _bridge.InvalidateLastPush(player);
         }));
         GameEvents.Command(id, "qol",
-            "/qol deposit | vendor | sort | sorttab | id | idtab | idground | maps | loot | portal | recipes | autogold [on|off] | autohide [on|off] | autostash [on|off] | prices [on|off] | status (quality of life; the overlay does the same)",
+            "/qol deposit | vendor | sort | sorttab | id | idtab | idground | maps | loot | portal | recipes | autogold [on|off] | autohide [on|off] | autostash [on|off] | prices [on|off] | status (quality of life; LECE panels do the same)",
             async (player, args) =>
             {
                 string what = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
@@ -140,35 +135,20 @@ public sealed partial class QolMod : IMod, IDisposable
                 await Task.CompletedTask;
             });
         LoadRequirements(mod);
-        StartListening();
-        if (_choices.StartOverlay) StartOverlay(mod.Folder);
-        mod.Log($"port 127.0.0.1:{_choices.Port}");
-    }
-
-    /// <summary>The overlay (overlay/qol-overlay.ps1) with Windows PowerShell; it keeps to one copy itself.</summary>
-    void StartOverlay(string folder)
-    {
-        if (!OperatingSystem.IsWindows()) return;
-        // Started even with the in-game QoL panels installed: it hides itself while they run (see PanelsLive), so
-        // it is there when they are not.
-        string script = Path.Combine(folder, "overlay", "qol-overlay.ps1");
-        if (!File.Exists(script)) { _log($"no overlay at {script}"); return; }
-        try
+        Client.OnRuleset(id, QolNativeBridge.HostRulesetId, (channel, payload) =>
+            _bridge.TryHandleRulesetAsync(channel, payload, Ask, (player, st, ch) =>
+                _bridge.SendStateIfChangedAsync(st, ch, BuildStateJson(player, st.Prefs?.WantGems ?? false, st.Prefs?.WantCrafts ?? false))));
+        GameEvents.PlayerLeaving.Add(id, (player, _) =>
         {
-            var start = new System.Diagnostics.ProcessStartInfo("powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File \"{script}\"")
-            { UseShellExecute = false, CreateNoWindow = true };
-            System.Diagnostics.Process.Start(start)?.Dispose();
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { _log($"the overlay did not start: {e.Message}"); }
+            _bridge.RemovePlayer(player);
+            return Task.CompletedTask;
+        });
+        mod.Log("native LECE bridge + chat fallback ready");
     }
 
     public void Dispose()
     {
         DisposeRequirements();
-        _stop?.Cancel();
-        try { _listener?.Stop(); } catch (SocketException) { }
-        _listener = null;
     }
 
     void Ask(Player player, string what) => StateOf(player).Asked.Enqueue(what);
@@ -183,21 +163,10 @@ public sealed partial class QolMod : IMod, IDisposable
 
     async Task Tick(Player player, double now)
     {
-        // Only a player at a keyboard: a body the server drives (Player bots in town, a copy in your party) has no overlay,
-        // and taking it for yours made the stash buttons vanish whenever it ticked last.
         if (!player.HasClient) return;
         var state = StateOf(player);
         state.LastSeen = DateTime.UtcNow;
         state.LastTick = now;
-        lock (_seen)
-        {
-            int count = _seen.Count;
-            if (count == 0 || !_seen[count - 1].TryGetTarget(out var last) || !ReferenceEquals(last, player))
-            {
-                _seen.RemoveAll(w => !w.TryGetTarget(out var p) || ReferenceEquals(p, player) || p.Closed);
-                _seen.Add(new(player));
-            }
-        }
         if (player.Closed || player.LeavingArea || !player.Connection.PlayerSent) return;
         if (Interlocked.Read(ref state.PendingGold) > 0 || Volatile.Read(ref state.SawGroundGold) != 0)
             await FlushAutoGold(player, state);
@@ -215,18 +184,23 @@ public sealed partial class QolMod : IMod, IDisposable
             await WatchPrices(player, state);
             await RefillUniques(player);
         }
-        if (state.Busy) return;
-        while (state.Asked.TryDequeue(out string? what))
+        if (!state.Busy)
         {
-            state.Busy = true;
-            try { await Run(player, state, what); }
-            catch (Exception e)
+            while (state.Asked.TryDequeue(out string? what))
             {
-                _log($"{what} failed: {e}");
-                Tell(player, $"{what} failed: {e.Message}");
+                state.Busy = true;
+                try { await Run(player, state, what); }
+                catch (Exception e)
+                {
+                    _log($"{what} failed: {e}");
+                    Tell(player, $"{what} failed: {e.Message}");
+                }
+                finally { state.Busy = false; }
             }
-            finally { state.Busy = false; }
         }
+        if (_bridge.TryGetState(player, out var bridgeState) && bridgeState.Channel is { } channel)
+            await _bridge.SendStateIfChangedAsync(bridgeState, channel,
+                BuildStateJson(player, bridgeState.Prefs?.WantGems ?? false, bridgeState.Prefs?.WantCrafts ?? false));
     }
 
     async Task Run(Player player, PlayerState state, string what)
@@ -334,10 +308,10 @@ public sealed partial class QolMod : IMod, IDisposable
                 Tell(player, $"stash {(player.StashOpen ? "open" : "closed")}, price popups {(state.Prices ? "on" : "off")}, " +
                     $"auto-collect gold {(AutoCollectGoldOn(player) ? "on" : "off")}, " +
                     $"auto-remove hidden {(AutoRemoveHiddenOn(player) ? "on" : "off")}, " +
-                    $"auto-stash currency {(AutoStashCurrencyOn(player) ? "on" : "off")}, overlay port 127.0.0.1:{_choices.Port}");
+                    $"auto-stash currency {(AutoStashCurrencyOn(player) ? "on" : "off")}, lece {(_bridge.TryGetState(player, out _) ? "connected" : "off")}");
                 break;
             case var hc when hc.StartsWith("hc:", StringComparison.Ordinal):
-                // A Harvest craft from the overlay's Harvest panel, run by the harvestcrafts mod as /hc would.
+                // A Harvest craft from the LECE Harvest panel, run by the harvestcrafts mod as /hc would.
                 if (AppDomain.CurrentDomain.GetData("localexile.harvest.run") is Func<Player, string[], Task> craft)
                     await craft(player, hc[3..].Split(' ', StringSplitOptions.RemoveEmptyEntries));
                 else Tell(player, "the harvestcrafts mod is not loaded");
@@ -346,158 +320,52 @@ public sealed partial class QolMod : IMod, IDisposable
         }
     }
 
-    Player? Current()
+    string BuildStateJson(Player player, bool wantGems, bool wantCrafts)
     {
-        lock (_seen)
-        {
-            for (int i = _seen.Count - 1; i >= 0; i--)
-                if (_seen[i].TryGetTarget(out var p) && !p.Closed && _states.TryGetValue(p, out var s)
-                    && DateTime.UtcNow - s.LastSeen < TimeSpan.FromSeconds(5)) return p;
-        }
-        return null;
-    }
-
-    // ---- the overlay's port: GET /state, GET /do/<action>; one request per connection ----
-
-    void StartListening()
-    {
-        _stop = new();
-        try
-        {
-            _listener = new TcpListener(IPAddress.Loopback, _choices.Port);
-            _listener.Start();
-        }
-        catch (SocketException e)
-        {
-            _log($"the overlay port {_choices.Port} cannot be opened ({e.Message}): only the chat commands work");
-            _listener = null;
-            return;
-        }
-        var listener = _listener;
-        var stop = _stop.Token;
-        _ = Task.Run(async () =>
-        {
-            while (!stop.IsCancellationRequested)
-            {
-                TcpClient client;
-                try { client = await listener.AcceptTcpClientAsync(stop); }
-                catch (Exception) when (stop.IsCancellationRequested) { return; }
-                catch (Exception e) { _log($"overlay port: {e.Message}"); await Task.Delay(1000, CancellationToken.None); continue; }
-                _ = Task.Run(() => Serve(client));
-            }
-        });
-    }
-
-    async Task Serve(TcpClient client)
-    {
-        using var _ = client;
-        try
-        {
-            client.ReceiveTimeout = 2000;
-            var stream = client.GetStream();
-            var buffer = new byte[2048];
-            int read = await stream.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
-            string request = Encoding.ASCII.GetString(buffer, 0, read);
-            string path = request.Split(' ') is [_, var p, ..] ? p : "/";
-            string body = Answer(path);
-            byte[] content = Encoding.UTF8.GetBytes(body);
-            string head = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
-            await stream.WriteAsync(Encoding.ASCII.GetBytes(head));
-            await stream.WriteAsync(content);
-        }
-        catch (Exception e) when (e is IOException or SocketException or TimeoutException or ObjectDisposedException) { }
-    }
-
-    // The in-game QoL panels (NativeMods client mod) ask for /state with panels=1. While they do, the overlay hides
-    // itself (unless overlayWithInGameUi is on) and shows again when they stop: NativeMods off, or the panels did
-    // not load.
-    long _panelsSeenTicks;
-    long _overlayFloatsSeenTicks;
-    bool PanelsLive => DateTime.UtcNow.Ticks - Interlocked.Read(ref _panelsSeenTicks) < TimeSpan.FromSeconds(5).Ticks;
-    bool OverlayFloatsLive => DateTime.UtcNow.Ticks - Interlocked.Read(ref _overlayFloatsSeenTicks) < TimeSpan.FromSeconds(5).Ticks;
-
-    string Answer(string path)
-    {
-        bool isPanels = path.Contains("panels=1", StringComparison.Ordinal);
-        bool isFloats = path.Contains("floats=1", StringComparison.Ordinal);
-        if (isPanels)
-            Interlocked.Exchange(ref _panelsSeenTicks, DateTime.UtcNow.Ticks);
-        if (isFloats)
-            Interlocked.Exchange(ref _overlayFloatsSeenTicks, DateTime.UtcNow.Ticks);
-        // Legacy overlay copies ask without panels=1 or floats=1: hide them while the in-game panels run.
-        // Updated overlay copies pass floats=1 so they can hide their button bars while still drawing smooth floating price text.
-        if (!isPanels && !isFloats && !path.StartsWith("/do/", StringComparison.Ordinal)
-            && PanelsLive && !_choices.OverlayWithInGameUi)
-            return JsonSerializer.Serialize(new { connected = false, panels = true });
-        var player = Current();
-        if (path.StartsWith("/do/", StringComparison.Ordinal))
-        {
-            if (player is null) return JsonSerializer.Serialize(new { ok = false, message = "no character in game" });
-            string what = Uri.UnescapeDataString(path[4..]).ToLowerInvariant();
-            Ask(player, what);
-            return JsonSerializer.Serialize(new { ok = true, message = $"{what} asked" });
-        }
-        if (player is null) return JsonSerializer.Serialize(new { connected = false, panels = PanelsLive, overlayWithPanels = _choices.OverlayWithInGameUi });
         var state = StateOf(player);
-        string tabType = "", tabName = "";
-        if (player.StashOpen)
+        string tabType = "";
+        if (player.StashOpen && !player.TradeStashOpen && !player.GuildStashOpen && player.Shop is null && player.Sale is null)
         {
             try
             {
-                var stash = Game.StashOf(player);
-                int tab = stash.LastTab;
-                tabType = stash.TypeOf(tab);
-                tabName = stash.NameOf(tab);
+                var stash = Game.PersonalStashOf(player);
+                tabType = stash.TypeOf(stash.LastTab);
             }
             catch (Exception e) when (e is InvalidOperationException or ArgumentException) { }
         }
         bool fresh = DateTime.UtcNow - state.MessageAt < TimeSpan.FromSeconds(6);
         bool toastFresh = DateTime.UtcNow - state.ToastAt < TimeSpan.FromSeconds(Math.Max(1, _choices.ToastSeconds));
-        // The Harvest panel: the station holds an item (harvestcrafts), and the crafts once the overlay asks (/state?crafts=1).
+        // The Harvest panel: the station holds an item (harvestcrafts), and the crafts once the panel asks (wantCrafts).
         bool station = _choices.HarvestPanel && AppDomain.CurrentDomain.GetData("localexile.harvest.station") is Func<Player, bool> atStation && atStation(player);
-        string crafts = station && path.Contains("crafts=1", StringComparison.Ordinal) && AppDomain.CurrentDomain.GetData("localexile.harvest.crafts") is string[] menu
+        string crafts = station && wantCrafts && AppDomain.CurrentDomain.GetData("localexile.harvest.crafts") is string[] menu
             ? string.Join("\n", menu) : "";
-        // The gem panel's text, only while it is open (/state?gems=1): Exciting Items' alternate quality gems.
+        // The gem panel's text, only while it is open (wantGems): alternate quality gems provider if loaded.
         string gems = "";
-        if (path.Contains("gems=1", StringComparison.Ordinal))
+        if (wantGems)
             gems = AppDomain.CurrentDomain.GetData("localexile.altgems") is Func<Player, string[]> altGems
                 ? (altGems(player) is { Length: > 0 } lines ? string.Join("\n", lines) : "No alternate quality gems in your backpack or sockets.")
                 : "Exciting Items (with its legacy part) is not loaded: no alternate quality gems.";
-        return JsonSerializer.Serialize(new
+
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(512);
+        using (var w = new Utf8JsonWriter(buffer))
         {
-            connected = true,
-            panels = PanelsLive,
-            overlayFloats = OverlayFloatsLive,
-            overlayWithPanels = _choices.OverlayWithInGameUi,
-            character = Program.PlayerOf(player).Character,
-            stash = player.StashOpen,
-            tabType,
-            tabName,
-            prices = state.Prices,
-            freePortalKey = _choices.FreePortalKey,
-            collapseTabList = (_choices.StashOpen ?? new()).CollapseTabList,
-            vendorArmed = DateTime.UtcNow < state.VendorArmedUntil,
-            message = fresh ? state.Message : "",
-            pickups = Pickups(state, false),
-            pickupList = Pickups(state, true),
-            pickupStyle = _choices.Prices.Style,
-            floatSeconds = _choices.Prices.FloatSeconds,
-            floatHold = _choices.Prices.FloatHold,
-            pickupPlace = _choices.Prices.Place,
-            pickupScatter = _choices.Prices.Scatter,
-            feetX = _choices.Prices.FeetX,
-            feetY = _choices.Prices.FeetY,
-            floatRise = _choices.Prices.FloatRise,
-            floatSize = _choices.Prices.FloatSize,
-            buttonsPlace = (_choices.StashButtons ?? new()).Place,
-            buttonsX = (_choices.StashButtons ?? new()).X,
-            buttonsY = (_choices.StashButtons ?? new()).Y,
-            toast = toastFresh ? state.Toast : "",
-            toastSound = toastFresh ? state.ToastSound : "",
-            toastId = state.ToastId,
-            gems,
-            harvest = station,
-            crafts,
-        });
+            w.WriteStartObject();
+            w.WriteBoolean("connected", true);
+            w.WriteBoolean("prices", state.Prices);
+            w.WriteBoolean("freePortalKey", _choices.FreePortalKey);
+            w.WriteBoolean("collapseTabList", (_choices.StashOpen ?? new()).CollapseTabList);
+            w.WriteString("tabType", tabType);
+            w.WriteBoolean("vendorArmed", DateTime.UtcNow < state.VendorArmedUntil);
+            w.WriteString("message", fresh ? state.Message : "");
+            w.WriteString("pickups", Pickups(state, false));
+            w.WriteString("toast", toastFresh ? state.Toast : "");
+            w.WriteString("toastSound", toastFresh ? state.ToastSound : "");
+            w.WriteNumber("toastId", state.ToastId);
+            w.WriteString("gems", gems);
+            w.WriteBoolean("harvest", station);
+            w.WriteString("crafts", crafts);
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 }

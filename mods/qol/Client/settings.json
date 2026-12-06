@@ -1,6 +1,4 @@
 {
-  "port": 6170,
-  "pollMilliseconds": 250,
   "keys": {
     "identifyground": "F4",
     "loot": "F5",
