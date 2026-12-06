@@ -3,7 +3,7 @@
   "name": "Crucible",
   "description": "Crucible (3.21): channel in-zone Crucible Forges to reveal and level Passive Skill Trees on weapons and shields, sell-bonus rewards, Geodes and Remnants, and the Forge of the Titans combining bench. Includes an optional LECE client plugin restoring the native Forge popup, branch selector, XP preview bar, click-and-hold channelling, completion highlights, and KB/M Orb of Scouring node unallocation.",
   "author": "evrydayjunglist",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "compatibleClientVersions": [
     "0.7.1-beta"
   ],

@@ -10,8 +10,9 @@ namespace GameServer.Modules.Crucible;
 /// </summary>
 public static class CrucibleProtocol
 {
-    /// <summary>Rulesets.dat row 137 (0x89, CrucibleRules) and row 140 (0x8c, CrucibleMapRules) for S→C 0x1f / 0x02c9.</summary>
+    /// <summary>Rulesets.dat row for the in-zone Forge, registered in the area header.</summary>
     public const byte CrucibleRulesetRow = 0x89;
+    /// <summary>Rulesets.dat row for the Forge of the Titans area music.</summary>
     public const byte CrucibleMapRulesetRow = 0x8c;
 
     /// <summary>S→C 0x7b UI kind 0x4a (<c>CrucibleCombiningWindow</c>).</summary>

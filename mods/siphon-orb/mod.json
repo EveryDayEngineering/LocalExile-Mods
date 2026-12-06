@@ -1,0 +1,77 @@
+{
+  "id": "siphon-orb",
+  "name": "Orb of Siphoning",
+  "description": "Adds Orb of Siphoning and Charged Orb of Siphoning custom currencies with a native Recombinator-style modifier picker UI (and /siphon chat fallback) to steal an explicit modifier from one Magic or Rare item and imbue it onto another.",
+  "author": "mrnamwen",
+  "version": "1.0.0",
+  "compatibleClientVersions": [
+    "0.7.1-beta"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ],
+  "leagues": "all",
+  "enabled": true,
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "siphon-orb.Client.dll",
+    "payloadDir": "client-assets",
+    "overlays": [
+      "Metadata/UI/Mods/siphon-orb/SiphonPicker.ui",
+      "Metadata/Items/Currency/Mods/siphon-orb/SiphonOrbEmpty.it",
+      "Metadata/Items/Currency/Mods/siphon-orb/SiphonOrbCharged.it"
+    ],
+    "replaces": [],
+    "datPatches": [
+      "patches/siphon-orb.datpatch.json"
+    ],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/siphon-orb/SiphonOrbEmpty",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/siphon-orb/SiphonOrbCharged",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "SiphonOrbEmpty",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "SiphonOrbCharged",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/siphon-orb/SiphonOrbEmpty",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/siphon-orb/SiphonOrbCharged",
+        "mode": "append"
+      }
+    ],
+    "serverHalf": {
+      "id": "siphon-orb",
+      "minVersion": "1.0.0",
+      "supportsGracefulFallback": true,
+      "channelName": "siphon-orb"
+    }
+  }
+}

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Reflection;
 using GameServer.Core.Protocol.Instance;
 
 // Currency Aura: currency near the player is picked up by itself while playing, the way gold is, and by choice divination
@@ -10,12 +12,15 @@ public sealed class CurrencyAuraMod : IMod
     public sealed record Choices(bool Enabled, int Radius, bool Cards, bool Scarabs, bool Fragments, List<string> Skip,
         bool Delay, double DelaySeconds);
 
-    // When each ground item of the player's area was first seen, for the pickup delay (the ground keeps no drop time).
+    // When each ground item near the player was first seen, for the pickup delay (the ground keeps no drop time).
     sealed class Seen
     {
         internal readonly Dictionary<uint, double> First = [];
         internal object? Instance;
+        internal double PruneAt;
     }
+    const int SightCells = 60;       // about a screen: with the delay on, drops this close get their timer when they land
+    const double PruneSeconds = 5;   // how often timers of items gone from the ground are dropped
     const string Usage = "/currencyaura [on|off|radius <5-100>|delay on|off|<seconds>|cards on|off|scarabs on|off|fragments on|off|skip <item>|unskip <item>]";
     readonly System.Runtime.CompilerServices.ConditionalWeakTable<Player, Seen> seen = new();
     IModContext mod = null!;
@@ -28,30 +33,62 @@ public sealed class CurrencyAuraMod : IMod
         GameEvents.AreaTick.Add(mod.Manifest.Id, GameEvents.Always(Tick));
         GameEvents.Command(mod.Manifest.Id, "currencyaura", Usage, Command);
         mod.Log($"currency auto-loot {(choices.Enabled ? "on" : "off")} within {choices.Radius} cells" +
-            (choices.Delay ? $", {choices.DelaySeconds:0.#} s after an item drops." : "."));
+            (choices.Delay ? $", {Seconds(choices.DelaySeconds)} s after an item drops." : "."));
     }
 
+    // settings.json declares the delay in 0.5 s steps from 0.5 to 15, and saving a value off that step throws.
     static Choices Clamp(Choices c) => c with
     {
         Radius = Math.Clamp(c.Radius, 5, 100), Skip = c.Skip ?? [],
-        DelaySeconds = double.IsFinite(c.DelaySeconds) ? Math.Clamp(c.DelaySeconds, 0.5, 15) : 2,
+        DelaySeconds = double.IsFinite(c.DelaySeconds)
+            ? Math.Round(Math.Clamp(c.DelaySeconds, 0.5, 15) * 2, MidpointRounding.AwayFromZero) / 2 : 2,
     };
 
-    // The pickup delay: every ground item of the area gets the time it was first seen; an item is picked up only once that
+    static string Seconds(double s) => s.ToString("0.#", CultureInfo.InvariantCulture);
+
+    // The pickup delay: each ground item within sight gets the time it was first seen; an item is picked up only once that
     // long ago, so drops land, show their label and beam, and then go into the inventory. A new area starts over.
-    Dictionary<uint, double> FirstSeen(Player player, double now)
+    Seen Stamp(Player player, IReadOnlyList<(uint Id, WorldItemObject Item)> nearby, double now)
     {
         var s = seen.GetValue(player, _ => new());
         lock (s)
         {
-            if (!ReferenceEquals(s.Instance, player.Instance)) { s.First.Clear(); s.Instance = player.Instance; }
-            var live = new HashSet<uint>();
-            foreach (var (id, _) in player.Instance.Ground.All()) { live.Add(id); s.First.TryAdd(id, now); }
-            if (s.First.Count > live.Count)
-                foreach (uint gone in s.First.Keys.Where(k => !live.Contains(k)).ToList()) s.First.Remove(gone);
-            return new(s.First);
+            if (!ReferenceEquals(s.Instance, player.Instance)) { s.First.Clear(); s.Instance = player.Instance; s.PruneAt = 0; }
+            foreach (var (id, _) in nearby) s.First.TryAdd(id, now);
+            if (now >= s.PruneAt)
+            {
+                var ground = player.Instance.Ground;
+                foreach (uint gone in s.First.Keys.Where(k => ground.Get(k) is null).ToList()) s.First.Remove(gone);
+                s.PruneAt = now + PruneSeconds;
+            }
         }
+        return s;
     }
+
+    static bool SeenLongEnough(Seen s, uint id, double now, double delay)
+    {
+        lock (s) return s.First.TryGetValue(id, out double first) && now - first >= delay;
+    }
+
+    // Party loot allocation (InstanceGround.AllocatedToOther) and the expanded inventory (Game.ExpandedInventoryGranted)
+    // are not in every LocalExile release this mod supports, so they are looked up once and skipped where missing.
+    // Game.TakeGroundStack already honours the allocation for stacks.
+    static MethodInfo? allocatedToOther;
+    static bool allocatedLookedUp;
+    static readonly MethodInfo? ExpandedGranted = typeof(Game).GetMethod("ExpandedInventoryGranted", [typeof(Player)]);
+
+    static bool AllocatedToOther(Player player, uint id)
+    {
+        var ground = player.Instance.Ground;
+        if (!allocatedLookedUp)
+        {
+            allocatedToOther = ground.GetType().GetMethod("AllocatedToOther", [typeof(uint), typeof(Player)]);
+            allocatedLookedUp = true;
+        }
+        return allocatedToOther is not null && allocatedToOther.Invoke(ground, [id, player]) is true;
+    }
+
+    static bool ExpandedInventoryGranted(Player player) => ExpandedGranted?.Invoke(null, [player]) is true;
 
     static bool Wanted(ItemCatalog.BaseType t, Choices c) => t.Quest is null
         && t.Class switch
@@ -78,11 +115,14 @@ public sealed class CurrencyAuraMod : IMod
         double now = player.Clock.Elapsed.TotalSeconds;
         var at = player.Walk.Position(now);
         var items = Game.ItemsFor(player);
-        var firstSeen = c.Delay ? FirstSeen(player, now) : null;
-        foreach (var (id, ground) in player.Instance.Ground.Within(at.X, at.Y, c.Radius, _ => true).ToList())
+        // One scan: with the delay on it reaches as far as sight, to start the drops' timers, and picks up within the radius.
+        var nearby = player.Instance.Ground.Within(at.X, at.Y, c.Delay ? Math.Max(c.Radius, SightCells) : c.Radius, _ => true);
+        var timers = c.Delay ? Stamp(player, nearby, now) : null;
+        foreach (var (id, ground) in nearby)
         {
+            if (timers is not null && Math.Sqrt(Math.Pow(ground.GridX - at.X, 2) + Math.Pow(ground.GridY - at.Y, 2)) > c.Radius) continue;
             if (ground.PlayerDropped || items.ByHash(ground.Item.TypeHash) is not { } type || !Wanted(type, c)) continue;
-            if (firstSeen is not null && now - firstSeen.GetValueOrDefault(id, now) < c.DelaySeconds) continue;
+            if (timers is not null && !SeenLongEnough(timers, id, now, c.DelaySeconds)) continue;
             var (by, shared) = player.Instance.Ground.Origin(id);
             if (!shared && !ReferenceEquals(by, player)) continue;
             // As the game's gold auto-loot: inside the area's frame the removal is ordered after the item's create; outside
@@ -102,25 +142,34 @@ public sealed class CurrencyAuraMod : IMod
         }
     }
 
-    // An item that doesn't stack goes into the first free cell of the main inventory, as the game's own pickup does; with
-    // no free cell it stays on the ground.
+    // An item that doesn't stack goes into the first free cell of the main inventory, then of the expanded inventory when
+    // the character has it, as the game's own pickup does; with no free cell it stays on the ground. An item the party
+    // loot allocation gives to another player stays too.
     static async Task<bool> TakeSingle(Player player, uint id, WorldItemObject ground)
     {
+        if (AllocatedToOther(player, id)) return false;
         var items = Game.ItemsOf(player);
         var shape = Game.ShapeOf(ground.Item) ?? new(1, 1, "");
+        byte[] rows = ExpandedInventoryGranted(player)
+            ? [PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory] : [PlayerInventories.MainInventory];
         InventoryItem placed;
         byte[] packet;
+        uint inventory;
         using (Game.ProjectileMutation(player, advance: false, phase: "currency aura pickup"))
         {
-            if (items.FreeCell(PlayerInventories.MainInventory, shape.Width, shape.Height, Game.ShapeOf) is not { } cell) return false;
+            byte row = 0;
+            (byte X, byte Y)? free = null;
+            foreach (byte r in rows)
+                if (items.FreeCell(r, shape.Width, shape.Height, Game.ShapeOf) is { } f) { row = r; free = f; break; }
+            if (free is not { } cell) return false;
             if (player.Instance.Ground.Take(id, ground) is null) return false;
             placed = Game.KeepOnGroundIfNotSaved(player, ground,
-                () => items.Put(PlayerInventories.MainInventory, new InventoryItem(items.NewItemId(), cell.X, cell.Y, ground.Item)), id);
-            packet = InstanceItems.InventoryChange(PlayerInventories.InventoryId(PlayerInventories.MainInventory),
-                items.NextRevision(PlayerInventories.MainInventory), [], [placed]);
+                () => items.Put(row, new InventoryItem(items.NewItemId(), cell.X, cell.Y, ground.Item)), id);
+            inventory = PlayerInventories.InventoryId(row);
+            packet = InstanceItems.InventoryChange(inventory, items.NextRevision(row), [], [placed]);
         }
         await Game.SendWorldRemoval(player, id, $"0x02bd remove world item 0x{id:x} (currency aura)");
-        await Program.Send(player, packet, $"0x00bf inventory 1: add item {placed.Id} at ({placed.X}, {placed.Y})");
+        await Program.Send(player, packet, $"0x00bf inventory {inventory}: add item {placed.Id} at ({placed.X}, {placed.Y})");
         return true;
     }
 
@@ -136,8 +185,8 @@ public sealed class CurrencyAuraMod : IMod
             "on" or "off" => c with { Enabled = action == "on" },
             "radius" when args.Length > 1 && int.TryParse(args[1], out int r) => Clamp(c with { Radius = r }),
             "delay" when OnOff(args) is bool on => c with { Delay = on },
-            "delay" when args.Length > 1 && double.TryParse(args[1], System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double d) => Clamp(c with { Delay = true, DelaySeconds = d }),
+            "delay" when args.Length > 1 && double.TryParse(args[1], NumberStyles.Float,
+                CultureInfo.InvariantCulture, out double d) => Clamp(c with { Delay = true, DelaySeconds = d }),
             "cards" when OnOff(args) is bool on => c with { Cards = on },
             "scarabs" when OnOff(args) is bool on => c with { Scarabs = on },
             "fragments" when OnOff(args) is bool on => c with { Fragments = on },
@@ -145,11 +194,17 @@ public sealed class CurrencyAuraMod : IMod
             _ => null,
         };
         if (next is null) { await player.Commands!.Reply("Use " + Usage + "."); return; }
+        // Saved first: a refused save changes nothing, so the settings in memory always match the saved ones.
+        if (next != c)
+        {
+            try { mod.SaveSettings(next); }
+            catch (ArgumentException e) { await player.Commands!.Reply($"Currency Aura: not saved ({e.Message})."); return; }
+            choices = next;
+        }
         await player.Commands!.Reply($"Currency Aura: {(next.Enabled ? "on" : "off")}, radius {next.Radius} cells, " +
-            $"delay {(next.Delay ? next.DelaySeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " s" : "off")}, " +
+            $"delay {(next.Delay ? Seconds(next.DelaySeconds) + " s" : "off")}, " +
             $"cards {(next.Cards ? "on" : "off")}, scarabs {(next.Scarabs ? "on" : "off")}, fragments {(next.Fragments ? "on" : "off")}. " +
             $"Skipped: {(next.Skip.Count == 0 ? "none" : string.Join(", ", next.Skip))}.");
-        if (next != c) { choices = next; mod.SaveSettings(next); }
     }
 
     static List<string> Edit(List<string> list, string item, bool add)

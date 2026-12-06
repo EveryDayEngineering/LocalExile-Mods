@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "settings": {
+    "magnetRadius": {
+      "type": "integer",
+      "default": 60,
+      "min": 5,
+      "max": 80,
+      "label": "Loot Magnet Radius (Cells)",
+      "unit": "cells",
+      "description": "Maximum grid-cell radius around the player for Loot Magnet relocation (server-clamped to 80)."
+    },
+    "pickupRadius": {
+      "type": "integer",
+      "default": 50,
+      "min": 5,
+      "max": 80,
+      "label": "AoE Pickup Radius (Cells)",
+      "unit": "cells",
+      "description": "Maximum grid-cell radius around the player for AoE Pickup (server-clamped to 80)."
+    },
+    "mergeRadius": {
+      "type": "integer",
+      "default": 60,
+      "min": 5,
+      "max": 80,
+      "label": "Loot Merger Radius (Cells)",
+      "unit": "cells",
+      "description": "Maximum grid-cell radius around the player for ground stack merging (server-clamped to 80)."
+    },
+    "maxBatchSize": {
+      "type": "integer",
+      "default": 64,
+      "min": 1,
+      "max": 64,
+      "label": "Max Entities Per Trigger",
+      "description": "Hard server-enforced cap on ground item entities processed per trigger."
+    },
+    "autoMergeEnabled": {
+      "type": "bool",
+      "default": false,
+      "label": "Auto-Merge Nearby Stacks",
+      "description": "Automatically merges nearby compatible partial ground stacks on a throttled area tick."
+    },
+    "autoMergeIntervalSeconds": {
+      "type": "number",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 10.0,
+      "label": "Auto-Merge Tick Interval (Seconds)",
+      "unit": "seconds",
+      "description": "Minimum elapsed seconds between automatic ground stack merge passes."
+    },
+    "scopeMergeToFilter": {
+      "type": "bool",
+      "default": false,
+      "label": "Scope Manual Merge To Filter-Visible Items",
+      "description": "When true, manual Loot Merge from LECE only merges stackables currently visible under the client's active item filter."
+    }
+  }
+}

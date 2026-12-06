@@ -11,7 +11,9 @@ Maven and other invitations, Reliquary Keys, Allflame Embers and Echoes.
   emblem, a key ...) only into a free cell; with a full inventory it stays on the ground.
 - Items left behind when you leave an area are picked up when you come back to it.
 - **Pickup delay** (on by default, 2 seconds): drops land and show their label and beam first, so you still see the big
-  ones, and go into your inventory after the delay. Turn it off to pick up at once.
+  ones, and go into your inventory after the delay. The timer starts when an item drops within about a screen of you
+  (60 cells), or when you first come that close to it. Turn it off to pick up at once.
+- In a party, items the loot allocation gives to another player are left for them.
 - Only your own or shared drops; items you dropped yourself stay where you put them.
 
 Enable it with Waypoint or `/mod_enable currencyaura`.
@@ -50,4 +52,4 @@ Editable in Waypoint's Mods panel, or in `data/mods/currencyaura.json`:
 
 ## LocalExile versions
 
-0.6.0-beta, 0.6.1-beta, 0.7.0-beta and 0.7.1-beta.
+0.6.0-beta, 0.6.1-beta, 0.7.0-beta, 0.7.1-beta and 0.7.2-beta.

@@ -30,7 +30,7 @@
       "step": 0.5,
       "unit": "s",
       "label": "Pickup delay",
-      "description": "How long after an item drops it is picked up.",
+      "description": "How long after an item drops (or first comes within about a screen of you) it is picked up, in 0.5 s steps.",
       "when": {
         "delay": true
       }

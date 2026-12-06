@@ -121,6 +121,9 @@ public sealed class CrucibleModule : IModule
         GameEvents.Packet(InstanceRulesets.ActionId).Add(id, CrucibleEncounter.HandleHostRulesetPacket);
 
         // 11. Area generation, per-player entry, world object interaction, ticks, kills and leaving.
+        // The client looks up CrucibleRules when creating the Forge popup, so include it in the area header.
+        GameEvents.AreaRuleset.Add(id, player => CrucibleEncounter.HasForgeInLayout(player)
+            ? (CrucibleProtocol.CrucibleRulesetRow, null) : null);
         GameEvents.AreaGenerated.Add(id, async player =>
         {
             await CrucibleForgeOfTheTitans.OnAreaGenerated(player);
