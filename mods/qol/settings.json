@@ -161,25 +161,6 @@
           "default": false,
           "label": "Standard's prices instead of the current league's"
         },
-        "overlay": {
-          "type": "bool",
-          "default": true,
-          "label": "Price lines in the LECE HUD panel",
-          "description": "Every priced pickup, to the cent (+0.08 chaos  Jeweller's Orb), shown in the LECE HUD panel."
-        },
-        "overlayMinimum": {
-          "type": "number",
-          "default": 0.01,
-          "min": 0,
-          "max": 100000,
-          "label": "Smallest worth in the price lines (chaos)"
-        },
-        "overlayWithPopups": {
-          "type": "bool",
-          "default": false,
-          "label": "HUD price lines even when the game shows its popup",
-          "description": "Off: a pickup that gets the game's own number popup gets no HUD line, so the price never shows twice."
-        },
         "remember": {
           "type": "bool",
           "default": true,
@@ -305,30 +286,6 @@
           "description": "Gear needs no intelligence."
         }
       }
-    },
-    "harvestPanel": {
-      "type": "bool",
-      "default": true,
-      "label": "Harvest panel",
-      "description": "While the Horticrafting Station holds an item and a Harvest craft provider mod is loaded, shows the crafts panel."
-    },
-    "toasts": {
-      "type": "bool",
-      "default": true,
-      "label": "Pop-ups from other mods",
-      "description": "Shows toast notifications requested by other mods."
-    },
-    "toastSounds": {
-      "type": "bool",
-      "default": true,
-      "label": "Play their sounds"
-    },
-    "toastSeconds": {
-      "type": "integer",
-      "default": 7,
-      "min": 1,
-      "max": 60,
-      "label": "How long a pop-up shows (seconds)"
     }
   }
 }

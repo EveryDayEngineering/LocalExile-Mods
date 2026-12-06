@@ -34,10 +34,8 @@
     <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
     <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_Sdk)' == 'project'" Private="false" />
     <Reference Include="LocalExile.Client.Sdk" Condition="'$(_Sdk)' == 'dll'" HintPath="$(_SdkDllPath)" Private="false" />
-    <PackageReference Include="LocalExile.Client.Sdk" Version="1.3.0" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.2.3" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
 
-    <!-- The panels' layouts are inside the assembly (the mod gives them to the game's file overlay itself). -->
-    <EmbeddedResource Include="ui/*.ui" LogicalName="%(Filename).ui" />
     <!-- The unified dual-side mod.json beside qol.Client.dll for the LECE ClientModLoader; settings.json holds the
          buttons' places and keys (the mod uses its defaults without it). -->
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />

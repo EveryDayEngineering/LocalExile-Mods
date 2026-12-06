@@ -6,7 +6,6 @@
     "deposit": "F7",
     "prices": "F8",
     "hide": "F9",
-    "gems": "F10",
     "identify": "",
     "identifytab": "",
     "maps": "",
@@ -99,14 +98,5 @@
     "screenAspect": 0
   },
   "messagesAsToasts": true,
-  "messageSeconds": 5,
-  "popups": true,
-  "popupSeconds": 7,
-  "popupSounds": true,
-  "priceLines": true,
-  "priceLinesY": 520,
-  "priceLineRows": 6,
-  "harvestPanel": true,
-  "harvestRowsPerPage": 12,
-  "gemRowsPerPage": 20
+  "messageSeconds": 5
 }

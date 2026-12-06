@@ -1,11 +1,16 @@
 <Project>
-  <!-- A project mod: mods/<id>/<Name>.csproj builds into a LocalExile checkout's Mods/Binaries/<id>/ as <id>.dll beside its
-       mod.json and settings.json, where a running Gateway reloads it (LocalExile's Agents/docs/dev/modding.md).
+  <!-- A project mod: mods/<id>/Server/<Name>.csproj (or legacy mods/<id>/<Name>.csproj) builds into a LocalExile
+       checkout's Mods/Binaries/<id>/ as <id>.dll beside its mod.json and settings.json, where a running Gateway reloads
+       it (LocalExile's Agents/docs/dev/modding.md).
        LocalExileRoot is that checkout: by default LocalExile/ beside this repository; pass -p:LocalExileRoot=<path> for another. -->
   <PropertyGroup>
     <LocalExileRoot Condition="'$(LocalExileRoot)' == ''">$(MSBuildThisFileDirectory)..\..\LocalExile\</LocalExileRoot>
     <!-- A property given on the command line cannot be changed here, so the slash goes on a property of its own. -->
     <LocalExileDir>$([MSBuild]::EnsureTrailingSlash('$(LocalExileRoot)'))</LocalExileDir>
+    <_ProjectFolderName>$([System.IO.Path]::GetFileName($([System.IO.Path]::TrimEndingDirectorySeparator('$(MSBuildProjectDirectory)'))))</_ProjectFolderName>
+    <_IsServerSubdir Condition="'$(_ProjectFolderName)' == 'Server'">true</_IsServerSubdir>
+    <ModRootDir Condition="'$(_IsServerSubdir)' == 'true'">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)\..'))</ModRootDir>
+    <ModRootDir Condition="'$(_IsServerSubdir)' != 'true'">$([MSBuild]::EnsureTrailingSlash('$(MSBuildProjectDirectory)'))</ModRootDir>
     <ModId>$(MSBuildProjectName.ToLowerInvariant())</ModId>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -19,8 +24,8 @@
     <OutputPath Condition="'$(ModReleaseOutput)' != ''">$(ModReleaseOutput)</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
-    <!-- The leagues and world data a mod brings are not the project's own sources or files: copied below. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);Leagues\**;sql\**</DefaultItemExcludes>
+    <!-- Never pull Client/, Leagues/, or sql/ into the server compilation. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Client\**;Leagues\**;sql\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -30,6 +35,20 @@
     <ProjectReference Include="$(LocalExileDir)src\GameServer.Gateway\GameServer.Gateway.csproj" Private="false" />
     <ProjectReference Include="$(LocalExileDir)src\GameServer.Core\GameServer.Core.csproj" Private="false" />
     <ProjectReference Include="$(LocalExileDir)Modules\Core\Game\Game.csproj" Private="false" />
+  </ItemGroup>
+
+  <!-- New layout (mods/<id>/Server/<Name>.csproj): include shared root *.cs and copy metadata/assets from the mod root. -->
+  <ItemGroup Condition="'$(_IsServerSubdir)' == 'true'">
+    <Compile Include="$(ModRootDir)*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <None Include="$(ModRootDir)mod.json" Link="mod.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ModRootDir)settings.json" Link="settings.json" Condition="Exists('$(ModRootDir)settings.json')" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ModRootDir)icon.png" Link="icon.png" Condition="Exists('$(ModRootDir)icon.png')" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(ModRootDir)Leagues\**" Exclude="$(ModRootDir)Leagues\*\Binaries\**" Link="Leagues\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(ModRootDir)sql\**" Link="sql\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Legacy layout (mods/<id>/<Name>.csproj). -->
+  <ItemGroup Condition="'$(_IsServerSubdir)' != 'true'">
     <None Include="mod.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="settings.json" Condition="Exists('settings.json')" CopyToOutputDirectory="PreserveNewest" />
     <None Remove="README.md" />
