@@ -44,6 +44,15 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         int SortOrder,
         uint TypeHash);
 
+    sealed record CatalogSnapshot(
+        List<SlotDef> Slots,
+        List<ExpandedSlotMeta> SlotMetas,
+        Dictionary<string, SlotDef> ById,
+        Dictionary<uint, SlotDef> ByHash,
+        ItemCatalog Source,
+        int BuiltForVersion,
+        int CatalogVersion);
+
     readonly NativeBridgeProtocol _bridge = new();
     readonly object _catalogLock = new();
 
@@ -53,13 +62,8 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
 
     int _registryVersion = 1;
     long _stateVersion = 1;
-    int _catalogBuiltForVersion = -1;
     int _catalogVersion;
-    ItemCatalog? _catalogSource;
-    List<SlotDef> _slots = [];
-    List<ExpandedSlotMeta> _slotMetas = [];
-    Dictionary<uint, SlotDef> _byHash = [];
-    Dictionary<string, SlotDef> _byId = new(StringComparer.OrdinalIgnoreCase);
+    CatalogSnapshot? _catalog;
 
     Action<string, string, string?, string?, string?, int>? _registerDelegate;
     Action<string>? _unregisterDelegate;
@@ -70,7 +74,9 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         string id = mod.Manifest.Id;
         _log = mod.Log;
         _choices = mod.Settings<Choices>();
-        _keepNames = new HashSet<string>(_choices.Keep ?? [], StringComparer.OrdinalIgnoreCase);
+        _keepNames = new HashSet<string>(
+            (_choices.Keep ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()),
+            StringComparer.OrdinalIgnoreCase);
 
         var canonicalMap = SharedModMap(ModsMapKey);
         var legacyMap = SharedModMap(LegacyModsMapKey);
@@ -322,17 +328,19 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         return false;
     }
 
-    void EnsureCatalog(ItemCatalog catalog)
+    CatalogSnapshot EnsureCatalog(ItemCatalog catalog)
     {
         int ver = Volatile.Read(ref _registryVersion);
-        if (_catalogBuiltForVersion == ver && ReferenceEquals(_catalogSource, catalog) && _slots.Count > 0)
-            return;
+        var current = Volatile.Read(ref _catalog);
+        if (current is not null && current.BuiltForVersion == ver && ReferenceEquals(current.Source, catalog) && current.Slots.Count > 0)
+            return current;
 
         lock (_catalogLock)
         {
             ver = Volatile.Read(ref _registryVersion);
-            if (_catalogBuiltForVersion == ver && ReferenceEquals(_catalogSource, catalog) && _slots.Count > 0)
-                return;
+            current = Volatile.Read(ref _catalog);
+            if (current is not null && current.BuiltForVersion == ver && ReferenceEquals(current.Source, catalog) && current.Slots.Count > 0)
+                return current;
 
             var slotted = LoadVanillaSlottedBaseRows();
             var ddsByVisual = LoadVisualDdsByRow();
@@ -345,11 +353,11 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
             void AddSlot(ItemCatalog.BaseType bt, string modId, string? displayName, string category, string? description, int sortOrder)
             {
                 if (!bt.Supported || byId.ContainsKey(bt.Id)) return;
-                curMeta.TryGetValue(bt.Row, out var m);
-                string icon = m.VisualRow >= 0 && ddsByVisual.TryGetValue(m.VisualRow, out var dds) ? dds : "";
-                string desc = !string.IsNullOrWhiteSpace(description) ? description! : m.Description;
+                bool hasMeta = curMeta.TryGetValue(bt.Row, out var m);
+                string icon = hasMeta && m.VisualRow >= 0 && ddsByVisual.TryGetValue(m.VisualRow, out var dds) ? dds : "";
+                string desc = !string.IsNullOrWhiteSpace(description) ? description! : (hasMeta ? m.Description : "");
                 string name = !string.IsNullOrWhiteSpace(displayName) ? displayName! : bt.Name;
-                int stack = Math.Max(1, bt.MaxStack > 0 ? bt.MaxStack : m.StackSize);
+                int stack = Math.Max(1, bt.MaxStack > 0 ? bt.MaxStack : (hasMeta ? m.StackSize : 1));
                 var def = new SlotDef(bt.Id, name, category, modId, icon, CleanDesc(desc), stack, sortOrder, bt.Hash);
                 slots.Add(def);
                 byId[bt.Id] = def;
@@ -416,16 +424,13 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
             foreach (var s in slots)
                 metas.Add(new ExpandedSlotMeta(s.Id, s.Name, s.Category, s.ModId, s.Icon, s.Description, s.StackLimit));
 
-            _slots = slots;
-            _slotMetas = metas;
-            _byId = byId;
-            _byHash = byHash;
-            _catalogSource = catalog;
-            _catalogBuiltForVersion = ver;
-            _catalogVersion++;
+            int nextCatalogVersion = ++_catalogVersion;
+            var published = new CatalogSnapshot(slots, metas, byId, byHash, catalog, ver, nextCatalogVersion);
+            Volatile.Write(ref _catalog, published);
 
             int modSlots = slots.Count(s => !string.Equals(s.ModId, "vanilla", StringComparison.OrdinalIgnoreCase));
             _log($"catalog ready ({slots.Count} slots: {modSlots} mod orbs, {slots.Count - modSlots} vanilla)");
+            return published;
         }
     }
 
@@ -440,12 +445,15 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         && item.Sockets.Count == 0
         && string.IsNullOrEmpty(item.Note);
 
+    static bool CanUseStash(Player player) =>
+        player.StashOpen && !player.Closed && !player.LeavingArea && player.PlayerLife > 0;
+
     bool TryGetSlot(Player player, Item item, out SlotDef slot)
     {
         slot = null!;
         if (!IsFungibleCurrencyItem(item)) return false;
-        EnsureCatalog(Game.ItemsFor(player));
-        return _byHash.TryGetValue(item.TypeHash, out slot!);
+        var snap = EnsureCatalog(Game.ItemsFor(player));
+        return snap.ByHash.TryGetValue(item.TypeHash, out slot!);
     }
 
     // ---- Persistence via AccountStash.ModuleData (zero STJ type caching, migrates legacy qol key) ----
@@ -497,7 +505,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         return counts;
     }
 
-    void ApplyCountDeltas(AccountStash stash, IReadOnlyDictionary<string, long> deltas)
+    static void ApplyCountDeltasInTx(AccountStash stash, IReadOnlyDictionary<string, long> deltas, bool rejectUnderflow = false)
     {
         Dictionary<string, long>? migrated = null;
         string? legacy = stash.ModuleData(LegacyStorageKey);
@@ -518,28 +526,37 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
             foreach (var (k, d) in deltas)
             {
                 long next = counts.GetValueOrDefault(k) + d;
+                if (rejectUnderflow && next < 0)
+                    throw new InvalidOperationException($"Expanded Currencies balance underflow for '{k}'");
                 if (next <= 0) counts.Remove(k);
                 else counts[k] = next;
             }
             return SerializeCountsJson(counts);
         });
-
-        Interlocked.Increment(ref _stateVersion);
     }
 
-    void AdjustCount(AccountStash stash, string metadataId, long delta) =>
-        ApplyCountDeltas(stash, new Dictionary<string, long>(1, StringComparer.OrdinalIgnoreCase) { [metadataId] = delta });
+    void MarkStateChanged() => Interlocked.Increment(ref _stateVersion);
 
     // ---- External deposit hook (called softly by qol Deposit All or other mods via AppDomain) ----
 
     async Task<bool> TryDepositExternalAsync(Player player, InventoryItem it)
     {
+        if (!CanUseStash(player)) return false;
         if (!TryGetSlot(player, it.Item, out var slot)) return false;
         var items = Game.ItemsOf(player);
-        if (items.RowOf(it.Id) is not byte row) return false;
-        if (items.Remove(row, it.Id) is not { } removed) return false;
-        long amount = Math.Max(1, (int)removed.Item.StackSize);
-        AdjustCount(Game.PersonalStashOf(player), slot.Id, amount);
+        var stash = Game.PersonalStashOf(player);
+
+        var (row, removed, amount) = Saves.Atomically(() =>
+        {
+            if (items.RowOf(it.Id) is not byte r) return ((byte)0, (InventoryItem?)null, 0L);
+            if (items.Remove(r, it.Id) is not { } rem) return ((byte)0, (InventoryItem?)null, 0L);
+            long amt = Math.Max(1, (int)rem.Item.StackSize);
+            ApplyCountDeltasInTx(stash, new Dictionary<string, long>(1, StringComparer.OrdinalIgnoreCase) { [slot.Id] = amt });
+            return (r, (InventoryItem?)rem, amt);
+        });
+        if (removed is null) return false;
+
+        MarkStateChanged();
         await Program.Send(player,
             InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), items.NextRevision(row), [removed.Id], []),
             $"expandedcurrencies: deposited {amount}x {slot.Name}").ConfigureAwait(false);
@@ -551,7 +568,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
 
     async Task<bool> HandleMoveToTabAsync(Player player, byte[] bytes)
     {
-        if (!player.StashOpen || player.Closed || player.LeavingArea || player.PlayerLife == 0) return false;
+        if (!CanUseStash(player)) return false;
         var move = InstanceStash.ReadMoveToTab(bytes);
         if (move.Kind != InstanceStash.Personal) return false;
         bool moveAll = (move.Flags & InstanceStash.MoveAllOfType) != 0;
@@ -560,7 +577,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
 
     async Task<bool> HandleMoveToAffinityAsync(Player player, byte[] bytes)
     {
-        if (!player.StashOpen || player.Closed || player.LeavingArea || player.PlayerLife == 0) return false;
+        if (!CanUseStash(player)) return false;
         var move = InstanceStash.ReadMoveToAffinityTab(bytes);
         bool moveAll = (move.Flags & InstanceStash.MoveAllOfType) != 0;
         (ushort Tab, byte Affinity)? notify = move.Tabs is [var first, ..] ? first : null;
@@ -569,39 +586,50 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
 
     async Task<bool> TryQuickStashAsync(Player player, uint itemId, bool moveAll, (ushort Tab, byte Affinity)? affinityNotify)
     {
+        if (!CanUseStash(player)) return false;
         var items = Game.ItemsOf(player);
-        if (items.RowOf(itemId) is not byte row || row is not (MainRow or ExpandedRow))
-            return false;
-        var clicked = items.Items(row).FirstOrDefault(i => i.Id == itemId);
-        if (clicked is null || !TryGetSlot(player, clicked.Item, out var slot))
-            return false;
+        var catalog = Game.ItemsFor(player);
+        var snap = EnsureCatalog(catalog);
+        var stash = Game.PersonalStashOf(player);
 
-        var targets = moveAll
-            ? items.Items(row).Where(i => i.Item.TypeHash == clicked.Item.TypeHash && IsFungibleCurrencyItem(i.Item)).ToList()
-            : [clicked];
-
-        var gone = new List<uint>(targets.Count);
-        long total = 0;
-        foreach (var t in targets)
+        var (row, slotName, gone, total) = Saves.Atomically(() =>
         {
-            if (items.Remove(row, t.Id) is { } removed)
-            {
-                gone.Add(removed.Id);
-                total += Math.Max(1, (int)removed.Item.StackSize);
-            }
-        }
-        if (gone.Count == 0) return false;
+            if (items.RowOf(itemId) is not byte r || r is not (MainRow or ExpandedRow))
+                return ((byte)0, "", (List<uint>?)null, 0L);
+            var clicked = items.Items(r).FirstOrDefault(i => i.Id == itemId);
+            if (clicked is null || !IsFungibleCurrencyItem(clicked.Item) || !snap.ByHash.TryGetValue(clicked.Item.TypeHash, out var slot))
+                return ((byte)0, "", (List<uint>?)null, 0L);
 
-        AdjustCount(Game.PersonalStashOf(player), slot.Id, total);
+            var targets = moveAll
+                ? items.Items(r).Where(i => i.Item.TypeHash == clicked.Item.TypeHash && IsFungibleCurrencyItem(i.Item)).ToList()
+                : [clicked];
+
+            var removedIds = new List<uint>(targets.Count);
+            long sum = 0;
+            foreach (var t in targets)
+            {
+                if (items.Remove(r, t.Id) is { } removed)
+                {
+                    removedIds.Add(removed.Id);
+                    sum += Math.Max(1, (int)removed.Item.StackSize);
+                }
+            }
+            if (removedIds.Count == 0 || sum <= 0) return ((byte)0, "", (List<uint>?)null, 0L);
+            ApplyCountDeltasInTx(stash, new Dictionary<string, long>(1, StringComparer.OrdinalIgnoreCase) { [slot.Id] = sum });
+            return (r, slot.Name, removedIds, sum);
+        });
+        if (gone is null || gone.Count == 0) return false;
+
+        MarkStateChanged();
         await Program.Send(player,
             InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), items.NextRevision(row), gone, []),
-            $"expandedcurrencies: quick-stashed {total}x {slot.Name}").ConfigureAwait(false);
+            $"expandedcurrencies: quick-stashed {total}x {slotName}").ConfigureAwait(false);
 
         if (affinityNotify is var (tab, aff))
         {
             await Program.Send(player,
                 InstanceStash.EncodeAffinityMoveResult(true, tab, 0, aff, InstanceStash.Personal),
-                $"expandedcurrencies: affinity ack for {slot.Name}").ConfigureAwait(false);
+                $"expandedcurrencies: affinity ack for {slotName}").ConfigureAwait(false);
         }
 
         await PushCountsIfReadyAsync(player).ConfigureAwait(false);
@@ -613,35 +641,43 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
     async Task<(long Units, int Kinds, string Message)> DepositAllAsync(Player player)
     {
         if (!player.StashOpen) return (0, 0, "Open your stash first.");
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0) return (0, 0, "Cannot access stash right now.");
         var items = Game.ItemsOf(player);
-        EnsureCatalog(Game.ItemsFor(player));
+        var snap = EnsureCatalog(Game.ItemsFor(player));
+        var stash = Game.PersonalStashOf(player);
 
-        var deltas = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        long totalUnits = 0;
-        byte[] scanRows = [MainRow, ExpandedRow];
-        var changesByRow = new List<(byte Row, List<uint> Gone)>();
-
-        foreach (byte row in scanRows)
+        var (deltas, totalUnits, changesByRow) = Saves.Atomically(() =>
         {
-            var gone = new List<uint>();
-            foreach (var it in items.Items(row).ToList())
+            var d = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            long units = 0;
+            byte[] scanRows = [MainRow, ExpandedRow];
+            var rows = new List<(byte Row, List<uint> Gone)>();
+
+            foreach (byte row in scanRows)
             {
-                if (!TryGetSlot(player, it.Item, out var slot)) continue;
-                if (_keepNames.Contains(slot.Name)) continue;
-                if (items.Remove(row, it.Id) is not { } removed) continue;
-                long amt = Math.Max(1, (int)removed.Item.StackSize);
-                gone.Add(removed.Id);
-                deltas[slot.Id] = deltas.GetValueOrDefault(slot.Id) + amt;
-                totalUnits += amt;
+                var gone = new List<uint>();
+                foreach (var it in items.Items(row).ToList())
+                {
+                    if (!IsFungibleCurrencyItem(it.Item) || !snap.ByHash.TryGetValue(it.Item.TypeHash, out var slot)) continue;
+                    if (_keepNames.Contains(slot.Name)) continue;
+                    if (items.Remove(row, it.Id) is not { } removed) continue;
+                    long amt = Math.Max(1, (int)removed.Item.StackSize);
+                    gone.Add(removed.Id);
+                    d[slot.Id] = d.GetValueOrDefault(slot.Id) + amt;
+                    units += amt;
+                }
+                if (gone.Count > 0) rows.Add((row, gone));
             }
-            if (gone.Count > 0) changesByRow.Add((row, gone));
-        }
+
+            if (units > 0)
+                ApplyCountDeltasInTx(stash, d);
+            return (d, units, rows);
+        });
 
         if (totalUnits == 0)
             return (0, 0, "No expanded currencies in inventory.");
 
-        ApplyCountDeltas(Game.PersonalStashOf(player), deltas);
-
+        MarkStateChanged();
         foreach (var (row, gone) in changesByRow)
         {
             await Program.Send(player,
@@ -661,40 +697,49 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
             await NotifyPlayerAsync(player, "Open your stash first.", "warning").ConfigureAwait(false);
             return;
         }
-        EnsureCatalog(Game.ItemsFor(player));
-        if (!_byId.TryGetValue(metadataId, out var slot)) return;
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0) return;
+        var snap = EnsureCatalog(Game.ItemsFor(player));
+        if (!snap.ById.TryGetValue(metadataId, out var slot)) return;
         var items = Game.ItemsOf(player);
+        var stash = Game.PersonalStashOf(player);
 
-        byte[] scanRows = [MainRow, ExpandedRow];
-        var changesByRow = new List<(byte Row, List<uint> Gone)>();
-        long total = 0;
-
-        foreach (byte row in scanRows)
+        var (changesByRow, total) = Saves.Atomically(() =>
         {
-            var matches = items.Items(row)
-                .Where(i => i.Item.TypeHash == slot.TypeHash && IsFungibleCurrencyItem(i.Item))
-                .ToList();
-            if (matches.Count == 0) continue;
-            if (!allStacks) matches = [matches[0]];
-            var gone = new List<uint>(matches.Count);
-            foreach (var it in matches)
+            byte[] scanRows = [MainRow, ExpandedRow];
+            var rows = new List<(byte Row, List<uint> Gone)>();
+            long sum = 0;
+
+            foreach (byte row in scanRows)
             {
-                if (items.Remove(row, it.Id) is { } removed)
+                var matches = items.Items(row)
+                    .Where(i => i.Item.TypeHash == slot.TypeHash && IsFungibleCurrencyItem(i.Item))
+                    .ToList();
+                if (matches.Count == 0) continue;
+                if (!allStacks) matches = [matches[0]];
+                var gone = new List<uint>(matches.Count);
+                foreach (var it in matches)
                 {
-                    gone.Add(removed.Id);
-                    total += Math.Max(1, (int)removed.Item.StackSize);
+                    if (items.Remove(row, it.Id) is { } removed)
+                    {
+                        gone.Add(removed.Id);
+                        sum += Math.Max(1, (int)removed.Item.StackSize);
+                    }
+                }
+                if (gone.Count > 0)
+                {
+                    rows.Add((row, gone));
+                    if (!allStacks) break;
                 }
             }
-            if (gone.Count > 0)
-            {
-                changesByRow.Add((row, gone));
-                if (!allStacks) break;
-            }
-        }
+
+            if (sum > 0)
+                ApplyCountDeltasInTx(stash, new Dictionary<string, long>(1, StringComparer.OrdinalIgnoreCase) { [slot.Id] = sum });
+            return (rows, sum);
+        });
 
         if (total == 0) return;
 
-        AdjustCount(Game.PersonalStashOf(player), slot.Id, total);
+        MarkStateChanged();
         foreach (var (row, gone) in changesByRow)
         {
             await Program.Send(player,
@@ -708,61 +753,71 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
     async Task<(long Taken, string? Error)> TakeAsync(Player player, string metadataId, int requested)
     {
         if (!player.StashOpen) return (0, "Open your stash first.");
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0) return (0, "Cannot access stash right now.");
         var catalog = Game.ItemsFor(player);
         EnsureCatalog(catalog);
         if (catalog.Find(metadataId) is not { Supported: true } baseType)
             return (0, $"Unknown currency '{metadataId}'.");
 
         var stash = Game.PersonalStashOf(player);
-        var counts = ReadCounts(stash);
-        long have = counts.GetValueOrDefault(baseType.Id);
-        if (have <= 0) return (0, $"None stored for {baseType.Name}.");
-
+        var items = Game.ItemsOf(player);
         int maxPerStack = Math.Clamp(baseType.MaxStack > 0 ? baseType.MaxStack : 1, 1, ushort.MaxValue);
         int want = requested <= 0 ? Math.Min(maxPerStack, 20) : requested;
-        long toTake = Math.Min(have, Math.Min(want, maxPerStack));
-        if (toTake <= 0) return (0, null);
 
-        var items = Game.ItemsOf(player);
-        var addedList = new List<InventoryItem>();
-        var goneList = new List<uint>();
-        long placedTotal = 0;
-
-        if (maxPerStack > 1)
+        var (placedTotal, error, goneList, addedList) = Saves.Atomically(() =>
         {
-            foreach (var existing in items.Items(MainRow).ToList())
+            var counts = ReadCounts(stash);
+            long have = counts.GetValueOrDefault(baseType.Id);
+            if (have <= 0) return (0L, $"None stored for {baseType.Name}.", (List<uint>?)null, (List<InventoryItem>?)null);
+
+            long toTake = Math.Min(have, Math.Min(want, maxPerStack));
+            if (toTake <= 0) return (0L, (string?)null, (List<uint>?)null, (List<InventoryItem>?)null);
+
+            var added = new List<InventoryItem>();
+            var gone = new List<uint>();
+            long placed = 0;
+
+            if (maxPerStack > 1)
             {
-                if (placedTotal >= toTake) break;
-                if (existing.Item.TypeHash != baseType.Hash || !IsFungibleCurrencyItem(existing.Item)) continue;
-                int room = maxPerStack - existing.Item.StackSize;
-                if (room <= 0) continue;
-                int add = (int)Math.Min(room, toTake - placedTotal);
-                var updated = existing.Item with { StackSize = (ushort)(existing.Item.StackSize + add) };
-                if (items.Change(MainRow, existing.Id, _ => updated) is { } changed)
+                foreach (var existing in items.Items(MainRow).ToList())
                 {
-                    goneList.Add(existing.Id);
-                    addedList.Add(changed);
-                    placedTotal += add;
+                    if (placed >= toTake) break;
+                    if (existing.Item.TypeHash != baseType.Hash || !IsFungibleCurrencyItem(existing.Item)) continue;
+                    int room = maxPerStack - existing.Item.StackSize;
+                    if (room <= 0) continue;
+                    int add = (int)Math.Min(room, toTake - placed);
+                    var updated = existing.Item with { StackSize = (ushort)(existing.Item.StackSize + add) };
+                    if (items.Change(MainRow, existing.Id, _ => updated) is { } changed)
+                    {
+                        gone.Add(existing.Id);
+                        added.Add(changed);
+                        placed += add;
+                    }
                 }
             }
-        }
 
-        if (placedTotal < toTake)
-        {
-            int rem = (int)(toTake - placedTotal);
-            if (items.FreeCell(MainRow, baseType.Width, baseType.Height, Game.ShapeOf) is var (fx, fy))
+            if (placed < toTake)
             {
-                var created = ItemCatalog.Create(baseType) with { StackSize = (ushort)rem };
-                var added = items.Add(MainRow, fx, fy, created);
-                addedList.Add(added);
-                placedTotal += rem;
+                int rem = (int)(toTake - placed);
+                if (items.FreeCell(MainRow, baseType.Width, baseType.Height, Game.ShapeOf) is var (fx, fy))
+                {
+                    var created = ItemCatalog.Create(baseType) with { StackSize = (ushort)rem };
+                    added.Add(items.Add(MainRow, fx, fy, created));
+                    placed += rem;
+                }
             }
-        }
 
-        if (placedTotal <= 0)
-            return (0, "Your inventory is full.");
+            if (placed <= 0)
+                return (0L, "Your inventory is full.", (List<uint>?)null, (List<InventoryItem>?)null);
 
-        AdjustCount(stash, baseType.Id, -placedTotal);
+            ApplyCountDeltasInTx(stash, new Dictionary<string, long>(1, StringComparer.OrdinalIgnoreCase) { [baseType.Id] = -placed }, rejectUnderflow: true);
+            return (placed, (string?)null, gone, added);
+        });
+
+        if (error is not null || placedTotal <= 0 || goneList is null || addedList is null)
+            return (0, error);
+
+        MarkStateChanged();
         await Program.Send(player,
             InstanceItems.InventoryChange(PlayerInventories.InventoryId(MainRow), items.NextRevision(MainRow), goneList, addedList),
             $"expandedcurrencies: withdrew {placedTotal}x {baseType.Name}").ConfigureAwait(false);
@@ -819,12 +874,12 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         if (player.Closed || player.LeavingArea) return;
 
         var catalog = Game.ItemsFor(player);
-        EnsureCatalog(catalog);
+        var snap = EnsureCatalog(catalog);
 
-        int ver = _catalogVersion;
+        int ver = snap.CatalogVersion;
         if (clientCatalogVersion != ver)
         {
-            var metas = _slotMetas;
+            var metas = snap.SlotMetas;
             int totalChunks = Math.Max(1, (metas.Count + CatalogChunkSize - 1) / CatalogChunkSize);
             for (int c = 0; c < totalChunks; c++)
             {
@@ -847,7 +902,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
     async Task SendCountsAsync(IClientChannel channel, ItemCatalog catalog)
     {
         Player player = channel.Player;
-        EnsureCatalog(catalog);
+        var snap = EnsureCatalog(catalog);
         var counts = ReadCounts(Game.PersonalStashOf(player));
 
         int storedKinds = 0;
@@ -859,7 +914,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
             if (count <= 0) continue;
             storedKinds++;
             totalUnits += count;
-            if (!_byId.ContainsKey(id) && catalog.Find(id) is { Supported: true } bt)
+            if (!snap.ById.ContainsKey(id) && catalog.Find(id) is { Supported: true } bt)
             {
                 extraSlots ??= [];
                 extraSlots.Add(new ExpandedSlotMeta(id, bt.Name, "Stored", "saved", "", "", Math.Max(1, (int)bt.MaxStack)));
@@ -867,7 +922,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         }
 
         long rev = Interlocked.Read(ref _stateVersion);
-        await _bridge.SendCountsUpdateAsync(channel, rev, _catalogVersion, storedKinds, totalUnits, counts, extraSlots).ConfigureAwait(false);
+        await _bridge.SendCountsUpdateAsync(channel, rev, snap.CatalogVersion, storedKinds, totalUnits, counts, extraSlots).ConfigureAwait(false);
     }
 
     async Task NotifyPlayerAsync(Player player, string message, string severity = "info")
@@ -884,7 +939,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
     {
         var tell = Program.PlayerOf(player);
         var catalog = Game.ItemsFor(player);
-        EnsureCatalog(catalog);
+        var snap = EnsureCatalog(catalog);
 
         string sub = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
         switch (sub)
@@ -898,7 +953,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
                 {
                     if (v > 0) { kinds++; units += v; }
                 }
-                await tell.Tell($"Expanded Currencies: {kinds} / {_slots.Count} kinds stored ({units:N0} total). Commands: /ec deposit | /ec list [filter] | /ec take <name> [count|stack] | /ec catalog [filter]").ConfigureAwait(false);
+                await tell.Tell($"Expanded Currencies: {kinds} / {snap.Slots.Count} kinds stored ({units:N0} total). Commands: /ec deposit | /ec list [filter] | /ec take <name> [count|stack] | /ec catalog [filter]").ConfigureAwait(false);
                 break;
             }
 
@@ -917,7 +972,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
                 foreach (var (id, count) in counts.OrderByDescending(kv => kv.Value))
                 {
                     if (count <= 0) continue;
-                    string name = _byId.TryGetValue(id, out var s) ? s.Name : (catalog.Find(id)?.Name ?? id);
+                    string name = snap.ById.TryGetValue(id, out var s) ? s.Name : (catalog.Find(id)?.Name ?? id);
                     string cat = s?.Category ?? "Stored";
                     if (!string.IsNullOrEmpty(filter)
                         && !name.Contains(filter, StringComparison.OrdinalIgnoreCase)
@@ -944,7 +999,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
             case "catalog":
             {
                 string filter = args.Length > 1 ? string.Join(' ', args.Skip(1)) : "";
-                var matches = _slots
+                var matches = snap.Slots
                     .Where(s => string.IsNullOrEmpty(filter)
                         || s.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
                         || s.Category.Contains(filter, StringComparison.OrdinalIgnoreCase))
@@ -955,7 +1010,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
                     await tell.Tell($"Expanded Currencies: no catalog entries match '{filter}'.").ConfigureAwait(false);
                     break;
                 }
-                await tell.Tell($"Expanded Currencies catalog ({matches.Count} shown of {_slots.Count}):").ConfigureAwait(false);
+                await tell.Tell($"Expanded Currencies catalog ({matches.Count} shown of {snap.Slots.Count}):").ConfigureAwait(false);
                 foreach (var s in matches)
                     await tell.Tell($"  {s.Name} [{s.Category}]").ConfigureAwait(false);
                 break;
@@ -986,7 +1041,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
                 }
                 string query = string.Join(' ', args[1..nameEnd]).Trim();
                 var counts = ReadCounts(Game.PersonalStashOf(player));
-                string? targetId = ResolveStoredId(query, counts, catalog);
+                string? targetId = ResolveStoredId(query, counts, catalog, snap);
                 if (targetId is null)
                 {
                     await tell.Tell($"Expanded Currencies: no stored currency matches '{query}'.").ConfigureAwait(false);
@@ -997,7 +1052,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
                     await tell.Tell($"Expanded Currencies: {err}").ConfigureAwait(false);
                 else
                 {
-                    string name = _byId.TryGetValue(targetId, out var s) ? s.Name : (catalog.Find(targetId)?.Name ?? targetId);
+                    string name = snap.ById.TryGetValue(targetId, out var s) ? s.Name : (catalog.Find(targetId)?.Name ?? targetId);
                     await tell.Tell($"Expanded Currencies: withdrew {taken}x {name}.").ConfigureAwait(false);
                 }
                 break;
@@ -1009,7 +1064,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         }
     }
 
-    string? ResolveStoredId(string query, Dictionary<string, long> counts, ItemCatalog catalog)
+    static string? ResolveStoredId(string query, Dictionary<string, long> counts, ItemCatalog catalog, CatalogSnapshot snap)
     {
         if (string.IsNullOrWhiteSpace(query)) return null;
         if (counts.TryGetValue(query, out long direct) && direct > 0) return query;
@@ -1018,7 +1073,7 @@ public sealed class ExpandedCurrenciesMod : IMod, IDisposable
         foreach (var (id, count) in counts)
         {
             if (count <= 0) continue;
-            string name = _byId.TryGetValue(id, out var s) ? s.Name : (catalog.Find(id)?.Name ?? id);
+            string name = snap.ById.TryGetValue(id, out var s) ? s.Name : (catalog.Find(id)?.Name ?? id);
             if (name.Equals(query, StringComparison.OrdinalIgnoreCase)) return id;
             if (partial is null && (name.Contains(query, StringComparison.OrdinalIgnoreCase) || id.Contains(query, StringComparison.OrdinalIgnoreCase)))
                 partial = id;

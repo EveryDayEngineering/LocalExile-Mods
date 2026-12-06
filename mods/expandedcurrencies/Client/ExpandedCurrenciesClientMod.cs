@@ -6,7 +6,7 @@ using LocalExile.Client.Sdk.Engine;
 namespace LocalExile.Mods.ExpandedCurrencies.Client;
 
 /// <summary>
-/// LECE native client half of <c>expandedcurrencies</c> targeting <c>LocalExile.Client.Sdk</c> (<c>&gt;=1.3.0 &lt;2.0.0</c>).
+/// LECE native client half of <c>expandedcurrencies</c> targeting <c>LocalExile.Client.Sdk</c> (<c>&gt;=1.2.3 &lt;2.0.0</c>).
 /// Mounts an <c>Expanded</c> button in the Currency Stash tab and renders a fast, zero-hover-overhead pop-out panel
 /// with real <c>.dds</c> orb icons, search/category/held filters, pixel-exact hit-testing, and push-driven sync over
 /// LECE <c>HostRuleset</c> (<c>0xA0</c>).
@@ -70,6 +70,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     // Currency-tab "Expanded" button state
     IUiWindow? _btnWindow;
     IButton? _btnFace;
+    IDisposable? _btnFileReg;
     nint _btnParentHandle;
     float _btnSetX = float.NaN;
     float _btnSetY = float.NaN;
@@ -79,6 +80,8 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     // Pop-out Expanded Currencies panel state (static outer shell + dynamic 40-slot grid child)
     IUiWindow? _panelWindow;
     IUiWindow? _gridWindow;
+    IDisposable? _panelFileReg;
+    IDisposable? _gridFileReg;
     IUiControl? _gridHost;
     IUiControl? _searchBoxControl;
     ILabel? _searchLabel;
@@ -137,7 +140,6 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         IGameServices game = context.Game;
 
         _btnUiTemplate = BuildButtonTemplate("Expanded", BtnW, BtnH);
-        context.TrackDisposable(game.Files.RegisterVirtualTextFile(ButtonUiPath, _btnUiTemplate, priority: 50));
 
         context.TrackDisposable(game.Input.Keybinds.Register(
             "expandedcurrencies.toggle",
@@ -195,7 +197,15 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _btnWindow = null;
         _btnFace = null;
         _btnParentHandle = 0;
+        ReplaceReg(ref _btnFileReg, null);
         _ctx = null;
+    }
+
+    static void ReplaceReg(ref IDisposable? slot, IDisposable? next)
+    {
+        var old = slot;
+        slot = next;
+        try { old?.Dispose(); } catch (Exception) { }
     }
 
     void TogglePanel()
@@ -245,14 +255,14 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _dirty = true;
     }
 
-    void RequestSync(bool forceCatalog)
+    void RequestSync(bool forceCatalog, int? targetCatalogVersion = null)
     {
         if (_unloading || _ctx is null) return;
         int ver;
         lock (_dataLock)
         {
             ver = forceCatalog ? 0 : _catalogVersion;
-            if (forceCatalog) _requestedCatalogVersion = -1;
+            _requestedCatalogVersion = targetCatalogVersion ?? (forceCatalog ? -1 : _requestedCatalogVersion);
         }
         SendAction(new ExpandedActionRequest("sync", CatalogVersion: ver));
     }
@@ -331,7 +341,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         }
 
         if (needCatalog)
-            RequestSync(forceCatalog: true);
+            RequestSync(forceCatalog: true, targetCatalogVersion: update.CatalogVersion);
 
         _renderDirty = true;
         _dirty = true;
@@ -407,6 +417,8 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     {
         _panelWindow = null;
         _gridWindow = null;
+        ReplaceReg(ref _gridFileReg, null);
+        ReplaceReg(ref _panelFileReg, null);
         _gridHost = null;
         _searchBoxControl = null;
         _searchLabel = null;
@@ -448,6 +460,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _cellRectsValid = false;
         _hoverCell = -1;
         try { old?.Close(); } catch (Exception) { }
+        ReplaceReg(ref _gridFileReg, null);
     }
 
     void ClosePanel()
@@ -580,6 +593,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             _btnWindow = null;
             _btnFace = null;
             _btnParentHandle = 0;
+            ReplaceReg(ref _btnFileReg, null);
             _btnSetX = _btnSetY = float.NaN;
         }
 
@@ -589,7 +603,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             try
             {
                 int seq = ++_panelSeq;
-                string fresh = FreshPanel(ButtonUiPath, _btnUiTemplate, seq);
+                string fresh = FreshPanel(ButtonUiPath, _btnUiTemplate, seq, ref _btnFileReg);
                 _btnWindow = _ctx!.Game.Ui.CreateWindowInto(stashPanel, fresh, $"ec_btn_p{seq}");
                 _btnWindow.Visible = false;
                 _btnFace = _btnWindow.Find<IButton>("btn");
@@ -598,6 +612,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
                     try { _btnWindow.Close(); } catch (Exception) { }
                     _btnWindow = null;
                     _btnFace = null;
+                    ReplaceReg(ref _btnFileReg, null);
                     MarkUiFailed("could not attach Expanded button to Stash panel");
                     return;
                 }
@@ -611,6 +626,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
                 _btnWindow = null;
                 _btnFace = null;
                 _btnParentHandle = 0;
+                ReplaceReg(ref _btnFileReg, null);
                 MarkUiFailed($"Expanded button failed: {e.Message}");
                 return;
             }
@@ -1022,14 +1038,10 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             }
         }
 
-        // 2. Quick-deposit from inventory: Shift+RMB (anytime stash is open) or Shift+LMB (when panel is open).
+        // 2. Quick-deposit from inventory: Shift+RMB while stash is open (leaves Shift+LMB native stack-splitting intact).
         if (e.Kind != InputEventKind.Down || e.IsTextInputFocused) return;
         bool shiftOnly = (e.Modifiers & (KeyModifiers.Shift | KeyModifiers.Control | KeyModifiers.Alt)) == KeyModifiers.Shift;
-        if (!shiftOnly) return;
-
-        bool isRight = e.Button == MouseButton.Right;
-        bool isLeft = e.Button == MouseButton.Left && _showPanel;
-        if (!isRight && !isLeft) return;
+        if (!shiftOnly || e.Button != MouseButton.Right) return;
 
         var ctx = _ctx;
         var known = _knownIds;
@@ -1046,7 +1058,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             if (string.IsNullOrEmpty(hovered.MetadataPath) || !known.Contains(hovered.MetadataPath)) return;
 
             e.Handled = true;
-            SendAction(new ExpandedActionRequest("item", ItemId: hovered.ItemId, All: isRight));
+            SendAction(new ExpandedActionRequest("item", ItemId: hovered.ItemId, All: true));
         }
         catch (Exception) { }
     }
@@ -1140,12 +1152,13 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             """;
     }
 
-    string FreshPanel(string virtualPath, string text, int seq)
+    string FreshPanel(string virtualPath, string text, int seq, ref IDisposable? regSlot)
     {
         string seqText = seq.ToString(CultureInfo.InvariantCulture);
         string body = text.Replace("__SEQ__", seqText, StringComparison.Ordinal);
         string path = virtualPath.Replace(".ui", $"_{seqText}.ui", StringComparison.OrdinalIgnoreCase);
-        _ctx!.Game.Files.RegisterVirtualTextFile(path, body, priority: 60);
+        var reg = _ctx!.Game.Files.RegisterVirtualTextFile(path, body, priority: 60);
+        ReplaceReg(ref regSlot, reg);
         return path;
     }
 
@@ -1443,10 +1456,11 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         try
         {
             int seq = ++_panelSeq;
-            var w = _ctx.Game.Ui.CreateWindowInto(hud, FreshPanel(virtualPath, text, seq), $"{windowIdPrefix}_p{seq}");
+            var w = _ctx.Game.Ui.CreateWindowInto(hud, FreshPanel(virtualPath, text, seq, ref _panelFileReg), $"{windowIdPrefix}_p{seq}");
             if (w.NativeHandle == 0)
             {
                 try { w.Close(); } catch (Exception) { }
+                ReplaceReg(ref _panelFileReg, null);
                 MarkUiFailed($"the game did not create {windowIdPrefix}");
                 return null;
             }
@@ -1455,6 +1469,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         }
         catch (Exception e)
         {
+            ReplaceReg(ref _panelFileReg, null);
             MarkUiFailed($"{windowIdPrefix} failed: {e.Message}");
             return null;
         }
@@ -1576,10 +1591,11 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         try
         {
             int seq = ++_panelSeq;
-            var w = _ctx.Game.Ui.CreateWindowInto(_gridHost, FreshPanel(GridUiPath, gridUi, seq), $"ec_grid_p{seq}");
+            var w = _ctx.Game.Ui.CreateWindowInto(_gridHost, FreshPanel(GridUiPath, gridUi, seq, ref _gridFileReg), $"ec_grid_p{seq}");
             if (w.NativeHandle == 0)
             {
                 try { w.Close(); } catch (Exception) { }
+                ReplaceReg(ref _gridFileReg, null);
                 MarkUiFailed("the game did not create ec_grid");
                 return false;
             }
@@ -1597,6 +1613,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
                 {
                     _gridWindow = null;
                     _layoutSig = "";
+                    ReplaceReg(ref _gridFileReg, null);
                 }
             };
 

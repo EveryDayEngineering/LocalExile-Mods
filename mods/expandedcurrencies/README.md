@@ -50,4 +50,4 @@ Any server mod can register custom currencies (regardless of load order) via `Ap
 ## Compatibility
 
 - LocalExile `0.7.1-beta` and later
-- Optional LECE client SDK `>=1.3.0 <2.0.0` (PoE `3.29.3d` / `3.29.3c`)
+- Optional LECE client SDK `>=1.2.3 <2.0.0` (PoE `3.29.3d` / `3.29.3c`)
