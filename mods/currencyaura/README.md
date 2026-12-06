@@ -52,4 +52,5 @@ Editable in Waypoint's Mods panel, or in `data/mods/currencyaura.json`:
 
 ## LocalExile versions
 
-0.6.0-beta, 0.6.1-beta, 0.7.0-beta, 0.7.1-beta and 0.7.2-beta.
+The LocalExile release after 0.7.2-beta: version 1.2.0 uses the party loot allocation (`InstanceGround.AllocatedToOther`)
+merged into LocalExile after 0.7.2-beta. Version 1.0.2 works with 0.6.0-beta to 0.7.1-beta.
