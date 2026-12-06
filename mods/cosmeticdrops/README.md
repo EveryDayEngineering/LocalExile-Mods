@@ -22,10 +22,20 @@ Turns PoE's **6,520 microtransactions and 93 hideouts** into target-farmable pro
 | `/cosmetics source <id>` | Show unlocked vs missing cosmetics for a specific source |
 | `/cosmetics missing [source]` | Show what you are still missing in your current map's tileset (or a named source) |
 | `/cosmetics owned [filter]` | Search cosmetics you have already unlocked |
-| `/cosmetics give <name\|all>` | *(Test)* Unlock a cosmetic/hideout by name (or `all`) |
-| `/cosmetics roll [n]` | *(Test)* Perform `n` random price-weighted cosmetic unlocks (1–20) |
+| `/cosmetics give <name\|all>` | *(Test)* Unlock a cosmetic/hideout by name, or `all` *(alias: `/cosmetics unlock`)* |
+| `/cosmetics roll [n]` | *(Test)* Perform `n` random price-weighted cosmetic unlocks, 1–20 *(alias: `/cosmetics cache [n]`)* |
 | `/cosmetics lock <name\|all>` | *(Test)* Re-lock a cosmetic/hideout (or `all`) |
 
 ## Settings
 
 All modes (`hybrid`, `target`, `box`), drop chances, per-source multipliers, custom source moves, copy counts, and notification toggles are configurable in Waypoint's Mods panel (`settings.json`).
+
+## Features Not Included / Disabled in Official LocalExile Version
+
+Compared to the EX-citing Build variant, features requiring custom ContentPatches or EX-citing-only integrations are **disabled / not included** in this official LocalExile release:
+
+- **Physical Sealed Cosmetic & Cosmetic Cache Drop Items** (`target.sealedItem`, `target.sealedNote`, `/cosmetics sealed <name>`, custom item icons/ContentPatch) — *Disabled / not included (cosmetics unlock directly on kill or strongbox open instead; `/cosmetics roll [n]` replaces Cache drops)*
+- **Challenge Reward Artwork Popups & Challenge Complete Banners** (`content/cosmeticnotices.json`, `notices.rewardToast`, `notices.banner`) — *Disabled / not included (uses chat + the game's native new-cosmetic notice)*
+- **QoL Overlay Toasts & Custom Unlock Chime** (`unlock.wav`, `notices.overlay`, `notices.sound`) — *Disabled / not included*
+- **Body Auras Integration** — *Not included (EX-citing Build only)*
+- **Lighter Default Copy Counts:** Defaults to `1` copy per unlocked cosmetic (`2` for pets/weapon effects, `5` for invisible effects, `1–5` per hideout decoration drop stacking up to `127`, `1` for non-stackable cosmetics) instead of `2` / `100` defaults on EX-citing — all configurable up to `127` in settings.

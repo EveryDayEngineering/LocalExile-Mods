@@ -64,7 +64,7 @@
           "min": 0,
           "max": 1000000000,
           "label": "Strongboxes: 1 in",
-          "description": "Private build. Strongbox cosmetics, else the tileset's."
+          "description": "Strongbox cosmetics, else the tileset's."
         },
         "leagueMonsters": {
           "type": "number",
