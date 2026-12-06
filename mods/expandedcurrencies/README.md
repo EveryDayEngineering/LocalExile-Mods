@@ -51,3 +51,8 @@ Any server mod can register custom currencies (regardless of load order) via `Ap
 
 - LocalExile `0.7.1-beta` and later
 - Optional LECE client SDK `>=1.2.3 <2.0.0` (PoE `3.29.3d` / `3.29.3c`)
+
+## Differences in Official Standalone Version (`1.0.1`)
+
+- Inventory Deposit All integration (`localexile.expandedcurrencies.tryDeposit`) is included.
+- The direct ground-item auto-stash hook (`localexile.expandedcurrencies.tryDepositItem`, used by EXile QoL auto-stash on `1.0.3`) is **not included** in this standalone official release (ground drops can still be deposited from inventory via `Ctrl+Click`, Deposit All, or `/ec deposit`).
