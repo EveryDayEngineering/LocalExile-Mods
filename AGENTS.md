@@ -14,10 +14,10 @@ with another mod in this repository are allowed. What goes where:
 - **The current game is never a mod.** A GGG-like server needs zero mods; what GGG's servers do in the game version
   LocalExile targets is a module in LocalExile (`Modules/Core/`).
 - **What is not the current game is a mod here:** a past league, an event's rules, or custom gameplay/QoL content.
-- **Standalone utilities/editors are Waypoint tools, not mods.** External tools that spawn helper processes, extract
-  client files at runtime, or act as standalone editors belong in [Waypoint](https://github.com/LocalExile/Waypoint),
-  not here. Niche dev/item-spawning scripts already covered by `gm-commands` or Waypoint's Item Crafter do not belong
-  as separate official mods.
+- **Standalone utilities/editors and web UIs are Waypoint tools, not mods.** External tools that spawn helper processes,
+  extract client files at runtime, act as standalone editors, or host browser-based control panels belong in
+  [Waypoint](https://github.com/LocalExile/Waypoint), not here. Niche dev/item-spawning scripts already covered by
+  `gm-commands` or Waypoint's Item Crafter do not belong as separate official mods.
 - **A mod asks LocalExile only for general hooks — never hack around missing APIs.** A mod uses only what LocalExile,
   [LocalExile-ClientExtender (LECE)](https://github.com/LocalExile/LocalExile-ClientExtender), and Waypoint officially
   expose. When a mod needs the server or client host to hand it something new, open a pull request in `LocalExile` (or
@@ -25,8 +25,13 @@ with another mod in this repository are allowed. What goes where:
   - **No reflection hacks or runtime patching:** never use `Lib.Harmony` / IL detouring, never read or mutate private
     server/module/mod internals via reflection, never alter running executables or process memory, and never add
     external hooks, standalone overlays, or custom out-of-band bridges outside LECE/LocalExile/Waypoint.
+  - **No embedded web servers or listening sockets:** mods must not host local HTTP/TCP/WebSocket/MCP servers
+    (`HttpListener`, `TcpListener`, etc.) or serve browser UIs from inside Gateway. Outbound `HttpClient` requests to
+    public APIs (such as fetching market data) are allowed when bounded and cleanly cancelled on unload.
   - **No process spawning or runtime external scripts:** mods must never spawn external processes (`Process.Start`,
-    `node`, `powershell`, `python`, etc.) or require Python scripts at runtime.
+    `node`, `powershell`, `python`, etc.) or require Python/Node scripts at runtime.
+  - **Cross-platform (Windows and Linux):** do not rely on Windows-only P/Invoke (such as `user32.dll` / `kernel32.dll`)
+    where managed .NET or LocalExile/LECE APIs exist; Linux players run LocalExile and the client too.
 
 ## A mod
 
@@ -53,8 +58,6 @@ mods/<id>/
     other's folder or assemblies (`GameServer.*` vs `LocalExile.Client.Sdk`).
   - Shared code (such as message contracts) and other mod-related files (`mod.json`, `settings.json`, `README.md`,
     `icon.png`, custom textures/audio/metadata, `Leagues/`, `sql/`) stay in the root of `mods/<id>/`.
-  - *(Note: older existing mods on `main` are being migrated into `Server/`; all new and updated mods in pull requests
-    must use `mods/<id>/Server/`.)*
 - **50 MB folder size limit:** No single `mods/<id>/` folder may exceed **50 MB** (checked by CI).
 - **English is mandatory:** All official mods must support English across their UI, chat commands/replies, settings,
   and `README.md`. Supporting additional languages is optional.

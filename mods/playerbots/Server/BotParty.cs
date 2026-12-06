@@ -55,7 +55,6 @@ sealed partial class BotDirector
             if (bot.Body is not null && !ReferenceEquals(bot.Body.Instance, leader.Instance)) StopBody(bot);
             (bot.Leader, bot.Party, bot.Phase) = (leader, party, BotPhase.Following);
             (bot.LeaderName, bot.LeaderGoneSince) = (Program.CharacterName(leader), null);
-            bot.ControlEpoch = Guid.NewGuid();
             bot.Doing = $"в группе с {Program.CharacterName(player)}";
             _log.Write(bot.Account, bot.Name, $"принял приглашение в группу от {Program.CharacterName(player)}: идёт следом");
         }
@@ -67,7 +66,6 @@ sealed partial class BotDirector
     void Depart(Bot bot, string why)
     {
         if (bot.Body is { } current) BotPlay.ClearControlledIntent(current);
-        bot.Control = null;
         bot.Phase = BotPhase.Departing;
         bot.WalkOrderedTo = null;
         bot.Doing = $"{why}: уходит к ближайшему выходу";
@@ -136,7 +134,6 @@ sealed partial class BotDirector
             else if (PartyRoster.Leader(bot.Party) is { } current && !ReferenceEquals(current, bot.Leader))
             {
                 StopBody(bot);
-                bot.Control = null;
                 (bot.Leader, bot.LeaderName, bot.LeaderGoneSince) = (current, Program.CharacterName(current), null);
             }
         }
@@ -180,7 +177,6 @@ sealed partial class BotDirector
     // Back to its quests (from where it left them), out of the party.
     void Unparty(Bot bot, DateTime now, string why)
     {
-        bot.Control = null;
         StopBody(bot);
         _log.Write(bot.Account, bot.Name, $"покинул группу ({why}): продолжает квесты");
         uint party = bot.Party;
