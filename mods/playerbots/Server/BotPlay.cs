@@ -38,7 +38,15 @@ public static partial class BotPlay
         // Broadcast 0x02bb create peer player + TownStance + equipment to humans already past their first frame
         // (humans still on their first frame receive this bot via their own JoinArea from PublishPlayerPose above).
         if (player.Frames.Running && player.Instance.PlayersExcept(player.Id).Any(p => p.HasClient && !p.Frames.WaitingFirstFrame(p)))
-            Program.Joining?.Invoke(player);
+        {
+            try { Program.Joining?.Invoke(player); }
+            finally
+            {
+                // The bot has no client frame to receive its private replay. Pending peer creates
+                // for multiple bots would otherwise hold back those players' Lockstep moves.
+                player.Area.Delta.RemoveViewer(player);
+            }
+        }
         EnsurePlayerUpdates(player);
     }
 
