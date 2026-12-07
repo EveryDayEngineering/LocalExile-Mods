@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "settings": {
+    "allowGmActions": {
+      "type": "bool",
+      "default": true,
+      "label": "Allow console and help commands",
+      "description": "Lets the overlay Console and Help tabs run server slash commands on the player's connection.",
+      "applies": "now"
+    },
+    "allowWorldTravel": {
+      "type": "bool",
+      "default": true,
+      "label": "Allow world travel and quest actions",
+      "description": "Lets the World / Travel tab jump to areas, grant waypoints, toggle quest flags, and trigger Save now.",
+      "applies": "now"
+    },
+    "allowCharacterEdits": {
+      "type": "bool",
+      "default": true,
+      "label": "Allow character edits",
+      "description": "Lets the Character tab change level, add gold, adjust passive refund points, and refresh stats.",
+      "applies": "now"
+    },
+    "allowMinimapTeleport": {
+      "type": "bool",
+      "default": true,
+      "label": "Allow minimap teleport",
+      "description": "Lets right-clicking the authoritative walkable minimap teleport the player inside the current area.",
+      "applies": "now"
+    },
+    "allowPacketCounters": {
+      "type": "bool",
+      "default": true,
+      "label": "Collect packet opcode counters",
+      "description": "Counts outgoing server-to-client opcodes while at least one overlay client is connected.",
+      "applies": "now"
+    },
+    "syncIntervalMs": {
+      "type": "integer",
+      "default": 200,
+      "min": 50,
+      "max": 5000,
+      "step": 50,
+      "unit": "ms",
+      "label": "Sync tick interval",
+      "description": "How often the server sends authoritative position and character sync ticks to connected overlay clients.",
+      "applies": "now"
+    },
+    "allowedAccounts": {
+      "type": "text",
+      "default": "",
+      "label": "Allowed accounts (optional CSV)",
+      "description": "Comma-separated account names allowed to run privileged overlay actions. Leave blank to allow every account on a solo local server.",
+      "applies": "now"
+    }
+  }
+}

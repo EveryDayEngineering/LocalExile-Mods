@@ -1,0 +1,44 @@
+{
+  "id": "overlay",
+  "name": "In-Game Overlay",
+  "description": "Dear ImGui and ImPlot in-game overlay and shared Mod-Tab Hub powered by LECE 1.5.0+ (DX12 and Vulkan). Includes live Status, Player, Entities, Mod Tabs, Console, Help command forms, World/Travel, Character tools, interactive server walkable Minimap with right-click teleport, Sync drift and Timing charts, Packet counters, Capture Checklist with click-through HUD strip, Log, and Settings. Insert toggles; /overlay prints a chat summary without LECE.",
+  "author": "evrydayjunglist",
+  "version": "1.0.0",
+  "compatibleClientVersions": [
+    "0.7.3-beta"
+  ],
+  "tags": [
+    "UI",
+    "Developer",
+    "Quality of Life",
+    "Statistics"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ],
+  "leagues": "all",
+  "enabled": true,
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.5.0 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "overlay.Client.dll",
+    "overlays": [],
+    "replaces": [],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [],
+    "serverHalf": {
+      "id": "overlay",
+      "minVersion": "1.0.0",
+      "supportsGracefulFallback": true,
+      "channelName": "overlay"
+    }
+  }
+}
