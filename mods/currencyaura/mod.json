@@ -5,7 +5,7 @@
   "author": "EveryDayEngineering",
   "version": "1.2.0",
   "compatibleClientVersions": [
-    "0.7.2-beta"
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": ["Game"],
