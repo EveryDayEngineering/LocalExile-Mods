@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "settings": {
+    "quickStash": {
+      "type": "bool",
+      "default": true,
+      "label": "Quick-stash routing",
+      "description": "Route Ctrl+Click and Ctrl+Shift+Click of registered currencies in your personal stash straight into Expanded Currencies."
+    },
+    "keep": {
+      "type": "list",
+      "default": [],
+      "item": {
+        "type": "text",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "label": "Keep in inventory",
+      "description": "Currency display names left in your inventory during Expanded Currencies Deposit All."
+    }
+  }
+}
