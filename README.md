@@ -65,6 +65,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [lootweights](mods/lootweights/) | Tune drop quantity, rarity, gold, maps, item kinds, map cards and scarabs, and single currencies, cards and scarabs. |
 | [mapdrop](mods/mapdrop/) | Adds configurable bonus map drops in Atlas maps and optionally in the late campaign. |
 | [mercenaries326](mods/mercenaries326/) | Brings 3.26 Mercenaries of Trarthus to every class: permanent mercenaries, all unique slots including body armour, optional all-zone spawning from Mud Flats, and Luminary bonuses that are on by default and can each be turned off. |
+| [namesmith](mods/namesmith/) | Gives rare drops and rare monsters rich thematic generated names (customizable in names.json) and lets you custom-name any item on your cursor with /rename. |
 | [nessadevelopmenttabs](mods/nessadevelopmenttabs/) | Nessa sells Awakened Gems, Exceptional Gems, Maps, Originator Maps and Unique Maps in the leagues that list this mod (a league's mod) |
 | [petloot](mods/petloot/) | Worn pets collect selected currency with per-character filters and an immediate pause switch. |
 | [phreciaascendancies](mods/phreciaascendancies/) | Legacy of Phrecia's alternate ascendancy classes and the Phrecia league, which also needs the idols mod (a league's mod) |
