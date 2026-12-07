@@ -11,7 +11,12 @@ public sealed partial class OverlayClientMod
     // ── Minimap state ──
     OverlayTextureHandle _minimapTex;
     ushort _minimapAreaHash;
+    uint _minimapAreaSeed;
     ushort _minimapRequestedHash;
+    uint _minimapRequestedSeed;
+    ushort _minimapChunkHash;
+    uint _minimapChunkSeed;
+    int _minimapChunkCount;
     string _minimapAreaId = "";
     int _minimapGridW;
     int _minimapGridH;
@@ -56,7 +61,7 @@ public sealed partial class OverlayClientMod
     HashSet<ushort>? _packetHideSet;
     ushort _editingOpcode;
     string _editingNote = "";
-    bool _editingNoteForce;
+    PendingFrameFlag _editingNoteForce;
     readonly Dictionary<ushort, string> _packetNotes = [];
 
     // ── Capture checklist ──
@@ -81,7 +86,7 @@ public sealed partial class OverlayClientMod
     ChecklistDoc? _activeChecklist;
     int _activeStepIdx;
     string _stepNoteInput = "";
-    bool _stepNoteForce;
+    PendingFrameFlag _stepNoteForce;
     int _capturingHotkeySlot; // 0=none, 1=prev, 2=next, 3=pass, 4=fail
 
     // Cached HUD strip strings (zero per-frame allocs while hidden)
@@ -100,7 +105,9 @@ public sealed partial class OverlayClientMod
     {
         if (_ctx is not { } ctx || _hello is null) return;
         _minimapRequestedHash = _lastSync?.AreaHash ?? ctx.Game.Lifecycle.CurrentArea?.Hash16 ?? 0;
+        _minimapRequestedSeed = _lastSync?.AreaSeed ?? ctx.Game.Lifecycle.CurrentArea?.AreaSeed ?? 0;
         _minimapChunks.Clear();
+        _minimapChunkCount = 0;
         ctx.Net.Send(new OverlayMinimapReq(_minimapRequestedHash), OverlayProtocol.MinimapReqType);
     }
 
@@ -111,18 +118,29 @@ public sealed partial class OverlayClientMod
         if (chunk.ChunkIndex == 0)
         {
             _minimapChunks.Clear();
+            _minimapChunkHash = chunk.AreaHash;
+            _minimapChunkSeed = chunk.AreaSeed;
+            _minimapChunkCount = chunk.ChunkCount;
             _minimapMarkers = chunk.Markers;
         }
+        else if (_minimapChunkCount == 0
+            || chunk.AreaHash != _minimapChunkHash
+            || chunk.AreaSeed != _minimapChunkSeed
+            || chunk.ChunkCount != _minimapChunkCount)
+        {
+            return;
+        }
         _minimapChunks[chunk.ChunkIndex] = chunk.DataBase64;
-        if (_minimapChunks.Count < chunk.ChunkCount) return;
+        if (_minimapChunks.Count < _minimapChunkCount) return;
 
         var sb = new StringBuilder();
-        for (int i = 0; i < chunk.ChunkCount; i++)
+        for (int i = 0; i < _minimapChunkCount; i++)
         {
             if (_minimapChunks.TryGetValue(i, out string? part))
                 sb.Append(part);
         }
         _minimapChunks.Clear();
+        _minimapChunkCount = 0;
 
         if (chunk.HasWalkable && (chunk.GridW is <= 0 or > 2048 || chunk.GridH is <= 0 or > 2048))
         {
@@ -131,6 +149,7 @@ public sealed partial class OverlayClientMod
         }
 
         _minimapAreaHash = chunk.AreaHash;
+        _minimapAreaSeed = chunk.AreaSeed;
         _minimapAreaId = chunk.AreaId;
         _minimapGridW = Math.Clamp(chunk.GridW, 0, 2048);
         _minimapGridH = Math.Clamp(chunk.GridH, 0, 2048);
@@ -496,7 +515,7 @@ public sealed partial class OverlayClientMod
                 {
                     _editingOpcode = row.Opcode;
                     _editingNote = note;
-                    _editingNoteForce = true;
+                    _editingNoteForce.Arm();
                 }
                 ui.PopId();
             }
@@ -506,8 +525,7 @@ public sealed partial class OverlayClientMod
         ui.Text($"0x{_editingOpcode:x4}:");
         ui.SameLine();
         ui.SetNextItemWidth(-(76f * ui.Scale));
-        var nr = ui.InputText("##pkt_note_in", ref _editingNote, hint: "Select a row's Note button to annotate opcode...", maxLength: 160, flags: OverlayInputTextFlags.EnterReturnsTrue, forceSetBuffer: _editingNoteForce);
-        _editingNoteForce = false;
+        var nr = ui.InputText("##pkt_note_in", ref _editingNote, hint: "Select a row's Note button to annotate opcode...", maxLength: 160, flags: OverlayInputTextFlags.EnterReturnsTrue, forceSetBuffer: _editingNoteForce.Take(ui.State.RenderedFrames));
         ui.SameLine();
         if ((ui.Button("Save", 68f * ui.Scale, 0f) || nr.Submitted) && _editingOpcode != 0)
         {
@@ -626,7 +644,7 @@ public sealed partial class OverlayClientMod
         _activeChecklist = _checklists[0];
         _activeStepIdx = 0;
         _stepNoteInput = _activeChecklist.Steps.Count > 0 ? _activeChecklist.Steps[0].Note : "";
-        _stepNoteForce = true;
+        _stepNoteForce.Arm();
     }
 
     void OnPassthroughHotkey(ushort vk)
@@ -636,14 +654,14 @@ public sealed partial class OverlayClientMod
         {
             _activeStepIdx = (_activeStepIdx - 1 + _activeChecklist.Steps.Count) % _activeChecklist.Steps.Count;
             _stepNoteInput = _activeChecklist.Steps[_activeStepIdx].Note;
-            _stepNoteForce = true;
+            _stepNoteForce.Arm();
             AddToast($"Step {_activeStepIdx + 1}/{_activeChecklist.Steps.Count}: {_activeChecklist.Steps[_activeStepIdx].Title}", OverlayColors.Accent);
         }
         else if (vk == _hkNextStep)
         {
             _activeStepIdx = (_activeStepIdx + 1) % _activeChecklist.Steps.Count;
             _stepNoteInput = _activeChecklist.Steps[_activeStepIdx].Note;
-            _stepNoteForce = true;
+            _stepNoteForce.Arm();
             AddToast($"Step {_activeStepIdx + 1}/{_activeChecklist.Steps.Count}: {_activeChecklist.Steps[_activeStepIdx].Title}", OverlayColors.Accent);
         }
         else if (vk == _hkMarkPass)
@@ -694,7 +712,7 @@ public sealed partial class OverlayClientMod
         {
             _activeStepIdx++;
             _stepNoteInput = _activeChecklist.Steps[_activeStepIdx].Note;
-            _stepNoteForce = true;
+            _stepNoteForce.Arm();
         }
     }
 
@@ -733,7 +751,7 @@ public sealed partial class OverlayClientMod
             _activeChecklist = _checklists[_selectedChecklistIdx];
             _activeStepIdx = 0;
             _stepNoteInput = _activeChecklist.Steps.Count > 0 ? _activeChecklist.Steps[0].Note : "";
-            _stepNoteForce = true;
+            _stepNoteForce.Arm();
         }
         ui.SameLine();
         if (ui.SmallButton("Reload checklists/*.json") && _ctx is not null)
@@ -769,8 +787,7 @@ public sealed partial class OverlayClientMod
         ui.SeparatorText($"Active Step {_activeStepIdx + 1}/{_activeChecklist.Steps.Count}: {cur.Title}");
         if (!string.IsNullOrEmpty(cur.Hint)) ui.TextWrapped(cur.Hint, OverlayColors.Muted);
         ui.SetNextItemWidth(-1f);
-        ui.InputText("##step_note", ref _stepNoteInput, hint: "Optional marker note...", maxLength: 200, forceSetBuffer: _stepNoteForce);
-        _stepNoteForce = false;
+        ui.InputText("##step_note", ref _stepNoteInput, hint: "Optional marker note...", maxLength: 200, forceSetBuffer: _stepNoteForce.Take(ui.State.RenderedFrames));
 
         if (ui.Button($"Pass ({VkLabel(_hkMarkPass)})")) MarkCurrentStep("pass");
         ui.SameLine();
@@ -782,14 +799,14 @@ public sealed partial class OverlayClientMod
         {
             _activeStepIdx = (_activeStepIdx - 1 + _activeChecklist.Steps.Count) % _activeChecklist.Steps.Count;
             _stepNoteInput = _activeChecklist.Steps[_activeStepIdx].Note;
-            _stepNoteForce = true;
+            _stepNoteForce.Arm();
         }
         ui.SameLine();
         if (ui.Button($"Next ({VkLabel(_hkNextStep)})"))
         {
             _activeStepIdx = (_activeStepIdx + 1) % _activeChecklist.Steps.Count;
             _stepNoteInput = _activeChecklist.Steps[_activeStepIdx].Note;
-            _stepNoteForce = true;
+            _stepNoteForce.Arm();
         }
 
         ui.Separator();
@@ -802,7 +819,7 @@ public sealed partial class OverlayClientMod
             {
                 _activeStepIdx = i;
                 _stepNoteInput = s.Note;
-                _stepNoteForce = true;
+                _stepNoteForce.Arm();
             }
         }
         ui.EndChild();
@@ -811,7 +828,7 @@ public sealed partial class OverlayClientMod
     void DrawHotkeyButton(IOverlayDraw ui, string label, int slot, ushort vk)
     {
         string txt = _capturingHotkeySlot == slot ? $"{label}: [...]" : $"{label}: {VkLabel(vk)}";
-        if (ui.SmallButton($"{txt}##hk_{slot}"))
+        if (ui.SmallButton($"{txt}###hk_{slot}"))
             _capturingHotkeySlot = _capturingHotkeySlot == slot ? 0 : slot;
     }
 

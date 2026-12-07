@@ -37,6 +37,7 @@ public sealed class OverlayMod : IMod, IDisposable
     {
         public long LastMinimapMs;
         public ushort LastMinimapHash;
+        public uint LastMinimapSeed;
         public long LastSaveMs;
     }
 
@@ -135,6 +136,8 @@ public sealed class OverlayMod : IMod, IDisposable
                 Volatile.Write(ref _cachedOnlinePlayers, online);
                 return (live, online);
             }
+            if (prev == 0)
+                return (AreaFrames.LiveAreas().Length, Program.InGame.Count);
         }
         return (Volatile.Read(ref _cachedLiveInstances), Volatile.Read(ref _cachedOnlinePlayers));
     }
@@ -277,7 +280,7 @@ public sealed class OverlayMod : IMod, IDisposable
             w.WriteBoolean("allowWorldTravel", _settings.AllowWorldTravel && allowed);
             w.WriteBoolean("allowCharacterEdits", _settings.AllowCharacterEdits && allowed);
             w.WriteBoolean("allowMinimapTeleport", _settings.AllowMinimapTeleport && allowed);
-            w.WriteBoolean("allowPacketCounters", _settings.AllowPacketCounters);
+            w.WriteBoolean("allowPacketCounters", _settings.AllowPacketCounters && allowed);
             w.WriteNumber("syncIntervalMs", _settings.SyncIntervalMs);
             w.WriteBoolean("accountAllowed", allowed);
             w.WriteString("accountName", account);
@@ -298,27 +301,50 @@ public sealed class OverlayMod : IMod, IDisposable
         int currentBytes = 64;
         var scratch = new ArrayBufferWriter<byte>(256);
 
-        foreach (var entry in all)
+        int maxEntryBytes = MaxChunkJsonBytes - 64;
+        static int MeasureEntry(ArrayBufferWriter<byte> buf, string name, string usage, IReadOnlyList<string> args)
         {
-            scratch.Clear();
-            using (var w = new Utf8JsonWriter(scratch))
+            buf.Clear();
+            using (var w = new Utf8JsonWriter(buf))
             {
                 w.WriteStartObject();
-                w.WriteString("name", entry.Name);
-                w.WriteString("usage", entry.Usage);
+                w.WriteString("name", name);
+                w.WriteString("usage", usage);
                 w.WriteStartArray("arguments");
-                foreach (string a in entry.Arguments) w.WriteStringValue(a);
+                foreach (string a in args) w.WriteStringValue(a);
                 w.WriteEndArray();
                 w.WriteEndObject();
             }
-            int entryBytes = scratch.WrittenCount + 1;
+            return buf.WrittenCount + 1;
+        }
+
+        foreach (var entry in all)
+        {
+            string name = entry.Name;
+            string usage = entry.Usage;
+            IReadOnlyList<string> args = entry.Arguments;
+            int entryBytes = MeasureEntry(scratch, name, usage, args);
+            if (entryBytes > maxEntryBytes)
+            {
+                args = [];
+                name = TruncateSafe(name, 256);
+                int maxUsage = Math.Min(usage.Length, 4096);
+                usage = TruncateSafe(usage, maxUsage);
+                entryBytes = MeasureEntry(scratch, name, usage, args);
+                while (entryBytes > maxEntryBytes && maxUsage > 0)
+                {
+                    maxUsage /= 2;
+                    usage = TruncateSafe(usage, maxUsage);
+                    entryBytes = MeasureEntry(scratch, name, usage, args);
+                }
+            }
             if (current.Count > 0 && currentBytes + entryBytes > MaxChunkJsonBytes)
             {
                 chunks.Add(current);
                 current = new List<(string Name, string Usage, IReadOnlyList<string> Arguments)>(64);
                 currentBytes = 64;
             }
-            current.Add((entry.Name, entry.Usage, entry.Arguments));
+            current.Add((name, usage, args));
             currentBytes += entryBytes;
         }
         chunks.Add(current);
@@ -367,22 +393,32 @@ public sealed class OverlayMod : IMod, IDisposable
         }
 
         string line = raw.StartsWith('/') ? raw : "/" + raw;
+        var scratch = new ArrayBufferWriter<byte>(256);
+        static int MeasureJsonString(ArrayBufferWriter<byte> buf, string s)
+        {
+            buf.Clear();
+            using (var w = new Utf8JsonWriter(buf))
+                w.WriteStringValue(s);
+            return buf.WrittenCount + 1;
+        }
+
+        string respLine = MeasureJsonString(scratch, line) > 4096 ? TruncateSafe(line, 512) : line;
         var captured = new List<string>(8);
-        int capturedBytes = 0;
+        int capturedBytes = 96 + MeasureJsonString(scratch, respLine);
         bool truncated = false;
         void AddCapturedLine(string s)
         {
             if (truncated) return;
-            // Worst-case JSON overhead (quotes + comma + escaping margin).
-            int est = Encoding.UTF8.GetByteCount(s) + 8;
-            if (captured.Count >= 120 || capturedBytes + est > MaxChunkJsonBytes)
+            // Measure exact escaped UTF-8 JSON bytes so escape-heavy lines never blow the 65,500 B envelope.
+            int exact = MeasureJsonString(scratch, s);
+            if (captured.Count >= 120 || capturedBytes + exact > MaxChunkJsonBytes)
             {
                 truncated = true;
                 captured.Add("... (truncated)");
                 return;
             }
             captured.Add(s);
-            capturedBytes += est;
+            capturedBytes += exact;
         }
 
         var sw = Stopwatch.StartNew();
@@ -442,7 +478,16 @@ public sealed class OverlayMod : IMod, IDisposable
         }
 
         sw.Stop();
-        await SendCmdRespAsync(player, reqId, line, ok, Math.Round(sw.Elapsed.TotalMilliseconds, 2), captured).ConfigureAwait(false);
+        await SendCmdRespAsync(player, reqId, respLine, ok, Math.Round(sw.Elapsed.TotalMilliseconds, 2), captured).ConfigureAwait(false);
+    }
+
+    static string TruncateSafe(string s, int maxChars)
+    {
+        if (s.Length <= maxChars) return s;
+        if (maxChars <= 0) return "...";
+        int end = maxChars;
+        if (end < s.Length && char.IsHighSurrogate(s[end - 1])) end--;
+        return end > 0 ? string.Concat(s.AsSpan(0, end), "...") : "...";
     }
 
     Task SendCmdRespAsync(Player player, int reqId, string line, bool ok, double elapsedMs, IReadOnlyList<string> lines) =>
@@ -467,7 +512,7 @@ public sealed class OverlayMod : IMod, IDisposable
         var pools = player.Pools;
         string areaName = AreaTransitionCatalog.NameOf(layout.Hash) ?? layout.Id;
         var (liveInstances, onlinePlayers) = GetCachedPopulationCounts();
-        float rate = SampleOutgoingRate();
+        float rate = _settings.AllowPacketCounters && IsAccountAllowed(player) ? SampleOutgoingRate() : 0f;
         long serverMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         int gen = _serverGeneration;
 
@@ -513,10 +558,11 @@ public sealed class OverlayMod : IMod, IDisposable
         AreaLayout layout = player.Layout;
         long nowMs = Environment.TickCount64;
         PlayerCooldowns cd = _cooldowns.GetOrCreateValue(player);
-        if (cd.LastMinimapHash == layout.Hash && nowMs - cd.LastMinimapMs < 1000)
+        if (cd.LastMinimapHash == layout.Hash && cd.LastMinimapSeed == player.Seed && nowMs - cd.LastMinimapMs < 1000)
             return;
         cd.LastMinimapMs = nowMs;
         cd.LastMinimapHash = layout.Hash;
+        cd.LastMinimapSeed = player.Seed;
 
         int gw = Math.Clamp(layout.GridW, 0, MaxMinimapGridDim);
         int gh = Math.Clamp(layout.GridH, 0, MaxMinimapGridDim);
@@ -912,9 +958,10 @@ public sealed class OverlayMod : IMod, IDisposable
     Task HandlePacketReqAsync(Player player, JsonElement root)
     {
         bool allowed = IsAccountAllowed(player);
+        bool packetsAllowed = _settings.AllowPacketCounters && allowed;
         bool reset = NativeBridgeProtocol.GetBool(root, "reset");
         int limit = Math.Clamp(NativeBridgeProtocol.GetInt(root, "limit", 128), 8, 256);
-        if (reset && allowed && _settings.AllowGmActions)
+        if (reset && packetsAllowed && _settings.AllowGmActions)
         {
             Array.Clear(_outgoingCounts);
             Interlocked.Exchange(ref _totalOutgoing, 0);
@@ -923,7 +970,7 @@ public sealed class OverlayMod : IMod, IDisposable
         }
 
         var top = new List<(ushort Op, long Count)>(128);
-        if (_settings.AllowPacketCounters && allowed)
+        if (packetsAllowed)
         {
             for (int i = 0; i < _outgoingCounts.Length; i++)
             {
@@ -934,8 +981,8 @@ public sealed class OverlayMod : IMod, IDisposable
             if (top.Count > limit) top.RemoveRange(limit, top.Count - limit);
         }
 
-        long total = allowed ? Interlocked.Read(ref _totalOutgoing) : 0L;
-        float rate = allowed ? SampleOutgoingRate() : 0f;
+        long total = packetsAllowed ? Interlocked.Read(ref _totalOutgoing) : 0L;
+        float rate = packetsAllowed ? SampleOutgoingRate() : 0f;
         return _bridge.SendJsonAsync(player, OverlayProtocol.PacketRespType, w =>
         {
             w.WriteStartObject();
