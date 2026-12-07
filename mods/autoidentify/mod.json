@@ -3,9 +3,10 @@
   "name": "Auto Identify",
   "description": "Magic, rare and unique items drop already identified; pick which rarities in the settings.",
   "author": "EveryDayEngineering",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "compatibleClientVersions": [
-    "0.7.2-beta"
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": [
