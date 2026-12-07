@@ -3,11 +3,13 @@
   "name": "Player bots",
   "description": "Server-driven characters that play the campaign, visit the towns and can join a party, so a server feels lived in.",
   "author": "nikolos89",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "compatibleClientVersions": [
     "0.6.1-beta",
     "0.7.0-beta",
-    "0.7.1-beta"
+    "0.7.1-beta",
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "leagues": "listed",

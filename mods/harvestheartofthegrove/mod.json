@@ -3,11 +3,13 @@
   "name": "Heart of the Grove",
   "description": "The 3.13 Heart of the Grove: on rare occasions a map's Sacred Grove holds Oshabi's encounter instead of crops.",
   "author": "mrnamwen",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "compatibleClientVersions": [
     "0.6.1-beta",
     "0.7.0-beta",
-    "0.7.1-beta"
+    "0.7.1-beta",
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "leagues": "listed",

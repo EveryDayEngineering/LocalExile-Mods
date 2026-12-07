@@ -3,12 +3,14 @@
   "name": "Exciting Items",
   "description": "Rare chances on magic, rare and unique drops: a unique item's modifier as an extra implicit, an empowered modifier 10-100% above its roll, and one modifier more than the item could have, fractured with its side; they can all land on one item.",
   "author": "marshmellion",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "compatibleClientVersions": [
     "0.6.0-beta",
     "0.6.1-beta",
     "0.7.0-beta",
-    "0.7.1-beta"
+    "0.7.1-beta",
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": [
