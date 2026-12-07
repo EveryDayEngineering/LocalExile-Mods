@@ -23,6 +23,8 @@ public sealed partial class OverlayClientMod
     float _mapZoom = 1.6f;
     float _mapPanX;
     float _mapPanY;
+    float _lastCanvasW = 600f;
+    float _lastCanvasH = 360f;
     bool _mapFollowPlayer = true;
     bool _mapShowGrid = true;
 
@@ -50,6 +52,8 @@ public sealed partial class OverlayClientMod
     long _lastPacketReqMs;
     string _packetFilter = "";
     string _packetHideCsv = "";
+    string _packetHideCsvCached = "";
+    HashSet<ushort>? _packetHideSet;
     ushort _editingOpcode;
     string _editingNote = "";
     bool _editingNoteForce;
@@ -72,12 +76,23 @@ public sealed partial class OverlayClientMod
     }
 
     readonly List<ChecklistDoc> _checklists = [];
+    string[] _checklistNames = [];
     int _selectedChecklistIdx;
     ChecklistDoc? _activeChecklist;
     int _activeStepIdx;
     string _stepNoteInput = "";
     bool _stepNoteForce;
     int _capturingHotkeySlot; // 0=none, 1=prev, 2=next, 3=pass, 4=fail
+
+    // Cached HUD strip strings (zero per-frame allocs while hidden)
+    ChecklistDoc? _hudCachedDoc;
+    int _hudCachedStep = -1;
+    ushort _hudCachedPass;
+    ushort _hudCachedFail;
+    ushort _hudCachedPrev;
+    ushort _hudCachedNext;
+    string _hudTitleLine = "";
+    string _hudHintLine = "";
 
     // ───────────────────────── Minimap ─────────────────────────
 
@@ -91,6 +106,8 @@ public sealed partial class OverlayClientMod
 
     void OnMinimapChunk(OverlayMinimapChunk chunk)
     {
+        if (chunk.ChunkCount <= 0 || chunk.ChunkCount > 128 || chunk.ChunkIndex < 0 || chunk.ChunkIndex >= chunk.ChunkCount)
+            return;
         if (chunk.ChunkIndex == 0)
         {
             _minimapChunks.Clear();
@@ -107,16 +124,22 @@ public sealed partial class OverlayClientMod
         }
         _minimapChunks.Clear();
 
+        if (chunk.HasWalkable && (chunk.GridW is <= 0 or > 2048 || chunk.GridH is <= 0 or > 2048))
+        {
+            _ctx?.Logger.Warn($"Rejected invalid minimap grid dimensions {chunk.GridW}x{chunk.GridH}.");
+            return;
+        }
+
         _minimapAreaHash = chunk.AreaHash;
         _minimapAreaId = chunk.AreaId;
-        _minimapGridW = chunk.GridW;
-        _minimapGridH = chunk.GridH;
+        _minimapGridW = Math.Clamp(chunk.GridW, 0, 2048);
+        _minimapGridH = Math.Clamp(chunk.GridH, 0, 2048);
         _minimapSpawnX = chunk.SpawnX;
         _minimapSpawnY = chunk.SpawnY;
         _minimapServerGenerated = chunk.ServerGenerated;
 
         if (_ctx is not { } ctx) return;
-        if (!chunk.HasWalkable || chunk.GridW <= 0 || chunk.GridH <= 0 || sb.Length == 0)
+        if (!chunk.HasWalkable || _minimapGridW <= 0 || _minimapGridH <= 0 || sb.Length == 0)
         {
             ReleaseMinimapTexture(ctx.Game.Overlay);
             return;
@@ -188,12 +211,34 @@ public sealed partial class OverlayClientMod
 
     void DrawMinimapPage(IOverlayDraw ui, IClientContext ctx)
     {
+        WorldEntitySnapshot? local = ctx.Game.World.GetLocalPlayer();
+        float focusX = _lastSync?.GridX ?? local?.GridX ?? _minimapSpawnX;
+        float focusY = _lastSync?.GridY ?? local?.GridY ?? _minimapSpawnY;
+        void SeedPanFromFocus()
+        {
+            if (_minimapGridW > 0 && _minimapGridH > 0)
+            {
+                _mapPanX = ((_minimapGridW * 0.5f) - (focusX + 0.5f)) * _mapZoom;
+                _mapPanY = ((_minimapGridH * 0.5f) - (_minimapGridH - 0.5f - focusY)) * _mapZoom;
+            }
+        }
+
+        bool prevFollow = _mapFollowPlayer;
         ui.Checkbox("Follow player", ref _mapFollowPlayer);
+        if (prevFollow && !_mapFollowPlayer)
+            SeedPanFromFocus();
         ui.SameLine();
         ui.Checkbox("23-cell tile grid", ref _mapShowGrid);
         ui.SameLine();
         ui.SetNextItemWidth(130f * ui.Scale);
+        float prevZoom = _mapZoom;
         ui.SliderFloat("Zoom", ref _mapZoom, 0.4f, 8.0f, "%.1fx");
+        if (MathF.Abs(_mapZoom - prevZoom) > 0.0001f && prevZoom > 0.0001f)
+        {
+            float ratio = _mapZoom / prevZoom;
+            _mapPanX *= ratio;
+            _mapPanY *= ratio;
+        }
         ui.SameLine();
         if (ui.SmallButton("Reload Grid")) RequestMinimap();
         ui.SameLine();
@@ -211,26 +256,35 @@ public sealed partial class OverlayClientMod
         ui.TextDisabled(meta);
 
         OverlayCanvasInput canvas = ui.BeginCanvas("lece_minimap_canvas", -1f, -1f, OverlayColors.CanvasBg);
-        float cw = canvas.Width > 0 ? canvas.Width : 600f;
-        float ch = canvas.Height > 0 ? canvas.Height : 360f;
+        if (canvas.Width > 0f) _lastCanvasW = canvas.Width;
+        if (canvas.Height > 0f) _lastCanvasH = canvas.Height;
+        float cw = _lastCanvasW;
+        float ch = _lastCanvasH;
 
         if (canvas.IsHovered && canvas.Wheel != 0f)
-            _mapZoom = Math.Clamp(_mapZoom * (canvas.Wheel > 0f ? 1.15f : 0.87f), 0.4f, 8.0f);
+        {
+            float oldZ = _mapZoom;
+            _mapZoom = Math.Clamp(_mapZoom * MathF.Pow(1.15f, canvas.Wheel), 0.4f, 8.0f);
+            float ratio = _mapZoom / oldZ;
+            _mapPanX *= ratio;
+            _mapPanY *= ratio;
+        }
 
         if (canvas.IsDragging && (canvas.DragDeltaX != 0f || canvas.DragDeltaY != 0f))
         {
-            _mapFollowPlayer = false;
+            if (_mapFollowPlayer)
+            {
+                SeedPanFromFocus();
+                _mapFollowPlayer = false;
+            }
             _mapPanX += canvas.DragDeltaX;
             _mapPanY += canvas.DragDeltaY;
         }
 
-        WorldEntitySnapshot? local = ctx.Game.World.GetLocalPlayer();
-        float focusX = _lastSync?.GridX ?? local?.GridX ?? _minimapSpawnX;
-        float focusY = _lastSync?.GridY ?? local?.GridY ?? _minimapSpawnY;
         if (_minimapGridW > 0 && _minimapGridH > 0)
         {
-            float baseX = _mapFollowPlayer ? (cw * 0.5f) - (focusX * _mapZoom) : (cw * 0.5f) - (_minimapGridW * 0.5f * _mapZoom) + _mapPanX;
-            float baseY = _mapFollowPlayer ? (ch * 0.5f) - ((_minimapGridH - 1 - focusY) * _mapZoom) : (ch * 0.5f) - (_minimapGridH * 0.5f * _mapZoom) + _mapPanY;
+            float baseX = _mapFollowPlayer ? (cw * 0.5f) - ((focusX + 0.5f) * _mapZoom) : (cw * 0.5f) - (_minimapGridW * 0.5f * _mapZoom) + _mapPanX;
+            float baseY = _mapFollowPlayer ? (ch * 0.5f) - ((_minimapGridH - 0.5f - focusY) * _mapZoom) : (ch * 0.5f) - (_minimapGridH * 0.5f * _mapZoom) + _mapPanY;
 
             float x0 = baseX;
             float y0 = baseY;
@@ -259,8 +313,8 @@ public sealed partial class OverlayClientMod
 
             foreach (OverlayMinimapMarker m in _minimapMarkers)
             {
-                float mx = x0 + (m.X * _mapZoom);
-                float my = y0 + ((_minimapGridH - 1 - m.Y) * _mapZoom);
+                float mx = x0 + ((m.X + 0.5f) * _mapZoom);
+                float my = y0 + ((_minimapGridH - 0.5f - m.Y) * _mapZoom);
                 uint col = m.Kind switch
                 {
                     "waypoint" => OverlayColors.Accent,
@@ -275,16 +329,16 @@ public sealed partial class OverlayClientMod
             // Server authoritative position (green dot)
             if (_lastSync is { } sy)
             {
-                float sx = x0 + (sy.GridX * _mapZoom);
-                float syPx = y0 + ((_minimapGridH - 1 - sy.GridY) * _mapZoom);
+                float sx = x0 + ((sy.GridX + 0.5f) * _mapZoom);
+                float syPx = y0 + ((_minimapGridH - 0.5f - sy.GridY) * _mapZoom);
                 ui.CanvasCircle(sx, syPx, 5f, OverlayColors.Ok, filled: true);
             }
 
             // Client local player position (yellow triangle)
             if (local is not null)
             {
-                float cx = x0 + (local.GridX * _mapZoom);
-                float cy = y0 + ((_minimapGridH - 1 - local.GridY) * _mapZoom);
+                float cx = x0 + ((local.GridX + 0.5f) * _mapZoom);
+                float cy = y0 + ((_minimapGridH - 0.5f - local.GridY) * _mapZoom);
                 ui.CanvasTriangle(cx, cy - 6f, cx - 5f, cy + 5f, cx + 5f, cy + 5f, OverlayColors.Warn, filled: true);
             }
 
@@ -405,7 +459,12 @@ public sealed partial class OverlayClientMod
         else
             ui.TextDisabled("Waiting for server packet counter snapshot...");
 
-        HashSet<ushort>? hidden = ParseOpcodeCsv(_packetHideCsv);
+        if (!string.Equals(_packetHideCsvCached, _packetHideCsv, StringComparison.Ordinal))
+        {
+            _packetHideCsvCached = _packetHideCsv;
+            _packetHideSet = ParseOpcodeCsv(_packetHideCsv);
+        }
+        HashSet<ushort>? hidden = _packetHideSet;
         string f = _packetFilter.Trim();
 
         float noteBarH = 38f * ui.Scale;
@@ -489,7 +548,10 @@ public sealed partial class OverlayClientMod
                     _packetNotes[op] = line[(tab + 1)..].Trim();
             }
         }
-        catch (Exception) { }
+        catch (Exception ex)
+        {
+            _ctx?.Logger.Warn($"Failed to load packet notes '{_notesPath}': {ex.Message}");
+        }
     }
 
     void SavePacketNotes()
@@ -503,7 +565,11 @@ public sealed partial class OverlayClientMod
             File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
             File.Move(tmp, _notesPath, overwrite: true);
         }
-        catch (Exception) { }
+        catch (Exception ex)
+        {
+            _ctx?.Logger.Warn($"Failed to save packet notes '{_notesPath}': {ex.Message}");
+            AddToast($"Failed to save packet notes: {ex.Message}", OverlayColors.Bad);
+        }
     }
 
     // ───────────────────────── RESEARCH: Capture Checklist ─────────────────────────
@@ -548,13 +614,19 @@ public sealed partial class OverlayClientMod
                     }
                     if (steps.Count > 0) _checklists.Add(new ChecklistDoc(name, steps));
                 }
-                catch (Exception) { }
+                catch (Exception ex)
+                {
+                    _ctx?.Logger.Warn($"Skipped invalid checklist '{Path.GetFileName(file)}': {ex.Message}");
+                }
             }
         }
 
+        _checklistNames = [.. _checklists.Select(static c => c.Name)];
         _selectedChecklistIdx = 0;
         _activeChecklist = _checklists[0];
         _activeStepIdx = 0;
+        _stepNoteInput = _activeChecklist.Steps.Count > 0 ? _activeChecklist.Steps[0].Note : "";
+        _stepNoteForce = true;
     }
 
     void OnPassthroughHotkey(ushort vk)
@@ -563,11 +635,15 @@ public sealed partial class OverlayClientMod
         if (vk == _hkPrevStep)
         {
             _activeStepIdx = (_activeStepIdx - 1 + _activeChecklist.Steps.Count) % _activeChecklist.Steps.Count;
+            _stepNoteInput = _activeChecklist.Steps[_activeStepIdx].Note;
+            _stepNoteForce = true;
             AddToast($"Step {_activeStepIdx + 1}/{_activeChecklist.Steps.Count}: {_activeChecklist.Steps[_activeStepIdx].Title}", OverlayColors.Accent);
         }
         else if (vk == _hkNextStep)
         {
             _activeStepIdx = (_activeStepIdx + 1) % _activeChecklist.Steps.Count;
+            _stepNoteInput = _activeChecklist.Steps[_activeStepIdx].Note;
+            _stepNoteForce = true;
             AddToast($"Step {_activeStepIdx + 1}/{_activeChecklist.Steps.Count}: {_activeChecklist.Steps[_activeStepIdx].Title}", OverlayColors.Accent);
         }
         else if (vk == _hkMarkPass)
@@ -583,6 +659,16 @@ public sealed partial class OverlayClientMod
     void OnHotkeyCaptured(ushort vk)
     {
         if (_capturingHotkeySlot == 0) return;
+        if (vk == 0x1B) // VK_ESCAPE cancels capture
+        {
+            _capturingHotkeySlot = 0;
+            AddToast("Hotkey capture canceled", OverlayColors.Muted);
+            return;
+        }
+        bool isBareMod = vk is 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5;
+        if (isBareMod || vk is 0x2D or 0x24) // ignore bare modifiers, Insert (toggle), Home (snapshot)
+            return;
+
         switch (_capturingHotkeySlot)
         {
             case 1: _hkPrevStep = vk; break;
@@ -632,17 +718,22 @@ public sealed partial class OverlayClientMod
             });
             File.AppendAllText(_markersPath, line + Environment.NewLine, new UTF8Encoding(false));
         }
-        catch (Exception) { }
+        catch (Exception ex)
+        {
+            _ctx?.Logger.Warn($"Failed to append marker to '{_markersPath}': {ex.Message}");
+            AddToast($"Failed to write marker: {ex.Message}", OverlayColors.Bad);
+        }
     }
 
     void DrawChecklistPage(IOverlayDraw ui)
     {
-        string[] names = [.. _checklists.Select(static c => c.Name)];
         ui.SetNextItemWidth(260f * ui.Scale);
-        if (ui.Combo("Checklist", ref _selectedChecklistIdx, names))
+        if (ui.Combo("Checklist", ref _selectedChecklistIdx, _checklistNames))
         {
             _activeChecklist = _checklists[_selectedChecklistIdx];
             _activeStepIdx = 0;
+            _stepNoteInput = _activeChecklist.Steps.Count > 0 ? _activeChecklist.Steps[0].Note : "";
+            _stepNoteForce = true;
         }
         ui.SameLine();
         if (ui.SmallButton("Reload checklists/*.json") && _ctx is not null)
@@ -728,15 +819,28 @@ public sealed partial class OverlayClientMod
     {
         if (_activeChecklist is null || _activeChecklist.Steps.Count == 0) return;
         int idx = Math.Clamp(_activeStepIdx, 0, _activeChecklist.Steps.Count - 1);
-        ChecklistStep s = _activeChecklist.Steps[idx];
+        if (!ReferenceEquals(_hudCachedDoc, _activeChecklist) || _hudCachedStep != idx)
+        {
+            _hudCachedDoc = _activeChecklist;
+            _hudCachedStep = idx;
+            _hudTitleLine = $"[{idx + 1}/{_activeChecklist.Steps.Count}] {_activeChecklist.Steps[idx].Title}";
+        }
+        if (_hudCachedPass != _hkMarkPass || _hudCachedFail != _hkMarkFail || _hudCachedPrev != _hkPrevStep || _hudCachedNext != _hkNextStep || _hudHintLine.Length == 0)
+        {
+            _hudCachedPass = _hkMarkPass;
+            _hudCachedFail = _hkMarkFail;
+            _hudCachedPrev = _hkPrevStep;
+            _hudCachedNext = _hkNextStep;
+            _hudHintLine = $"{VkLabel(_hkMarkPass)}=Pass  {VkLabel(_hkMarkFail)}=Fail  {VkLabel(_hkPrevStep)}/{VkLabel(_hkNextStep)}=Step  Ins=Overlay";
+        }
         float scale = Math.Max(0.5f, ui.Scale);
         float w = st.DisplayWidth > 0 ? st.DisplayWidth : 1600f;
 
         ui.SetNextWindowPos(w - (16f * scale), 16f * scale, OverlayCond.Always, 1f, 0f);
         ui.SetNextWindowBgAlpha(0.88f);
         ui.BeginWindow("##lece_checklist_hud", OverlayWindowFlags.HudStrip);
-        ui.TextColored(OverlayColors.Gold, $"[{idx + 1}/{_activeChecklist.Steps.Count}] {s.Title}");
-        ui.TextDisabled($"{VkLabel(_hkMarkPass)}=Pass  {VkLabel(_hkMarkFail)}=Fail  {VkLabel(_hkPrevStep)}/{VkLabel(_hkNextStep)}=Step  Ins=Overlay");
+        ui.TextColored(OverlayColors.Gold, _hudTitleLine);
+        ui.TextDisabled(_hudHintLine);
         ui.EndWindow();
     }
 

@@ -5,28 +5,28 @@
       "type": "bool",
       "default": true,
       "label": "Allow console and help commands",
-      "description": "Lets the overlay Console and Help tabs run server slash commands on the player's connection.",
+      "description": "Overlay UI toggle for running slash commands from Console/Help and triggering Save now or packet counter resets. This does not restrict built-in server chat commands.",
       "applies": "now"
     },
     "allowWorldTravel": {
       "type": "bool",
       "default": true,
       "label": "Allow world travel and quest actions",
-      "description": "Lets the World / Travel tab jump to areas, grant waypoints, toggle quest flags, and trigger Save now.",
+      "description": "Overlay UI toggle for World / Travel area jumps, waypoint grants, and quest flags. This is not server-wide access control.",
       "applies": "now"
     },
     "allowCharacterEdits": {
       "type": "bool",
       "default": true,
       "label": "Allow character edits",
-      "description": "Lets the Character tab change level, add gold, adjust passive refund points, and refresh stats.",
+      "description": "Overlay UI toggle for Character tab level, gold, passive refund points, and stat refresh controls. This is not server-wide access control.",
       "applies": "now"
     },
     "allowMinimapTeleport": {
       "type": "bool",
       "default": true,
       "label": "Allow minimap teleport",
-      "description": "Lets right-clicking the authoritative walkable minimap teleport the player inside the current area.",
+      "description": "Overlay UI toggle for right-click teleporting on the walkable minimap. This is not server-wide access control.",
       "applies": "now"
     },
     "allowPacketCounters": {
@@ -51,7 +51,7 @@
       "type": "text",
       "default": "",
       "label": "Allowed accounts (optional CSV)",
-      "description": "Comma-separated account names allowed to run privileged overlay actions. Leave blank to allow every account on a solo local server.",
+      "description": "Comma-separated account names allowed to use privileged overlay controls and cross-player snapshots (overlay UI filter only; does not restrict server chat). Leave blank to allow every account on a solo local server.",
       "applies": "now"
     }
   }

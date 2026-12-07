@@ -80,7 +80,8 @@ public sealed record OverlaySyncTick(
     int QuestFlagCount,
     int LiveInstanceCount,
     int OnlinePlayerCount,
-    float OutgoingPacketsPerSec);
+    float OutgoingPacketsPerSec,
+    int ServerGeneration = 0);
 
 public sealed record OverlaySyncReq(ushort ExpectedHash = 0);
 

@@ -37,9 +37,12 @@ public sealed partial class OverlayClientMod : IClientMod
     ];
 
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    static readonly string[] QuickCommands = ["/overlay", "/commands", "/lastpackets", "/reload"];
     const int MaxHistory = 100;
     const int MaxResults = 40;
     const int ChartCapacity = 240;
+
+    static bool IsDebugPage(string id) => id is "console" or "help" or "world" or "character" or "minimap";
 
     IClientContext? _ctx;
     bool _unloading;
@@ -68,10 +71,21 @@ public sealed partial class OverlayClientMod : IClientMod
     string _notesPath = "";
     string _markersPath = "";
     string _snapshotsDir = "";
+    bool _settingsDirty;
+    long _settingsDirtyAtMs;
+
+    // Hotkey state dedup (avoid sending SetPassthroughHotkeys/SetHotkeyCapture every frame)
+    bool _hotkeysSentOnce;
+    ushort _sentPrev;
+    ushort _sentNext;
+    ushort _sentPass;
+    ushort _sentFail;
+    bool _sentCapturing;
 
     // Bridge & synced server state
     OverlayHelloAck? _hello;
     OverlaySyncTick? _lastSync;
+    int _lastServerGen;
     long _lastSyncAtMs;
     long _lastSyncReqMs;
     long _lastHelloAttemptMs;
@@ -79,18 +93,30 @@ public sealed partial class OverlayClientMod : IClientMod
     readonly List<OverlayCmdEntry> _commands = [];
     readonly Dictionary<int, IReadOnlyList<OverlayCmdEntry>> _cmdChunks = [];
 
-    // Results & toasts
+    // Results & toasts (with cached snapshots to avoid 500 FPS allocs)
     readonly List<ResultEntry> _results = [];
+    ResultEntry[] _resultsSnap = [];
+    bool _resultsDirty;
     readonly List<ToastEntry> _toasts = [];
+    readonly List<ToastEntry> _toastSnap = [];
     readonly object _dataGate = new();
 
-    // Player stats change highlights (statId -> (value, changedAtMs))
+    // Player stats & quest flag throttled snapshots
     readonly Dictionary<int, (int Value, long ChangedAtMs)> _statMemory = [];
+    readonly List<KeyValuePair<int, int>> _sortedStatsCache = [];
+    long _lastStatsSnapMs;
+    long _lastQuestSnapMs;
+    IReadOnlyList<uint> _cachedCharFlags = [];
+    IReadOnlyList<uint> _cachedLeagueFlags = [];
+    string _cachedCharFlagsText = "";
+    string _cachedCharFlagsPreview = "(none read on client)";
+    string _cachedLeagueFlagsText = "";
     string _statFilter = "";
     bool _statChangedOnly;
-    int _playerSubTab;
 
     // Entities page
+    IReadOnlyList<WorldEntitySnapshot> _cachedEntities = [];
+    long _lastEntitiesSnapMs;
     string _entityFilter = "";
     int _entityKindFilter; // 0=All, 1=Monster, 2=WorldItem, 3=Npc, 4=Chest, 5=Transition/Portal, 6=Player
     bool _entityAliveOnly;
@@ -106,6 +132,8 @@ public sealed partial class OverlayClientMod : IClientMod
     // Help page
     string _helpFilter = "";
     string _selectedCmdName = "";
+    string _cachedHelpCmdName = "";
+    List<string> _cachedHelpLabels = [];
     readonly string[] _helpArgValues = new string[8];
 
     // World / Travel page
@@ -122,7 +150,14 @@ public sealed partial class OverlayClientMod : IClientMod
     int _charRefundInput = 20;
     bool _charInputsSeeded;
 
-    // Log page
+    // Log page (throttled snapshot + cached filtered copy text)
+    IReadOnlyList<OverlayLogEntry> _cachedLogs = [];
+    readonly List<OverlayLogEntry> _cachedVisibleLogs = [];
+    long _lastLogsSnapMs;
+    long _cachedLogLastSeq = -1;
+    string _cachedLogFilter = "";
+    int _cachedLogSource = -1;
+    string _cachedVisibleLogText = "";
     string _logFilter = "";
     int _logSourceFilter; // 0=All, 1=native, 2=managed
     bool _logAutoScroll = true;
@@ -194,6 +229,11 @@ public sealed partial class OverlayClientMod : IClientMod
 
     public void Unload()
     {
+        if (_settingsDirty)
+        {
+            _settingsDirty = false;
+            SaveClientSettingsNow();
+        }
         _unloading = true;
         if (_ctx is { } ctx)
         {
@@ -244,6 +284,7 @@ public sealed partial class OverlayClientMod : IClientMod
     {
         _hello = null;
         _lastSync = null;
+        _lastServerGen = 0;
         _worldSnapshot = null;
         _minimapAreaHash = 0;
         _minimapChunks.Clear();
@@ -254,6 +295,11 @@ public sealed partial class OverlayClientMod : IClientMod
     {
         if (_unloading || _ctx is not { } ctx) return;
         long now = Environment.TickCount64;
+        if (_settingsDirty && now - _settingsDirtyAtMs >= 300)
+        {
+            _settingsDirty = false;
+            SaveClientSettingsNow();
+        }
         if (ctx.Game.Screens.IsInGame && _hello is null && now - _lastHelloAttemptMs > 2500)
         {
             _lastHelloAttemptMs = now;
@@ -315,6 +361,7 @@ public sealed partial class OverlayClientMod : IClientMod
         {
             _results.Insert(0, new ResultEntry(DateTime.UtcNow, resp.CommandLine, resp.Ok, resp.ElapsedMs, resp.Lines));
             if (_results.Count > MaxResults) _results.RemoveRange(MaxResults, _results.Count - MaxResults);
+            _resultsDirty = true;
         }
         _showResultsDrawer = true;
         if (!resp.Ok)
@@ -327,12 +374,26 @@ public sealed partial class OverlayClientMod : IClientMod
         {
             _results.Insert(0, new ResultEntry(DateTime.UtcNow, $"[{ack.Action}]", ack.Ok, 0.0, [ack.Message]));
             if (_results.Count > MaxResults) _results.RemoveRange(MaxResults, _results.Count - MaxResults);
+            _resultsDirty = true;
         }
         AddToast(ack.Message, ack.Ok ? OverlayColors.Ok : OverlayColors.Bad);
     }
 
     void OnSyncTick(OverlaySyncTick tick)
     {
+        if (tick.ServerGeneration != 0)
+        {
+            if (_lastServerGen != 0 && tick.ServerGeneration != _lastServerGen)
+            {
+                // Server mod reloaded while connected; refresh hello permissions and command catalog.
+                _lastServerGen = tick.ServerGeneration;
+                TrySendHello();
+            }
+            else
+            {
+                _lastServerGen = tick.ServerGeneration;
+            }
+        }
         _lastSync = tick;
         _lastSyncAtMs = Environment.TickCount64;
 
@@ -452,6 +513,7 @@ public sealed partial class OverlayClientMod : IClientMod
             {
                 _results.Insert(0, new ResultEntry(DateTime.UtcNow, line, true, 0, ["Sent via chat fallback (bridge not connected)."]));
                 if (_results.Count > MaxResults) _results.RemoveRange(MaxResults, _results.Count - MaxResults);
+                _resultsDirty = true;
             }
         }
     }
@@ -493,10 +555,23 @@ public sealed partial class OverlayClientMod : IClientMod
     {
         if (_unloading || _ctx is not { } ctx) return;
 
-        // Publish pass-through checklist hotkeys and capture flag every frame.
-        ReadOnlySpan<ushort> hotkeys = [_hkPrevStep, _hkNextStep, _hkMarkPass, _hkMarkFail];
-        ui.SetPassthroughHotkeys(hotkeys);
-        ui.SetHotkeyCapture(_capturingHotkeySlot != 0);
+        // Publish pass-through checklist hotkeys and capture flag only when changed.
+        bool capturing = _capturingHotkeySlot != 0;
+        if (!_hotkeysSentOnce || _sentPrev != _hkPrevStep || _sentNext != _hkNextStep || _sentPass != _hkMarkPass || _sentFail != _hkMarkFail)
+        {
+            ReadOnlySpan<ushort> hotkeys = [_hkPrevStep, _hkNextStep, _hkMarkPass, _hkMarkFail];
+            ui.SetPassthroughHotkeys(hotkeys);
+            _sentPrev = _hkPrevStep;
+            _sentNext = _hkNextStep;
+            _sentPass = _hkMarkPass;
+            _sentFail = _hkMarkFail;
+        }
+        if (!_hotkeysSentOnce || _sentCapturing != capturing)
+        {
+            ui.SetHotkeyCapture(capturing);
+            _sentCapturing = capturing;
+        }
+        _hotkeysSentOnce = true;
 
         OverlayState st = ui.State;
         if (st.IsVisible)
@@ -550,7 +625,7 @@ public sealed partial class OverlayClientMod : IClientMod
 
         ui.SameLine();
 
-        bool isDebugPage = Array.Exists(BuiltinPages, p => p.Id == _activePage && p.IsDebug);
+        bool isDebugPage = IsDebugPage(_activePage);
         float drawerH = isDebugPage && _showResultsDrawer ? Math.Clamp(155f * scale, 110f, 240f) : 0f;
         float mainH = drawerH > 0f ? -(drawerH + (8f * scale)) : 0f;
 
@@ -717,7 +792,14 @@ public sealed partial class OverlayClientMod : IClientMod
                     if (!string.IsNullOrEmpty(t.Descriptor.Summary))
                         ui.TextDisabled(t.Descriptor.Summary);
                     ui.Spacing();
-                    t.OnDraw(ui);
+                    try
+                    {
+                        t.OnDraw(ui);
+                    }
+                    catch (Exception ex)
+                    {
+                        ui.TextColored(OverlayColors.Bad, $"Mod tab '{t.Descriptor.Id}' failed: {ex.GetType().Name}: {ex.Message}");
+                    }
                     return;
                 }
             }
@@ -816,8 +898,7 @@ public sealed partial class OverlayClientMod : IClientMod
 
         ui.BeginTabBar("player_tabs");
 
-        if (ui.BeginTabItem("Overview", _playerSubTab == 0 ? OverlayTabItemFlags.None : OverlayTabItemFlags.None))
-            _playerSubTab = 0;
+        ui.BeginTabItem("Overview");
         if (local is null && _lastSync is null)
         {
             ui.TextDisabled("Enter an area to inspect live player state.");
@@ -844,13 +925,17 @@ public sealed partial class OverlayClientMod : IClientMod
             ui.EndTable();
 
             ui.Spacing();
-            uint life = (uint)(pools?.Life.Current ?? local?.Hp ?? (int)(_lastSync?.Life ?? 0));
-            uint maxLife = Math.Max(1u, (uint)(pools?.Life.Maximum ?? local?.MaxHp ?? (int)(_lastSync?.MaxLife ?? 1)));
+            int rawLife = pools?.Life.Current ?? local?.Hp ?? (int)Math.Min(_lastSync?.Life ?? 0u, int.MaxValue);
+            int rawMaxLife = pools?.Life.Maximum ?? local?.MaxHp ?? (int)Math.Min(_lastSync?.MaxLife ?? 1u, int.MaxValue);
+            uint life = (uint)Math.Max(0, rawLife);
+            uint maxLife = Math.Max(1u, (uint)Math.Max(0, rawMaxLife));
             ui.Text($"Life: {life:N0} / {maxLife:N0}" + (pools is { Life.TotalReserved: > 0 } ? $"  (reserved {pools.Life.TotalReserved:N0})" : ""));
             ui.ProgressBar(Math.Clamp((float)life / maxLife, 0f, 1f), -1f, 0f, $"{life}/{maxLife}");
 
-            uint mana = (uint)(pools?.Mana.Current ?? (int)(_lastSync?.Mana ?? 0));
-            uint maxMana = Math.Max(1u, (uint)(pools?.Mana.Maximum ?? (int)(_lastSync?.MaxMana ?? 1)));
+            int rawMana = pools?.Mana.Current ?? (int)Math.Min(_lastSync?.Mana ?? 0u, int.MaxValue);
+            int rawMaxMana = pools?.Mana.Maximum ?? (int)Math.Min(_lastSync?.MaxMana ?? 1u, int.MaxValue);
+            uint mana = (uint)Math.Max(0, rawMana);
+            uint maxMana = Math.Max(1u, (uint)Math.Max(0, rawMaxMana));
             ui.Text($"Mana: {mana:N0} / {maxMana:N0}" + (pools is { Mana.TotalReserved: > 0 } ? $"  (reserved {pools.Mana.TotalReserved:N0})" : ""));
             ui.ProgressBar(Math.Clamp((float)mana / maxMana, 0f, 1f), -1f, 0f, $"{mana}/{maxMana}");
 
@@ -863,8 +948,7 @@ public sealed partial class OverlayClientMod : IClientMod
         }
         ui.EndTabItem();
 
-        if (ui.BeginTabItem("Stats (3s highlight)"))
-            _playerSubTab = 1;
+        ui.BeginTabItem("Stats (3s highlight)");
         {
             if (_focusPageFilterNext) ui.SetKeyboardFocusHere();
             ui.SetNextItemWidth(240f * ui.Scale);
@@ -872,23 +956,31 @@ public sealed partial class OverlayClientMod : IClientMod
             ui.SameLine();
             ui.Checkbox("Changed (3s) only", ref _statChangedOnly);
 
-            IReadOnlyDictionary<int, int> stats = ctx.Game.Stats.GetLocalPlayerStats();
             long now = Environment.TickCount64;
-            foreach (KeyValuePair<int, int> kv in stats)
+            if (now - _lastStatsSnapMs >= 150)
             {
-                if (_statMemory.TryGetValue(kv.Key, out var prev))
+                _lastStatsSnapMs = now;
+                IReadOnlyDictionary<int, int> stats = ctx.Game.Stats.GetLocalPlayerStats();
+                _sortedStatsCache.Clear();
+                if (_sortedStatsCache.Capacity < stats.Count) _sortedStatsCache.Capacity = stats.Count;
+                foreach (KeyValuePair<int, int> kv in stats)
                 {
-                    if (prev.Value != kv.Value)
-                        _statMemory[kv.Key] = (kv.Value, now);
+                    _sortedStatsCache.Add(kv);
+                    if (_statMemory.TryGetValue(kv.Key, out var prev))
+                    {
+                        if (prev.Value != kv.Value)
+                            _statMemory[kv.Key] = (kv.Value, now);
+                    }
+                    else
+                    {
+                        _statMemory[kv.Key] = (kv.Value, 0);
+                    }
                 }
-                else
-                {
-                    _statMemory[kv.Key] = (kv.Value, 0);
-                }
+                _sortedStatsCache.Sort(static (a, b) => a.Key.CompareTo(b.Key));
             }
 
             string f = _statFilter.Trim();
-            ui.TextDisabled($"{stats.Count} live client stats (yellow = changed in last 3 s)");
+            ui.TextDisabled($"{_sortedStatsCache.Count} live client stats (yellow = changed in last 3 s)");
             ui.BeginTable("stats_tbl", 3, OverlayTableFlags.DataTable, 0f, 0f);
             ui.TableSetupScrollFreeze(0, 1);
             ui.TableSetupColumn("Stat ID", OverlayTableColumnFlags.WidthFixed, 110f * ui.Scale);
@@ -897,8 +989,9 @@ public sealed partial class OverlayClientMod : IClientMod
             ui.TableHeadersRow();
 
             int shown = 0;
-            foreach (KeyValuePair<int, int> kv in stats.OrderBy(static k => k.Key))
+            for (int i = 0; i < _sortedStatsCache.Count; i++)
             {
+                KeyValuePair<int, int> kv = _sortedStatsCache[i];
                 long changedAt = _statMemory.TryGetValue(kv.Key, out var mem) ? mem.ChangedAtMs : 0;
                 bool recent = changedAt > 0 && now - changedAt <= 3000;
                 if (_statChangedOnly && !recent) continue;
@@ -920,17 +1013,24 @@ public sealed partial class OverlayClientMod : IClientMod
         }
         ui.EndTabItem();
 
-        if (ui.BeginTabItem("Quest Flags"))
-            _playerSubTab = 2;
+        ui.BeginTabItem("Quest Flags");
         {
-            IReadOnlyList<uint> charFlags = ctx.Game.World.GetPlayerQuestFlags(isLeagueFlag: false, 0);
-            IReadOnlyList<uint> leagueFlags = ctx.Game.World.GetPlayerQuestFlags(isLeagueFlag: true, 0);
-            ui.Text($"Active character quest flag IDs: {charFlags.Count}   |   League flag IDs: {leagueFlags.Count}");
-            ui.CopyButton("Copy Character Flags", string.Join(", ", charFlags));
+            long now = Environment.TickCount64;
+            if (now - _lastQuestSnapMs >= 200)
+            {
+                _lastQuestSnapMs = now;
+                _cachedCharFlags = ctx.Game.World.GetPlayerQuestFlags(isLeagueFlag: false, 0);
+                _cachedLeagueFlags = ctx.Game.World.GetPlayerQuestFlags(isLeagueFlag: true, 0);
+                _cachedCharFlagsText = string.Join(", ", _cachedCharFlags);
+                _cachedCharFlagsPreview = _cachedCharFlags.Count > 0 ? string.Join(", ", _cachedCharFlags.Take(200)) : "(none read on client)";
+                _cachedLeagueFlagsText = string.Join(", ", _cachedLeagueFlags);
+            }
+            ui.Text($"Active character quest flag IDs: {_cachedCharFlags.Count}   |   League flag IDs: {_cachedLeagueFlags.Count}");
+            ui.CopyButton("Copy Character Flags", _cachedCharFlagsText);
             ui.SameLine();
-            ui.CopyButton("Copy League Flags", string.Join(", ", leagueFlags));
+            ui.CopyButton("Copy League Flags", _cachedLeagueFlagsText);
             ui.Separator();
-            ui.TextWrapped(charFlags.Count > 0 ? string.Join(", ", charFlags.Take(200)) : "(none read on client)");
+            ui.TextWrapped(_cachedCharFlagsPreview);
         }
         ui.EndTabItem();
 
@@ -958,10 +1058,16 @@ public sealed partial class OverlayClientMod : IClientMod
             6 => WorldEntityKind.Player,
             _ => null,
         };
-        IReadOnlyList<WorldEntitySnapshot> entities = ctx.Game.World.GetEntities(new WorldEntityQuery(MaxResults: 300));
+        long now = Environment.TickCount64;
+        if (now - _lastEntitiesSnapMs >= 150)
+        {
+            _lastEntitiesSnapMs = now;
+            _cachedEntities = ctx.Game.World.GetEntities(new WorldEntityQuery(MaxResults: 300));
+        }
+        IReadOnlyList<WorldEntitySnapshot> entities = _cachedEntities;
         string f = _entityFilter.Trim();
 
-        ui.TextDisabled($"Snapshot: {entities.Count} entities (max 300). Right-click rows or click TP to teleport when bridge allows.");
+        ui.TextDisabled($"Snapshot: {entities.Count} entities (max 300). Click TP to teleport when bridge allows.");
         ui.BeginTable("ent_tbl", 6, OverlayTableFlags.DataTable, 0f, 0f);
         ui.TableSetupScrollFreeze(0, 1);
         ui.TableSetupColumn("ID", OverlayTableColumnFlags.WidthFixed, 76f * ui.Scale);
@@ -1089,11 +1195,10 @@ public sealed partial class OverlayClientMod : IClientMod
 
         ui.Separator();
         ui.TextDisabled($"Quick commands ({_commands.Count} registered on server, including gm-commands when loaded):");
-        string[] quick = ["/overlay", "/commands", "/lastpackets", "/reload"];
-        for (int i = 0; i < quick.Length; i++)
+        for (int i = 0; i < QuickCommands.Length; i++)
         {
             if (i > 0) ui.SameLine();
-            if (ui.SmallButton(quick[i])) SendCommand(quick[i]);
+            if (ui.SmallButton(QuickCommands[i])) SendCommand(QuickCommands[i]);
         }
 
         ui.Spacing();
@@ -1172,22 +1277,27 @@ public sealed partial class OverlayClientMod : IClientMod
             ui.TextWrapped(selected.Usage, OverlayColors.Muted);
             ui.Separator();
 
-            List<string> labels = ParseArgPlaceholders(selected);
+            if (!string.Equals(_cachedHelpCmdName, selected.Name, StringComparison.Ordinal))
+            {
+                _cachedHelpCmdName = selected.Name;
+                _cachedHelpLabels = ParseArgPlaceholders(selected);
+            }
+            List<string> labels = _cachedHelpLabels;
             int fieldCount = Math.Min(labels.Count, _helpArgValues.Length);
             for (int i = 0; i < fieldCount; i++)
             {
                 _helpArgValues[i] ??= "";
-                ui.PushId(i);
+                ui.TextDisabled(labels[i]);
                 ui.SetNextItemWidth(-1f);
-                ui.InputText(labels[i], ref _helpArgValues[i], hint: labels[i], maxLength: 256);
-                ui.PopId();
+                ui.InputText($"##arg_{i}", ref _helpArgValues[i], hint: labels[i], maxLength: 256);
             }
 
             if (fieldCount == 0)
             {
                 _helpArgValues[0] ??= "";
+                ui.TextDisabled("Optional args");
                 ui.SetNextItemWidth(-1f);
-                ui.InputText("Optional args", ref _helpArgValues[0], hint: "optional arguments...", maxLength: 256);
+                ui.InputText("##arg_opt", ref _helpArgValues[0], hint: "optional arguments...", maxLength: 256);
             }
 
             var sb = new StringBuilder();
@@ -1407,14 +1517,25 @@ public sealed partial class OverlayClientMod : IClientMod
         ui.SameLine();
         if (ui.SmallButton("Clear##res_clr"))
         {
-            lock (_dataGate) _results.Clear();
+            lock (_dataGate)
+            {
+                _results.Clear();
+                _resultsDirty = true;
+            }
         }
 
-        List<ResultEntry> snap;
-        lock (_dataGate) snap = [.. _results];
+        if (_resultsDirty)
+        {
+            lock (_dataGate)
+            {
+                _resultsSnap = _results.Count == 0 ? [] : [.. _results];
+                _resultsDirty = false;
+            }
+        }
+        ResultEntry[] snap = _resultsSnap;
 
         ui.BeginChild("##results_body", 0f, Math.Max(60f, drawerH - (28f * ui.Scale)), OverlayChildFlags.Borders);
-        if (snap.Count == 0)
+        if (snap.Length == 0)
         {
             ui.TextDisabled("Command and action output will appear here.");
         }
@@ -1444,19 +1565,41 @@ public sealed partial class OverlayClientMod : IClientMod
         ui.SameLine();
         ui.Checkbox("Auto-scroll", ref _logAutoScroll);
 
-        IReadOnlyList<OverlayLogEntry> logs = ctx.Game.Overlay.GetRecentLogs(400);
-        ui.SameLine();
-        ui.CopyButton("Copy Visible", string.Join(Environment.NewLine, logs.Select(l => $"[{l.Source}/{l.Level}] {l.Message}")));
+        long now = Environment.TickCount64;
+        if (now - _lastLogsSnapMs >= 150)
+        {
+            _lastLogsSnapMs = now;
+            _cachedLogs = ctx.Game.Overlay.GetRecentLogs(400);
+        }
 
         string f = _logFilter.Trim();
-        ui.BeginChild("##log_scroll", 0f, 0f, OverlayChildFlags.Borders);
-        foreach (OverlayLogEntry l in logs)
+        long lastSeq = _cachedLogs.Count > 0 ? _cachedLogs[^1].Sequence : 0;
+        if (lastSeq != _cachedLogLastSeq || _cachedLogSource != _logSourceFilter || !string.Equals(_cachedLogFilter, f, StringComparison.Ordinal))
         {
-            if (_logSourceFilter == 1 && !string.Equals(l.Source, "native", StringComparison.OrdinalIgnoreCase)) continue;
-            if (_logSourceFilter == 2 && string.Equals(l.Source, "native", StringComparison.OrdinalIgnoreCase)) continue;
-            if (f.Length > 0 && !l.Message.Contains(f, StringComparison.OrdinalIgnoreCase) && !l.Source.Contains(f, StringComparison.OrdinalIgnoreCase))
-                continue;
+            _cachedLogLastSeq = lastSeq;
+            _cachedLogSource = _logSourceFilter;
+            _cachedLogFilter = f;
+            _cachedVisibleLogs.Clear();
+            var sb = new StringBuilder(512);
+            foreach (OverlayLogEntry l in _cachedLogs)
+            {
+                if (_logSourceFilter == 1 && !string.Equals(l.Source, "native", StringComparison.OrdinalIgnoreCase)) continue;
+                if (_logSourceFilter == 2 && string.Equals(l.Source, "native", StringComparison.OrdinalIgnoreCase)) continue;
+                if (f.Length > 0 && !l.Message.Contains(f, StringComparison.OrdinalIgnoreCase) && !l.Source.Contains(f, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                _cachedVisibleLogs.Add(l);
+                sb.Append('[').Append(l.Source).Append('/').Append(l.Level).Append("] ").AppendLine(l.Message);
+            }
+            _cachedVisibleLogText = sb.ToString();
+        }
 
+        ui.SameLine();
+        ui.CopyButton("Copy Visible", _cachedVisibleLogText);
+
+        ui.BeginChild("##log_scroll", 0f, 0f, OverlayChildFlags.Borders);
+        for (int i = 0; i < _cachedVisibleLogs.Count; i++)
+        {
+            OverlayLogEntry l = _cachedVisibleLogs[i];
             uint color = l.Level.ToUpperInvariant() switch
             {
                 "ERROR" or "ERR" or "FATAL" => OverlayColors.Bad,
@@ -1538,7 +1681,7 @@ public sealed partial class OverlayClientMod : IClientMod
 
         if (openNow) ui.SetKeyboardFocusHere();
         ui.SetNextItemWidth(-1f);
-        var res = ui.InputText("##pal_in", ref _paletteFilter, hint: "Jump to page or run /command...", maxLength: 128, flags: OverlayInputTextFlags.EnterReturnsTrue);
+        var res = ui.InputText("##pal_in", ref _paletteFilter, hint: "Jump to page or run /command...", maxLength: 128, flags: OverlayInputTextFlags.EnterReturnsTrue, forceSetBuffer: openNow);
         string q = _paletteFilter.Trim();
 
         if (res.Submitted && q.StartsWith('/'))
@@ -1604,14 +1747,18 @@ public sealed partial class OverlayClientMod : IClientMod
 
     void DrawToasts(IOverlayDraw ui, OverlayState st)
     {
-        long now = Environment.TickCount64;
-        List<ToastEntry>? active = null;
+        _toastSnap.Clear();
         lock (_dataGate)
         {
-            _toasts.RemoveAll(t => t.ExpiresAtMs <= now);
-            if (_toasts.Count > 0) active = [.. _toasts];
+            if (_toasts.Count == 0) return;
+            long now = Environment.TickCount64;
+            for (int i = _toasts.Count - 1; i >= 0; i--)
+            {
+                if (_toasts[i].ExpiresAtMs <= now) _toasts.RemoveAt(i);
+            }
+            if (_toasts.Count == 0) return;
+            for (int i = 0; i < _toasts.Count; i++) _toastSnap.Add(_toasts[i]);
         }
-        if (active is null) return;
 
         float scale = Math.Max(0.5f, ui.Scale);
         float w = st.DisplayWidth > 0 ? st.DisplayWidth : 1600f;
@@ -1619,8 +1766,8 @@ public sealed partial class OverlayClientMod : IClientMod
         ui.SetNextWindowPos(w - (16f * scale), h - (16f * scale), OverlayCond.Always, 1f, 1f);
         ui.SetNextWindowBgAlpha(0.95f);
         ui.BeginWindow("##lece_toasts", OverlayWindowFlags.HudStrip);
-        foreach (ToastEntry t in active)
-            ui.TextColored(t.Color, t.Text);
+        for (int i = 0; i < _toastSnap.Count; i++)
+            ui.TextColored(_toastSnap[i].Color, _toastSnap[i].Text);
         ui.EndWindow();
     }
 
@@ -1702,10 +1849,19 @@ public sealed partial class OverlayClientMod : IClientMod
             if (r.TryGetProperty("hkMarkPass", out var k2) && k2.TryGetUInt16(out ushort v2)) _hkMarkPass = v2;
             if (r.TryGetProperty("hkMarkFail", out var k3) && k3.TryGetUInt16(out ushort v3)) _hkMarkFail = v3;
         }
-        catch (Exception) { }
+        catch (Exception ex)
+        {
+            _ctx?.Logger.Warn($"Failed to load overlay settings '{_settingsPath}': {ex.Message}");
+        }
     }
 
     void SaveClientSettings()
+    {
+        _settingsDirty = true;
+        _settingsDirtyAtMs = Environment.TickCount64;
+    }
+
+    void SaveClientSettingsNow()
     {
         try
         {
@@ -1726,7 +1882,10 @@ public sealed partial class OverlayClientMod : IClientMod
             File.WriteAllText(tmp, json, new UTF8Encoding(false));
             File.Move(tmp, _settingsPath, overwrite: true);
         }
-        catch (Exception) { }
+        catch (Exception ex)
+        {
+            _ctx?.Logger.Warn($"Failed to save overlay settings '{_settingsPath}': {ex.Message}");
+        }
     }
 
     string HandleNavigateAction(string? body)

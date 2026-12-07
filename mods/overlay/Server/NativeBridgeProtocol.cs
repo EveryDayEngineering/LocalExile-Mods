@@ -31,8 +31,11 @@ internal sealed class NativeBridgeProtocol
     }
 
     readonly ConditionalWeakTable<Player, ClientStatus> _clients = new();
+    Action<string>? _log;
     int _readyCount;
     long _sequence;
+
+    public void SetLogger(Action<string>? log) => _log = log;
 
     public int ReadyClientCount => Volatile.Read(ref _readyCount);
 
@@ -117,7 +120,10 @@ internal sealed class NativeBridgeProtocol
         long seq = Interlocked.Increment(ref _sequence);
         byte[] envelope = EncodeEnvelope(channel, messageType, payloadJson, seq);
         if (envelope.Length > 65_500)
+        {
+            _log?.Invoke($"Dropped oversized {channel}/{messageType} frame ({envelope.Length} bytes > 65500).");
             return Task.CompletedTask;
+        }
         byte[] packet = InstanceRulesets.Data(HostRulesetId, envelope);
         return Program.Send(player, packet, label);
     }
@@ -195,7 +201,7 @@ internal sealed class NativeBridgeProtocol
         using (var w = new Utf8JsonWriter(buffer))
         {
             w.WriteStartObject();
-            w.WriteString("serverVersion", "LocalExile-3.29.3d");
+            w.WriteString("serverVersion", "LocalExile-0.7.3-beta");
             w.WriteString("bridgeVersion", "1.5.0");
             w.WriteNumber("protocolVersion", ProtocolVersion);
             w.WriteNumber("hostRulesetId", HostRulesetId);
@@ -264,6 +270,10 @@ internal sealed class NativeBridgeProtocol
         if (offset + channelLen + 2 > frame.Length) return false;
         channel = Encoding.UTF8.GetString(frame.Slice(offset, channelLen));
         offset += channelLen;
+
+        if (!string.Equals(channel, SystemChannel, StringComparison.Ordinal)
+            && !string.Equals(channel, ModChannel, StringComparison.Ordinal))
+            return false;
 
         ushort typeLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
         offset += 2;
