@@ -15,7 +15,7 @@
   the LocalExile.Client.Sdk package in -ClientSdkFeed (a folder holding the .nupkg files of LocalExile-ClientExtender releases),
   and its payload folder.
   -Tag (<id>-v<version>, as the release workflow passes it) fails when the mod's mod.json has another version.
-  Run from the repository root: tools/build-release.ps1 itemquantity
+  Run from the repository root: .github/scripts/build-release.ps1 itemquantity
 #>
 param(
     [Parameter(Position = 0)][string]$Id,
@@ -25,7 +25,7 @@ param(
     [string]$OutFolder
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if (-not $LocalExileRoot) { $LocalExileRoot = Join-Path (Split-Path $root -Parent) 'LocalExile' }
 if (-not $OutFolder) { $OutFolder = Join-Path $root 'out' }
 $LocalExileRoot = (Resolve-Path -LiteralPath $LocalExileRoot).Path
@@ -39,7 +39,7 @@ if ($Tag) {
     $Id = $Matches[1]
     $tagVersion = $Matches[2]
 }
-if (-not $Id) { throw 'Name the mod: tools/build-release.ps1 <id>, or -Tag <id>-v<version>.' }
+if (-not $Id) { throw 'Name the mod: .github/scripts/build-release.ps1 <id>, or -Tag <id>-v<version>.' }
 
 $folder = Join-Path (Join-Path $root 'mods') $Id
 if (-not (Test-Path -LiteralPath (Join-Path $folder 'mod.json'))) { throw "There is no mod $Id (mods/$Id/mod.json)." }
