@@ -51,6 +51,7 @@ public sealed partial class QolMod : IMod, IDisposable
         public DateTime LastPortalAt;
         public bool Busy;
         public DateTime NextWatch;
+        public DateTime NextRefill;
     }
 
     // The Player object is new in every area, so the price switch is kept by character name (and saved, unless the
@@ -166,7 +167,7 @@ public sealed partial class QolMod : IMod, IDisposable
                 await SweepAutoLoot(player, state);
             }
             await WatchPrices(player, state);
-            await RefillUniques(player);
+            await RefillUniques(player, state);
         }
         if (!state.Busy)
         {

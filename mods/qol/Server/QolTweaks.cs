@@ -15,14 +15,12 @@ public sealed partial class QolMod
         return index;
     }
 
-    DateTime _nextRefill;
-
     /// <summary>A unique tab cell left empty by taking its unique out gets the next copy from the copies tab.</summary>
-    async Task RefillUniques(Player player)
+    async Task RefillUniques(Player player, PlayerState state)
     {
-        if (!_choices.UniqueCopies || !player.StashOpen || DateTime.UtcNow < _nextRefill) return;
-        _nextRefill = DateTime.UtcNow.AddSeconds(1);
-        var stash = Game.StashOf(player);
+        if (!_choices.UniqueCopies || !player.StashOpen || player.TradeStashOpen || player.GuildStashOpen || DateTime.UtcNow < state.NextRefill) return;
+        state.NextRefill = DateTime.UtcNow.AddSeconds(1);
+        var stash = Game.PersonalStashOf(player);
         int copies = CopiesTabOf(stash, make: false);
         var uniqueTab = stash.Records(null).FirstOrDefault(t => t.Type == 4 && !t.Hidden && t.HiddenKey == 0);
         if (copies < 0 || uniqueTab is null) return;
@@ -36,7 +34,16 @@ public sealed partial class QolMod
             {
                 if (stash.Take(copies, copy.Id) is not { } taken) return;
                 placed = stash.Place(page, 0, 0, taken, Game.ShapeOf, out _);
-                if (placed is null || placed.Value.Displaced is not null) stash.AddStacked(copies, taken.Item, Game.ShapeOf, out _);
+                if (placed is null)
+                {
+                    stash.Place(copies, copy.X, copy.Y, taken, Game.ShapeOf, out _);
+                }
+                else if (placed.Value.Displaced is { } displaced)
+                {
+                    stash.Take(page, placed.Value.Placed.Id);
+                    stash.Place(page, 0, 0, displaced, Game.ShapeOf, out _);
+                    stash.Place(copies, copy.X, copy.Y, taken, Game.ShapeOf, out _);
+                }
             });
             if (placed is not { Displaced: null } done) continue;
             await Game.SendTabChange(player, stash, copies, [copy.Id], [], "qol: a unique copy leaves the copies tab");
@@ -65,7 +72,7 @@ public sealed partial class QolMod
             Tell(player, "no crafting bench recipes found in client data.");
             return;
         }
-        var stashFlags = Game.StashOf(player).LeagueQuestFlags;
+        var stashFlags = Game.PersonalStashOf(player).LeagueQuestFlags;
         var playerFlags = player.Character.LeagueQuestFlags;
         var missing = all.Where(id => !stashFlags.Contains(id) || !playerFlags.Contains(id)).OrderBy(id => id).ToList();
         if (missing.Count == 0)

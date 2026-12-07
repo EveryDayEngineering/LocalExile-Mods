@@ -36,9 +36,8 @@
     <Reference Include="LocalExile.Client.Sdk" Condition="'$(_Sdk)' == 'dll'" HintPath="$(_SdkDllPath)" Private="false" />
     <PackageReference Include="LocalExile.Client.Sdk" Version="1.2.3" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
 
-    <!-- The unified dual-side mod.json beside qol.Client.dll for the LECE ClientModLoader; settings.json holds the
-         buttons' places and keys (the mod uses its defaults without it). -->
+    <!-- The unified dual-side mod.json beside qol.Client.dll for the LECE ClientModLoader (client-settings.json
+         is optional; the mod uses its built-in defaults without it). -->
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="settings.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

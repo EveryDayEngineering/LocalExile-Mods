@@ -179,7 +179,7 @@ public sealed partial class QolMod
             var alloc = ground.AllocationOf(id);
             if (ground.Take(id, lying) is null) continue;
             var updated = lying with { Item = lying.Item with { Identified = true } };
-            uint newId = ground.Redrop(updated, hasPeers ? by : player, shared: hasPeers && shared, alloc);
+            uint newId = ground.Redrop(updated, by, shared, alloc);
             replaced.Add((id, newId, updated));
         }
         foreach (var (old, newId, updated) in replaced)

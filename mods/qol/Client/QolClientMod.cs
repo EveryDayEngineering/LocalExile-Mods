@@ -88,7 +88,7 @@ public sealed class QolClientMod : IClientMod
         _unloading = false;
         _shiftHeld = false;
         _latestState = State.None;
-        _s = Settings.Read(Path.Combine(context.ModDirectory, "settings.json"), context.Logger);
+        _s = Settings.Read(Path.Combine(context.ModDirectory, "client-settings.json"), context.Logger);
         IGameServices game = context.Game;
 
         Buttons bs = _s.Buttons;
@@ -872,7 +872,7 @@ public sealed class QolClientMod : IClientMod
             }
             catch (Exception e) when (e is JsonException or IOException)
             {
-                log.Warn($"qol: settings.json not read ({e.Message}): the defaults are used");
+                log.Warn($"qol: client-settings.json not read ({e.Message}): the defaults are used");
                 return new();
             }
         }

@@ -91,10 +91,16 @@ public sealed partial class QolMod
     static int ResolveTab(AccountStash stash, int? tabOverride) =>
         tabOverride is int t && t >= 0 && t < stash.Count && stash.IsShownTab(t) ? t : stash.LastTab;
 
+    AccountStash? OpenPersonalStash(Player player)
+    {
+        if (!player.StashOpen) { Tell(player, "open your stash first"); return null; }
+        if (player.TradeStashOpen || player.GuildStashOpen) { Tell(player, "close the guild or trade stash first"); return null; }
+        return Game.PersonalStashOf(player);
+    }
+
     async Task DepositAll(Player player, int? tabOverride = null)
     {
-        if (!player.StashOpen) { Tell(player, "open your stash first"); return; }
-        var stash = Game.StashOf(player);
+        if (OpenPersonalStash(player) is not { } stash) return;
         var items = Game.ItemsOf(player);
         var catalog = Game.ItemsFor(player);
         var tabs = stash.Records(null).Where(t => !t.Hidden && t.HiddenKey == 0 && t.Type != 16).ToList();
@@ -164,8 +170,7 @@ public sealed partial class QolMod
 
     async Task VendorTab(Player player, PlayerState state, int? tabOverride = null)
     {
-        if (!player.StashOpen) { Tell(player, "open your stash first"); return; }
-        var stash = Game.StashOf(player);
+        if (OpenPersonalStash(player) is not { } stash) return;
         int tab = ResolveTab(stash, tabOverride);
         if (stash.TabType(tab) is not { } type || !IsGridType(type) || type == 2)
         {
@@ -194,6 +199,7 @@ public sealed partial class QolMod
         var gone = new List<uint>();
         var now = new List<InventoryItem>();
         long gold = 0;
+        uint totalGold = 0;
         string? why = null;
         Saves.Atomically(() =>
         {
@@ -210,9 +216,11 @@ public sealed partial class QolMod
                 }
                 else why = w;
             }
-            if (gold > 0) stash.AddGold(gold);
+            if (gold > 0) totalGold = stash.AddGold(gold);
         });
         await Game.SendTabChange(player, stash, tab, gone, now.DistinctBy(i => i.Id).ToList(), $"qol: vendored stash tab {tab}");
+        if (gold > 0)
+            await Program.Send(player, InstanceEntities.Gold(totalGold), $"qol: vendored stash tab {tab} (+{gold} gold, total {totalGold})");
         string got = string.Join(", ", rewards.GroupBy(r => catalog.ByHash(r.TypeHash)?.Name ?? "?")
             .Select(g => $"{g.Sum(r => r.StackSize)} {g.Key}"));
         Tell(player, $"sold {gone.Count} item(s) from \"{stash.NameOf(tab)}\" for {(got.Length > 0 ? got : "nothing")}" + (why is null ? "" : $" ({why})"));
@@ -332,8 +340,7 @@ public sealed partial class QolMod
 
     async Task SortTab(Player player, int? tabOverride = null)
     {
-        if (!player.StashOpen) { Tell(player, "open your stash first"); return; }
-        var stash = Game.StashOf(player);
+        if (OpenPersonalStash(player) is not { } stash) return;
         var catalog = Game.ItemsFor(player);
         int tab = ResolveTab(stash, tabOverride);
         // NormalStash, PremiumStash (12 x 12) and QuadStash (24 x 24).
@@ -396,14 +403,16 @@ public sealed partial class QolMod
 
     async Task IdentifyTab(Player player, int? tabOverride = null)
     {
-        if (!player.StashOpen) { Tell(player, "open your stash first"); return; }
-        var stash = Game.StashOf(player);
+        if (OpenPersonalStash(player) is not { } stash) return;
         int tab = ResolveTab(stash, tabOverride);
         if (stash.TabType(tab) is not { } tabType || tabType == 16)
         { Tell(player, "open a stash tab to identify its items"); return; }
-        var pages = tabType == 5
-            ? stash.MapChildren(tab).Prepend(tab).Distinct().ToList()
-            : new List<int> { tab };
+        var pages = tabType switch
+        {
+            5 => stash.MapChildren(tab).Prepend(tab).Distinct().ToList(),
+            4 => stash.UniqueChildren(tab).Prepend(tab).Distinct().ToList(),
+            _ => new List<int> { tab },
+        };
         var goneByPage = new Dictionary<int, List<uint>>();
         var updatedByPage = new Dictionary<int, List<InventoryItem>>();
         int total = 0;
@@ -439,8 +448,7 @@ public sealed partial class QolMod
 
     async Task UpgradeMaps(Player player)
     {
-        if (!player.StashOpen) { Tell(player, "open your stash first"); return; }
-        var stash = Game.StashOf(player);
+        if (OpenPersonalStash(player) is not { } stash) return;
         var catalog = Game.ItemsFor(player);
         var mapTab = stash.Records(null).FirstOrDefault(t => t.Type == 5 && !t.Hidden && t.HiddenKey == 0);
         if (mapTab is null) { Tell(player, "you have no map tab"); return; }

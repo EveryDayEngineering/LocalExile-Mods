@@ -70,7 +70,12 @@ internal sealed class QolNativeBridge
             state.LastPushedJson = "";
     }
 
-    public void RemovePlayer(Player player) => _clients.Remove(player);
+    public void RemovePlayer(Player player)
+    {
+        if (_clients.TryGetValue(player, out var st) && st.Channel is { } ch)
+            _sessions.TryRemove(ch.ConnectionId, out _);
+        _clients.Remove(player);
+    }
 
     public void Clear()
     {
