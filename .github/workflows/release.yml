@@ -53,7 +53,7 @@ jobs:
           EOF
       - name: Build the zip
         shell: pwsh
-        run: ./LocalExile-Mods/tools/build-release.ps1 -Tag "$env:GITHUB_REF_NAME" -LocalExileRoot LocalExile -ClientSdkFeed client-sdk -OutFolder out
+        run: ./LocalExile-Mods/.github/scripts/build-release.ps1 -Tag "$env:GITHUB_REF_NAME" -LocalExileRoot LocalExile -ClientSdkFeed client-sdk -OutFolder out
       - name: Draft the release
         shell: bash
         env:

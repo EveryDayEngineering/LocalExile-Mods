@@ -72,7 +72,7 @@ mods/<id>/
 - `compatibleClientVersions` lists the LocalExile versions the mod works with (`["0.7.2-beta"]`; at least one, each a
   LocalExile release version without the `v`). Waypoint shows them in My Mods and Browse, marks a mod whose list does not
   hold the player's LocalExile version, and asks before installing or building it. Add a version once the mod is checked
-  against it; `tools/build-index.ps1` refuses a mod without the field.
+  against it; `.github/scripts/build-index.ps1` refuses a mod without the field.
   - A mod that needs **no change in LocalExile** lists the
     [latest LocalExile release](https://github.com/LocalExile/LocalExile/releases/latest).
   - A mod that **needs a change in LocalExile** (a new general hook or a fix: see
@@ -100,12 +100,12 @@ mods/<id>/
   `bin/`, `obj/`, or other build output.
 - A mod with a **client half** for LECE (`nativeClient` in its `mod.json`) keeps it in `Client/` with one `.csproj` and
   a `Client/Directory.Build.props`, which builds nothing unless the client SDK is given (Waypoint builds every project
-  of a source install), and its client payload files in the folder `payloadDir` names. `tools/build-release.ps1` puts
+  of a source install), and its client payload files in the folder `payloadDir` names. `.github/scripts/build-release.ps1` puts
   both in the release zip. **Client mods must use LECE exclusively — never DLL injection, external overlays, or custom
   memory hooks.**
 - A mod lists in its README the chat commands it adds; a command name is not taken by another mod here.
 - **Mod pull requests may ONLY touch files under `mods/<id>/`:** Do **not** edit root `README.md`, `mods.json`,
-  `.github/`, `tools/`, `AGENTS.md`, or `mods/Directory.Build.props` in a mod PR. GitHub Actions automatically
+  `.github/`, `AGENTS.md`, or `mods/Directory.Build.props` in a mod PR. GitHub Actions automatically
   regenerates `mods.json` and the root `README.md` mod table after a PR merges to `main`, and CI rejects mod PRs that
   touch files outside `mods/<id>/`.
 
@@ -143,9 +143,9 @@ without one, from its source. It also installs a mod folder from disk.
   `<id>-<version>.zip` holding exactly what goes into `Mods/Binaries/<id>/` (`mod.json`, `settings.json`, the scripts or
   the built `.dll`, its other files, its `Leagues/` and `sql/`). The release notes say which LocalExile versions it
   works with.
-- A maintainer pushes the tag; the `Mod release` workflow builds the zip with `tools/build-release.ps1` against
+- A maintainer pushes the tag; the `Mod release` workflow builds the zip with `.github/scripts/build-release.ps1` against
   LocalExile's `main` (or the ref in the repository variable `LOCALEXILE_REF`) and makes a draft release, which the
-  maintainer publishes after trying it in game. `tools/build-release.ps1 <id>` builds the same zip into `out/`.
+  maintainer publishes after trying it in game. `.github/scripts/build-release.ps1 <id>` builds the same zip into `out/`.
 - The maintainers publish the releases of this repository. Never create a tag or a release here yourself.
 
 ## Testing

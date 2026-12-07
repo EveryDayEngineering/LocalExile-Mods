@@ -8,7 +8,7 @@ on:
     branches: [main]
     paths:
       - "mods/**"
-      - "tools/build-index.ps1"
+      - ".github/scripts/build-index.ps1"
   workflow_dispatch:
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
           ssh-key: ${{ secrets.INDEX_DEPLOY_KEY }}
       - name: Regenerate mods.json and README.md
         shell: pwsh
-        run: ./tools/build-index.ps1
+        run: ./.github/scripts/build-index.ps1
       - name: Commit and push if changed
         shell: bash
         run: |
