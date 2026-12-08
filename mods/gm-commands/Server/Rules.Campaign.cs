@@ -109,16 +109,25 @@ static partial class GmCommandsRules
         return given;
     }
 
-    // A lethal hit of exactly the monster's life, through the same path a skill hit takes (ApplyMonsterHitLocked,
-    // NotifyMonsterHit → MonsterKilled): the death animation, experience within range, drops, quest flags and quest item
-    // drops. A boss's stage (Hillock's sword) is skipped: it would leave the boss alive at full life.
+    // A lethal hit through the same path a skill hit takes (ApplyMonsterHitLocked, NotifyMonsterHit -> MonsterKilled):
+    // the death animation, experience within range, drops, quest flags and quest item drops. A boss's stage (Hillock's
+    // sword) is skipped: it would leave the boss alive at full life. Include headroom above Life so Energy Shield, Ward,
+    // and Somatic Shell on monsters such as Kadavrus the Defiler cannot absorb the killing blow.
     static async Task<bool> KillMonster(Player player, uint id, SpawnedMonster m)
     {
         if (!ReferenceEquals(player.Area.Monsters.GetValueOrDefault(id), m) || m.Dead || m.Life == 0) return false;
         m.StageTaken = true;
         m.StageRunning = false;
-        int damage = (int)Math.Min(int.MaxValue, m.Life);
+        int damage = (int)Math.Min(int.MaxValue, (long)m.Life + (long)m.MaxLife * 4);
         if (ApplyMonsterHitLocked(player, m, damage) is not { } h) return false;
+        if (h.Life > 0 && !m.ThresholdReached && !m.Invulnerable && m.LifePhases is null && damage < int.MaxValue)
+        {
+            await NotifyMonsterHit(player, id, m, h, damage, "/kill");
+            if (!ReferenceEquals(player.Area.Monsters.GetValueOrDefault(id), m) || m.Dead || m.Life == 0) return true;
+            damage = int.MaxValue;
+            if (ApplyMonsterHitLocked(player, m, damage) is not { } h2) return false;
+            h = h2;
+        }
         await NotifyMonsterHit(player, id, m, h, damage, "/kill");
         return h.Life == 0 || m.ThresholdReached;
     }
