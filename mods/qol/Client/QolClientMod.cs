@@ -509,13 +509,19 @@ public sealed class QolClientMod : IClientMod
     void OnFrame(float dt)
     {
         if (_unloading || _ctx is null) return;
+        State stNow = _latestState;
+        bool trackShift = stNow.Connected && stNow.ShiftOpensCurrency && _ctx.Game.Screens.IsInGame;
         bool shift = false;
-        try { shift = (_ctx.Game.Input.ActiveModifiers & KeyModifiers.Shift) != 0; }
-        catch (Exception) { }
+        if (trackShift)
+        {
+            try { shift = (_ctx.Game.Input.ActiveModifiers & KeyModifiers.Shift) != 0; }
+            catch (Exception) { }
+        }
         if (shift != _shiftHeld)
         {
             _shiftHeld = shift;
-            try { _ctx.Net.Send(new QolShiftRequest(shift), "Shift"); } catch { }
+            if (trackShift || !shift)
+                try { _ctx.Net.Send(new QolShiftRequest(shift), "Shift"); } catch { }
         }
         _sinceApply += dt;
         _sinceHeartbeat += dt;
@@ -799,17 +805,18 @@ public sealed class QolClientMod : IClientMod
         public bool Prices { get; set; }
         public bool FreePortalKey { get; set; }
         public bool CollapseTabList { get; set; } = true;
+        public bool ShiftOpensCurrency { get; set; } = true;
         public string? TabType { get; set; }
         public bool VendorArmed { get; set; }
         public string? Message { get; set; }
     }
 
-    sealed record State(bool Connected, bool Prices, bool FreePortalKey, bool CollapseTabList, string TabType, bool VendorArmed, string Message)
+    sealed record State(bool Connected, bool Prices, bool FreePortalKey, bool CollapseTabList, bool ShiftOpensCurrency, string TabType, bool VendorArmed, string Message)
     {
-        public static readonly State None = new(false, false, false, true, "", false, "");
+        public static readonly State None = new(false, false, false, true, true, "", false, "");
 
         public static State FromPush(QolStatePush p) => new(
-            p.Connected, p.Prices, p.FreePortalKey, p.CollapseTabList,
+            p.Connected, p.Prices, p.FreePortalKey, p.CollapseTabList, p.ShiftOpensCurrency,
             p.TabType ?? "", p.VendorArmed, p.Message ?? "");
     }
 

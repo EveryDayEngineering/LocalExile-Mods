@@ -37,11 +37,20 @@ internal sealed class QolNativeBridge
         public bool ShiftHeld;
     }
 
+    internal readonly record struct StateSnapshot(
+        bool Prices,
+        bool FreePortalKey,
+        bool CollapseTabList,
+        bool ShiftOpensCurrency,
+        string TabType,
+        bool VendorArmed,
+        string Message);
+
     internal sealed class ClientState
     {
         public IClientChannel? Channel;
         public SessionPrefs? Prefs;
-        public string LastPushedJson = "";
+        public StateSnapshot? LastPushed;
     }
 
     public bool IsShiftHeld(Player player) => TryGetState(player, out var st) && (st.Prefs?.ShiftHeld ?? false);
@@ -67,7 +76,7 @@ internal sealed class QolNativeBridge
     public void InvalidateLastPush(Player player)
     {
         if (_clients.TryGetValue(player, out var state))
-            state.LastPushedJson = "";
+            state.LastPushed = null;
     }
 
     public void RemovePlayer(Player player)
@@ -103,7 +112,7 @@ internal sealed class QolNativeBridge
                 var st = _clients.GetOrCreateValue(channel.Player);
                 st.Channel = channel;
                 st.Prefs = prefs;
-                st.LastPushedJson = "";
+                st.LastPushed = null;
             }
 
             if (!HasExternalGatewayBus())
@@ -133,7 +142,7 @@ internal sealed class QolNativeBridge
             string? action = ReadString(payloadJson, "action");
             if (!string.IsNullOrWhiteSpace(action))
             {
-                currentState.LastPushedJson = "";
+                currentState.LastPushed = null;
                 onAction(channel.Player, action);
             }
             return true;
@@ -143,7 +152,7 @@ internal sealed class QolNativeBridge
         {
             sessionPrefs.WantGems = ReadBool(payloadJson, "wantGems", sessionPrefs.WantGems);
             sessionPrefs.WantCrafts = ReadBool(payloadJson, "wantCrafts", sessionPrefs.WantCrafts);
-            currentState.LastPushedJson = "";
+            currentState.LastPushed = null;
             await onPushState(channel.Player, currentState, channel).ConfigureAwait(false);
             return true;
         }
@@ -157,11 +166,30 @@ internal sealed class QolNativeBridge
         return true;
     }
 
-    public async Task SendStateIfChangedAsync(ClientState state, IClientChannel channel, string stateJson)
+    public async Task SendStateIfChangedAsync(ClientState state, IClientChannel channel, StateSnapshot snapshot)
     {
-        if (string.Equals(state.LastPushedJson, stateJson, StringComparison.Ordinal)) return;
-        state.LastPushedJson = stateJson;
-        await SendEnvelopeAsync(channel, ModChannel, StatePushMessageType, stateJson, "qol: state push").ConfigureAwait(false);
+        if (state.LastPushed == snapshot) return;
+        state.LastPushed = snapshot;
+        await SendEnvelopeAsync(channel, ModChannel, StatePushMessageType, SerializeStateJson(snapshot), "qol: state push").ConfigureAwait(false);
+    }
+
+    static string SerializeStateJson(in StateSnapshot s)
+    {
+        var buffer = new ArrayBufferWriter<byte>(512);
+        using (var w = new Utf8JsonWriter(buffer))
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("connected", true);
+            w.WriteBoolean("prices", s.Prices);
+            w.WriteBoolean("freePortalKey", s.FreePortalKey);
+            w.WriteBoolean("collapseTabList", s.CollapseTabList);
+            w.WriteBoolean("shiftOpensCurrency", s.ShiftOpensCurrency);
+            w.WriteString("tabType", s.TabType);
+            w.WriteBoolean("vendorArmed", s.VendorArmed);
+            w.WriteString("message", s.Message);
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
     async Task SendEnvelopeAsync(IClientChannel channel, string envChannel, string messageType, string payloadJson, string log)

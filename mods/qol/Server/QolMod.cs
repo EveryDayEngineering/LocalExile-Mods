@@ -115,7 +115,7 @@ public sealed partial class QolMod : IMod, IDisposable
         mod.Lifetime.Own(new Cleanup(CleanupOnUnload));
         Client.OnRuleset(id, QolNativeBridge.HostRulesetId, (channel, payload) =>
             _bridge.TryHandleRulesetAsync(channel, payload, Ask, (player, st, ch) =>
-                _bridge.SendStateIfChangedAsync(st, ch, BuildStateJson(player))));
+                _bridge.SendStateIfChangedAsync(st, ch, BuildStateSnapshot(player))));
         GameEvents.PlayerLeaving.Add(id, (player, _) =>
         {
             _bridge.RemovePlayer(player);
@@ -184,7 +184,7 @@ public sealed partial class QolMod : IMod, IDisposable
             }
         }
         if (_bridge.TryGetState(player, out var bridgeState) && bridgeState.Channel is { } channel)
-            await _bridge.SendStateIfChangedAsync(bridgeState, channel, BuildStateJson(player));
+            await _bridge.SendStateIfChangedAsync(bridgeState, channel, BuildStateSnapshot(player));
     }
 
     async Task Run(Player player, PlayerState state, string what)
@@ -298,7 +298,7 @@ public sealed partial class QolMod : IMod, IDisposable
         }
     }
 
-    string BuildStateJson(Player player)
+    QolNativeBridge.StateSnapshot BuildStateSnapshot(Player player)
     {
         var state = StateOf(player);
         string tabType = "";
@@ -311,21 +311,16 @@ public sealed partial class QolMod : IMod, IDisposable
             }
             catch (Exception e) when (e is InvalidOperationException or ArgumentException) { }
         }
-        bool fresh = DateTime.UtcNow - state.MessageAt < TimeSpan.FromSeconds(6);
-
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>(512);
-        using (var w = new Utf8JsonWriter(buffer))
-        {
-            w.WriteStartObject();
-            w.WriteBoolean("connected", true);
-            w.WriteBoolean("prices", state.Prices);
-            w.WriteBoolean("freePortalKey", _choices.FreePortalKey);
-            w.WriteBoolean("collapseTabList", (_choices.StashOpen ?? new()).CollapseTabList);
-            w.WriteString("tabType", tabType);
-            w.WriteBoolean("vendorArmed", DateTime.UtcNow < state.VendorArmedUntil);
-            w.WriteString("message", fresh ? state.Message : "");
-            w.WriteEndObject();
-        }
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        var nowUtc = DateTime.UtcNow;
+        bool fresh = nowUtc - state.MessageAt < TimeSpan.FromSeconds(6);
+        var so = _choices.StashOpen ?? new();
+        return new(
+            state.Prices,
+            _choices.FreePortalKey,
+            so.CollapseTabList,
+            so.ShiftOpensCurrency,
+            tabType,
+            nowUtc < state.VendorArmedUntil,
+            fresh ? state.Message : "");
     }
 }
