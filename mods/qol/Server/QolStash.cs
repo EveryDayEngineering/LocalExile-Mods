@@ -212,7 +212,7 @@ public sealed partial class QolMod
         var rewards = quote.Rewards;
         var catalog = Game.ItemsFor(player);
         var gone = new List<uint>();
-        var now = new List<InventoryItem>();
+        var now = new Dictionary<uint, InventoryItem>();
         long gold = 0;
         uint totalGold = 0;
         string? why = null;
@@ -225,15 +225,15 @@ public sealed partial class QolMod
                 if (catalog.ByHash(reward.TypeHash)?.Class == ItemDrops.GoldClass) { gold += reward.StackSize; continue; }
                 if (stash.AddStacked(tab, reward, Game.ShapeOf, out string w) is { } s)
                 {
-                    now.AddRange(s.Changed);
-                    now.AddRange(s.Added);
+                    foreach (var item in s.Changed) now[item.Id] = item;
+                    foreach (var item in s.Added) now[item.Id] = item;
                     if (s.Left > 0) why = "some of the reward did not fit";
                 }
                 else why = w;
             }
             if (gold > 0) totalGold = stash.AddGold(gold);
         });
-        await Game.SendTabChange(player, stash, tab, gone, now.DistinctBy(i => i.Id).ToList(), $"qol: vendored stash tab {tab}");
+        await Game.SendTabChange(player, stash, tab, gone, [.. now.Values], $"qol: vendored stash tab {tab}");
         if (gold > 0)
             await Program.Send(player, InstanceEntities.Gold(totalGold), $"qol: vendored stash tab {tab} (+{gold} gold, total {totalGold})");
         string got = string.Join(", ", rewards.GroupBy(r => catalog.ByHash(r.TypeHash)?.Name ?? "?")
@@ -535,8 +535,9 @@ public sealed partial class QolMod
                         if (stash.Take(p, it.Id) is not null) (gone.TryGetValue(p, out var l) ? l : gone[p] = []).Add(it.Id);
                     (made.TryGetValue(page, out var m) ? m : made[page] = []).AddRange(added.Added);
                     counts[tier + 1] = counts.GetValueOrDefault(tier + 1) + 1;
-                    // The new map counts for the next tier up: three tier 1s and six more can make a tier 3.
-                    maps.Add((page, added.Added[0], tier + 1));
+                    // The new normal map counts for the next tier up only when normal maps are enabled for upgrades.
+                    if (rarities.Contains(ItemRarity.Normal))
+                        maps.Add((page, added.Added[0], tier + 1));
                     maps.RemoveAll(x => three.Any(t => t.Item.Id == x.Item.Id));
                 }
             }
