@@ -567,7 +567,7 @@ public sealed partial class QolMod
         if (player.Closed || player.LeavingArea || player.StashObject == 0 || use.TargetId != player.StashObject)
             return false;
 
-        var so = _choices.StashOpen ?? new();
+        var so = _choices.StashOpen ?? DefaultStashOpen;
         if (!so.DefaultLeftmost && !so.ShiftOpensCurrency)
             return false;
 

@@ -842,7 +842,7 @@ public sealed class QolClientMod : IClientMod
         public Place InventorySort { get; set; } = new() { X = -205, Y = 810, Width = 140, Height = 36 };
         public Place InventoryIdentify { get; set; } = new() { X = -205, Y = 768, Width = 140, Height = 36 };
         public bool InventorySortAlways { get; set; }
-        public Place Prices { get; set; } = new() { Show = false, X = 695, Y = 1393, Width = 150, Height = 30 };
+        public Place Prices { get; set; } = new() { Show = false, X = 826, Y = 1393, Width = 150, Height = 30 };
         // The stash row, centered under the grid and above Highlight Items.
         public Place Deposit { get; set; } = new() { X = 150, Y = 1236, Width = 180, Height = 36, InRow = true };
         public Place SortTab { get; set; } = new() { X = 150, Y = 1236, Width = 146, Height = 36, InRow = true };

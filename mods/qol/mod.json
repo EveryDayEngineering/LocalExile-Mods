@@ -5,7 +5,8 @@
   "author": "marshmellion",
   "version": "1.0.8",
   "compatibleClientVersions": [
-    "0.7.2-beta"
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": [

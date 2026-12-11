@@ -27,6 +27,7 @@ public sealed partial class QolMod : IMod, IDisposable
         RequirementChoices? Requirements = null, bool FreePortalKey = true,
         StashOpenChoices? StashOpen = null);
 
+    static readonly StashOpenChoices DefaultStashOpen = new();
     Choices _choices = new(new(["Portal Scroll", "Scroll of Wisdom"]), new(), new(), new(["normal", "magic", "rare"]));
     Action<string> _log = _ => { };
     readonly QolNativeBridge _bridge = new();
@@ -313,7 +314,7 @@ public sealed partial class QolMod : IMod, IDisposable
         }
         var nowUtc = DateTime.UtcNow;
         bool fresh = nowUtc - state.MessageAt < TimeSpan.FromSeconds(6);
-        var so = _choices.StashOpen ?? new();
+        var so = _choices.StashOpen ?? DefaultStashOpen;
         return new(
             state.Prices,
             _choices.FreePortalKey,

@@ -23,7 +23,7 @@
 | `/qol autogold [on\|off]` | | | Toggles zero-ground Auto-Collect Gold (gold goes straight to your stash with the native popup) |
 | `/qol autohide [on\|off]` | | | Toggles automatic removal of ground items hidden by your active loot filter (never removes gold, quest items, or player-dropped items) |
 | `/qol autostash [on\|off]` | | | Toggles automatic pickup & stashing of dropped currency, fragments, scarabs, essences, fossils, oils, catalysts, splinters, breachstones, divination cards, incubators, and vault keys into matching stash tabs |
-| `/qol prices [on\|off]` | **Prices** (HUD) | `F8` | Toggles currency pickup price popups (powered by Live Economy) |
+| `/qol prices [on\|off]` | **Prices** *(optional HUD)* | `F8` | Toggles currency pickup price popups (powered by Live Economy) |
 | `/qol status` | | | Prints current QoL status and toggle states in chat |
 | *(client only)* | | `F9` | Hides or shows the QoL HUD buttons |
 
@@ -65,7 +65,7 @@ Compared to the EX-citing Build variant, the following features depend on EX-cit
 
 - **65,000 Stack Sizes** (`stackSize` / `content/stacks.json` ContentPatch) — *Disabled / not included*
 - **Custom Orb Popup Icons & Currency Tab ContentPatches** (`content/popups.json`, `content/currencytab.json`) — *Disabled / not included (uses the native gold popup icon by default)*
-- **Gem Attribute Requirement Bypass & Weapon-Hand Rule Bypasses** (`requirements.gems`, `requirements.anyHands`, `requirements.twoHandedOffHand`) — *Disabled / not included (gear item level and Strength/Dexterity/Intelligence requirement toggles are included)*
+- **Weapon-Hand Rule Bypasses** (`requirements.anyHands`, `requirements.twoHandedOffHand`) — *Disabled / not included (item level and Strength/Dexterity/Intelligence requirement toggles are included; attribute toggles apply to both gear and gems)*
 - **LECE Harvest Crafts Panel (`Harvest.ui`) & Alternate-Quality Gems Panel (`Gems.ui`)** — *Disabled / not included*
 - **Cross-Mod Toast Relay (`toasts`)** — *Disabled / not included*
 - **Map Device `/qol open` (`openmap`) command** — *Disabled / not included*

@@ -150,7 +150,7 @@
           "type": "choice",
           "default": "gold",
           "label": "The popup's picture",
-          "description": "gold: the native gold coin popup icon. orbs: custom orb icons when present, falling back to Sanctum currency.",
+          "description": "gold: the native gold coin popup icon. orbs: falls back to the native Sanctum currency icon unless custom orb icons are present.",
           "options": [
             "gold",
             "orbs"
@@ -271,19 +271,19 @@
           "type": "bool",
           "default": false,
           "label": "No strength requirements",
-          "description": "Gear needs no strength."
+          "description": "Gear and gems need no strength."
         },
         "noDexterity": {
           "type": "bool",
           "default": false,
           "label": "No dexterity requirements",
-          "description": "Gear needs no dexterity."
+          "description": "Gear and gems need no dexterity."
         },
         "noIntelligence": {
           "type": "bool",
           "default": false,
           "label": "No intelligence requirements",
-          "description": "Gear needs no intelligence."
+          "description": "Gear and gems need no intelligence."
         }
       }
     }
