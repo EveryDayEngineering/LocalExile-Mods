@@ -1,0 +1,36 @@
+{
+  "id": "qol",
+  "name": "Quality of Life",
+  "description": "Quality-of-life actions with LECE in-game buttons and /qol chat commands: smart Deposit All (special tabs, affinities, named tabs, Chart Locker), stash-open leftmost/Shift-Currency tab defaults & auto-collapsed tab list, inventory/stash sort, Identify All (inventory, stash tab, and filter-shown ground loot via F4), Vendor Tab, 3-to-1 Map Upgrade, filter-aware Bring Loot (F5), Auto-Collect Gold, Auto-Remove Hidden Loot, Auto-Stash Currency/Fragments/Scarabs, scroll-free portal keybind, /qol recipes (unlock all Crafting Bench recipes), native pickup price popups (with Live Economy), Unique Copies overflow, and optional requirement toggles.",
+  "author": "marshmellion",
+  "version": "1.0.8",
+  "compatibleClientVersions": [
+    "0.7.2-beta",
+    "0.7.3-beta"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ],
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "qol.Client.dll",
+    "replaces": [],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [],
+    "serverHalf": {
+      "id": "qol",
+      "minVersion": "1.0.0",
+      "supportsGracefulFallback": true,
+      "channelName": "qol"
+    }
+  }
+}

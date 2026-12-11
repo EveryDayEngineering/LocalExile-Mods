@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- LECE client half of the QoL mod (the in-game buttons and panels): qol.Client.dll beside mod.json.
+       It builds only with the SDK: from the checkout in -p:NativeModsRoot=<path> (or one beside this repository), or from
+       the LocalExile.Client.Sdk package in the folder -p:ClientSdkFeed=<path> (tools/build-release.ps1). Without either it
+       compiles nothing, so a build of every project under a LocalExile's Mods/Source/ still succeeds.
+       Output: -p:ModClientOutput=<path>, or <LocalExileRoot>/Client/Mods/qol/ with -p:LocalExileRoot=<path>, or bin/. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>LocalExile.Qol.Client</RootNamespace>
+    <AssemblyName>qol.Client</AssemblyName>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+
+    <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\</NativeModsRoot>
+    <NativeModsDir Condition="'$(NativeModsRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NativeModsRoot)'))</NativeModsDir>
+    <_SdkProjectPath Condition="'$(NativeModsDir)' != ''">$(NativeModsDir)src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj</_SdkProjectPath>
+    <_SdkDllPath Condition="'$(LocalExileRoot)' != '' and Exists('$([MSBuild]::EnsureTrailingSlash(&quot;$(LocalExileRoot)&quot;))Client\nativemods-host\LocalExile.Client.Sdk.dll')">$([MSBuild]::EnsureTrailingSlash('$(LocalExileRoot)'))Client\nativemods-host\LocalExile.Client.Sdk.dll</_SdkDllPath>
+    <_SdkDllPath Condition="'$(_SdkDllPath)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll')">$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll</_SdkDllPath>
+    <_Sdk Condition="'$(ClientSdkFeed)' != ''">package</_Sdk>
+    <_Sdk Condition="'$(_SdkProjectPath)' != '' and Exists('$(_SdkProjectPath)')">project</_Sdk>
+    <_Sdk Condition="'$(_Sdk)' == '' and '$(_SdkDllPath)' != ''">dll</_Sdk>
+    <RestoreAdditionalProjectSources Condition="'$(_Sdk)' == 'package'">$(ClientSdkFeed)</RestoreAdditionalProjectSources>
+    <EnableDefaultItems Condition="'$(_Sdk)' == ''">false</EnableDefaultItems>
+
+    <OutputPath Condition="'$(_Sdk)' != '' and '$(LocalExileRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(LocalExileRoot)'))Client\Mods\qol\</OutputPath>
+    <OutputPath Condition="'$(ModClientOutput)' != ''">$(ModClientOutput)</OutputPath>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(_Sdk)' != ''">
+    <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
+    <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_Sdk)' == 'project'" Private="false" />
+    <Reference Include="LocalExile.Client.Sdk" Condition="'$(_Sdk)' == 'dll'" HintPath="$(_SdkDllPath)" Private="false" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.2.3" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
+
+    <!-- The unified dual-side mod.json beside qol.Client.dll for the LECE ClientModLoader (client-settings.json
+         is optional; the mod uses its built-in defaults without it). -->
+    <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
