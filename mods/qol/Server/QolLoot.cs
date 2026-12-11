@@ -72,25 +72,40 @@ public sealed partial class QolMod
         IReadOnlyList<string> implicitMods = Array.Empty<string>();
         IReadOnlyList<string> enchantMods = Array.Empty<string>();
         bool anyEnchant = false;
+        int eaterTier = 0, exarchTier = 0;
+        var catalog = Game.ItemsFor(player);
         if (item.Mods.Count > 0)
         {
-            var mods = Game.ItemsFor(player).Mods;
+            var mods = catalog.Mods;
             List<string>? exp = null, imp = null, enc = null;
             for (int i = 0; i < item.Mods.Count; i++)
             {
                 var m = item.Mods[i];
-                if (m.Section == ModSection.Explicit) (exp ??= []).Add(mods.ByHash(m.Hash)?.Name ?? "");
-                else if (m.Section == ModSection.Implicit) (imp ??= []).Add(mods.ByHash(m.Hash)?.Name ?? "");
-                else if (m.Section == ModSection.Enchant) { anyEnchant = true; (enc ??= []).Add(mods.ByHash(m.Hash)?.Name ?? ""); }
+                var def = mods.ByHash(m.Hash);
+                if (m.Section == ModSection.Explicit) (exp ??= []).Add(def?.Name ?? "");
+                else if (m.Section == ModSection.Implicit)
+                {
+                    (imp ??= []).Add(def?.Name ?? "");
+                    if (def is not null && def.GenerationType is ItemRolls.EaterImplicit or ItemRolls.ExarchImplicit
+                        && def.Id.Length > 0 && def.Id[^1] is >= '1' and <= '6')
+                    {
+                        int tier = def.Id[^1] - '0';
+                        if (def.GenerationType == ItemRolls.EaterImplicit && tier > eaterTier) eaterTier = tier;
+                        else if (def.GenerationType == ItemRolls.ExarchImplicit && tier > exarchTier) exarchTier = tier;
+                    }
+                }
+                else if (m.Section == ModSection.Enchant) { anyEnchant = true; (enc ??= []).Add(def?.Name ?? ""); }
             }
             if (exp is not null) explicitMods = exp;
             if (imp is not null) implicitMods = imp;
             if (enc is not null) enchantMods = enc;
         }
+        bool blightedMap = mapTier > 0 && catalog.Stash.IsBlightedMap(item);
         return new(ClassName(type.Class), type.Name, item.Rarity, item.ItemLevel, type.DropLevel, areaLevel, item.StackSize,
             item.Quality, item.Identified, item.Corrupted, item.Mirrored, item.FracturedCount > 0, item.Synthesised, item.Vestigial,
             item.Sockets.Count, maxLinks, groups, type.Width, type.Height, mapTier,
-            item.Influences, explicitMods, anyEnchant, item.MemoryStrands, implicitMods, enchantMods);
+            item.Influences, explicitMods, anyEnchant, item.MemoryStrands, implicitMods, enchantMods,
+            item.Foulborn, blightedMap, eaterTier, exarchTier);
     }
 
     static bool HasPeers(Player player) => player.Instance.Presence.PlayersExcept(player.Id).Any();
@@ -248,7 +263,7 @@ public sealed partial class QolMod
     {
         if (player.Closed || player.LeavingArea || Game.HardcoreProgressBlocked(player) || !GameEvents.AllowsLoot(player)) return;
         long added = 0;
-        if (Interlocked.Exchange(ref state.SawGroundGold, 0) != 0 && AutoCollectGoldOn(player) && player.PlayerLife > 0)
+        if (AutoCollectGoldOn(player) && player.PlayerLife > 0 && Interlocked.Exchange(ref state.SawGroundGold, 0) != 0)
         {
             // Only runs on the rare tick when gold was added directly to InstanceGround outside Drops/ChestDrops.
             var ground = player.Instance.Ground;

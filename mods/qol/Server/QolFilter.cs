@@ -14,7 +14,8 @@ public sealed class LootFilter
         int StackSize, int Quality, bool Identified, bool Corrupted, bool Mirrored, bool Fractured, bool Synthesised,
         bool Vestigial, int Sockets, int Links, IReadOnlyList<string> Groups, int Width, int Height, int MapTier,
         ItemInfluence Influences, IReadOnlyList<string> ExplicitMods, bool AnyEnchantment, int MemoryStrands,
-        IReadOnlyList<string>? ImplicitMods = null, IReadOnlyList<string>? Enchantments = null);
+        IReadOnlyList<string>? ImplicitMods = null, IReadOnlyList<string>? Enchantments = null,
+        bool Foulborn = false, bool BlightedMap = false, int EaterImplicitTier = 0, int ExarchImplicitTier = 0);
 
     sealed record Condition(string Key, string Op, string[] Values);
     sealed record Block(bool Show, bool Continue, List<Condition> Conditions);
@@ -176,6 +177,13 @@ public sealed class LootFilter
 
     static readonly string[] RarityOrder = ["Normal", "Magic", "Rare", "Unique"];
 
+    static int RarityIndex(string value)
+    {
+        for (int i = 0; i < RarityOrder.Length; i++)
+            if (RarityOrder[i].Equals(value, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
     static bool Meets(Condition c, Facts item)
     {
         switch (c.Key)
@@ -189,10 +197,10 @@ public sealed class LootFilter
                 if (c.Op is "" or "=" or "==")
                 {
                     for (int i = 0; i < vals.Length; i++)
-                        if (Array.IndexOf(RarityOrder, vals[i]) == have) return true;
+                        if (RarityIndex(vals[i]) == have) return true;
                     return false;
                 }
-                return vals.Length > 0 && Array.IndexOf(RarityOrder, vals[0]) is int want and >= 0 && Compare(have, c.Op, want);
+                return vals.Length > 0 && RarityIndex(vals[0]) is int want and >= 0 && Compare(have, c.Op, want);
             }
             case "ItemLevel": return Number(item.ItemLevel, c);
             case "DropLevel": return Number(item.DropLevel, c);
@@ -221,10 +229,14 @@ public sealed class LootFilter
             case "SynthesisedItem": return Flag(item.Synthesised, c);
             case "Vestigial": return Flag(item.Vestigial, c);
             case "AnyEnchantment": return Flag(item.AnyEnchantment, c);
-            case "ElderMap" or "ShapedMap" or "BlightedMap" or "UberBlightedMap" or "Replica" or "TransfiguredGem" or "Scourged"
-                or "HasCruciblePassiveTree" or "ZanaMemory" or "Imbued" or "Foulborn" or "TwiceCorrupted" or "AlternateQuality":
+            case "Foulborn": return Flag(item.Foulborn, c);
+            case "BlightedMap": return Flag(item.BlightedMap, c);
+            case "HasEaterOfWorldsImplicit": return Number(item.EaterImplicitTier, c);
+            case "HasSearingExarchImplicit": return Number(item.ExarchImplicitTier, c);
+            case "ElderMap" or "ShapedMap" or "UberBlightedMap" or "Replica" or "TransfiguredGem" or "Scourged"
+                or "HasCruciblePassiveTree" or "ZanaMemory" or "Imbued" or "TwiceCorrupted" or "AlternateQuality":
                 return Flag(false, c);
-            case "HasEaterOfWorldsImplicit" or "HasSearingExarchImplicit" or "UnidentifiedItemTier":
+            case "UnidentifiedItemTier":
                 return Number(0, c);
             case "HasInfluence":
             {
@@ -287,7 +299,8 @@ public sealed class LootFilter
         {
             var m = SocketPattern.Match(vals[vi]);
             if (!m.Success) continue;
-            int want = m.Groups[1].Length > 0 ? int.Parse(m.Groups[1].ValueSpan) : 0;
+            int want = 0;
+            if (m.Groups[1].Length > 0 && !int.TryParse(m.Groups[1].ValueSpan, out want)) continue;
             string colours = m.Groups[2].Value;
             for (int gi = 0; gi < groups.Count; gi++)
             {
