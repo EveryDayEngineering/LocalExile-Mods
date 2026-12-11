@@ -102,6 +102,7 @@ public sealed partial class QolMod
     {
         if (OpenPersonalStash(player) is not { } stash) return;
         var items = Game.ItemsOf(player);
+        var offered = items.Offered().Select(i => i.Id).ToHashSet();
         var catalog = Game.ItemsFor(player);
         var tabs = stash.Records(null).Where(t => !t.Hidden && t.HiddenKey == 0 && t.Type != 16).ToList();
         var keep = _choices.Deposit.Keep.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -109,6 +110,7 @@ public sealed partial class QolMod
         var where = new Dictionary<string, int>();
         foreach (var it in items.Items(Main).ToList())
         {
+            if (offered.Contains(it.Id)) continue;
             if (catalog.ByHash(it.Item.TypeHash) is not { } type || keep.Contains(type.Name)) continue;
             // The Allflame league's Chart Locker (the Sovereign's deck) holds charts and Dead Man's Sulphur, in tabs of its own.
             if (await IntoChartLocker(player, it, type))
@@ -149,15 +151,28 @@ public sealed partial class QolMod
                     order.Insert(order.FindLastIndex(t => t.Type == 4) + 1, copiesTab);
             }
             bool done = false;
+            bool movedAny = false;
+            ushort stackLeft = it.Item.StackSize;
             foreach (var tab in order.DistinctBy(t => t.Index))
             {
                 await Game.CtrlClickToStash(player, tab.Index, it.Id, "qol deposit all");
-                if (items.RowOf(it.Id) is null)
+                var still = items.Items(Main).FirstOrDefault(x => x.Id == it.Id);
+                if (still is null)
                 {
-                    moved++;
+                    if (!movedAny) moved++;
                     where[tab.Name] = where.GetValueOrDefault(tab.Name) + 1;
                     done = true;
                     break;
+                }
+                if (still.Item.StackSize < stackLeft)
+                {
+                    stackLeft = still.Item.StackSize;
+                    if (!movedAny)
+                    {
+                        moved++;
+                        movedAny = true;
+                    }
+                    where[tab.Name] = where.GetValueOrDefault(tab.Name) + 1;
                 }
             }
             if (!done) left++;
@@ -241,22 +256,39 @@ public sealed partial class QolMod
         _ => item.Rarity == ItemRarity.Unique ? 8 : 9,
     };
 
+    static bool CanMergePlainStack(ItemCatalog.BaseType? type, Item item) =>
+        type is { MaxStack: > 1 }
+        && item.Mods.Count == 0
+        && item.Sockets.Count == 0
+        && item.Note is null
+        && item.ContentData is not { Count: > 0 }
+        && item.MercenaryContract is null
+        && item.SkinTransferSource is null
+        && !item.Corrupted
+        && !item.Mirrored
+        && !item.Foulborn
+        && item.Quality == 0;
+
     async Task SortInventory(Player player)
     {
         var items = Game.ItemsOf(player);
+        if (player.Sale is not null || items.Offered().Count > 0)
+        {
+            Tell(player, "finish or cancel the active vendor/trade offer before sorting");
+            return;
+        }
         var catalog = Game.ItemsFor(player);
         var before = items.Items(Main).ToList();
         if (before.Count == 0) { Tell(player, "the inventory is empty"); return; }
         var slot = InstanceInventories.PlayerDefaults[Main];
         int width = slot.Width, height = slot.Height;
 
-        // Plain stacks of one type (no modifiers, no sockets) are put together first.
+        // Plain stacks of one type (no modifiers, sockets, notes, or special metadata) are put together first.
         var merged = new List<InventoryItem>();
-        var merges = new List<(InventoryItem Into, int Size)>();
         foreach (var group in before.GroupBy(i => i.Item.TypeHash))
         {
             var type = catalog.ByHash(group.Key);
-            var plain = group.Where(i => type is { MaxStack: > 1 } && i.Item.Mods.Count == 0 && i.Item.Sockets.Count == 0).ToList();
+            var plain = group.Where(i => CanMergePlainStack(type, i.Item)).ToList();
             merged.AddRange(group.Except(plain));
             if (plain.Count == 0) continue;
             int total = plain.Sum(i => i.Item.StackSize), max = type!.MaxStack, k = 0;
@@ -268,7 +300,6 @@ public sealed partial class QolMod
                 k++;
             }
         }
-        var kept = merged.Select(i => i.Id).ToHashSet();
 
         List<(InventoryItem Item, byte W, byte H)>? Pack(IEnumerable<InventoryItem> order)
         {
@@ -363,16 +394,31 @@ public sealed partial class QolMod
             foreach (var it in before) if (stash.Take(tab, it.Id) is not null) gone.Add(it.Id);
             foreach (var it in layout)
             {
-                if (stash.Place(tab, it.X, it.Y, it, Game.ShapeOf, out string why) is { } placed) now.Add(placed.Placed);
-                else failed ??= why;
+                if (stash.Place(tab, it.X, it.Y, it, Game.ShapeOf, out string why) is { Displaced: null } placed)
+                    now.Add(placed.Placed);
+                else
+                {
+                    failed ??= why.Length > 0 ? why : "cell collision";
+                    break;
+                }
+            }
+            // If anything failed, roll back cleanly to the original placements inside the same transaction.
+            if (failed is not null)
+            {
+                foreach (var it in stash.Inventory(tab).Items.ToList())
+                    stash.Take(tab, it.Id);
+                now.Clear();
+                foreach (var it in before)
+                    if (stash.Place(tab, it.X, it.Y, it, Game.ShapeOf, out _) is { } back) now.Add(back.Placed);
             }
         });
-        // An item that did not go back (it should not happen: the layout fits) goes back where it was.
         if (failed is not null)
-            foreach (var it in before.Where(b => now.All(n => n.Item != b.Item)))
-                if (stash.Place(tab, it.X, it.Y, it, Game.ShapeOf, out _) is { } back) now.Add(back.Placed);
+        {
+            Tell(player, $"could not sort \"{stash.NameOf(tab)}\" ({failed})");
+            return;
+        }
         await Game.SendTabChange(player, stash, tab, gone, now, $"qol: sorted stash tab {tab}");
-        Tell(player, $"sorted {now.Count} item(s) in \"{stash.NameOf(tab)}\"" + (failed is null ? "" : $" ({failed})"));
+        Tell(player, $"sorted {now.Count} item(s) in \"{stash.NameOf(tab)}\"");
     }
 
     // ---- identify all unidentified items in inventory or in the open stash tab ----
@@ -382,7 +428,8 @@ public sealed partial class QolMod
     async Task IdentifyInventory(Player player)
     {
         var items = Game.ItemsOf(player);
-        var targets = items.Items(Main).Where(i => CanIdentify(i.Item)).ToList();
+        var offered = items.Offered().Select(i => i.Id).ToHashSet();
+        var targets = items.Items(Main).Where(i => !offered.Contains(i.Id) && CanIdentify(i.Item)).ToList();
         if (targets.Count == 0) { Tell(player, "no unidentified items in inventory"); return; }
         var gone = new List<uint>(targets.Count);
         var updated = new List<InventoryItem>(targets.Count);
