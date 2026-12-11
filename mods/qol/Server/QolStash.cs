@@ -105,9 +105,12 @@ public sealed partial class QolMod
         var offered = items.Offered().Select(i => i.Id).ToHashSet();
         var catalog = Game.ItemsFor(player);
         var tabs = stash.Records(null).Where(t => !t.Hidden && t.HiddenKey == 0 && t.Type != 16).ToList();
+        int activeTab = ResolveTab(stash, tabOverride);
         var keep = _choices.Deposit.Keep.ToHashSet(StringComparer.OrdinalIgnoreCase);
         int moved = 0, left = 0;
         var where = new Dictionary<string, int>();
+        try
+        {
         foreach (var it in items.Items(Main).ToList())
         {
             if (offered.Contains(it.Id)) continue;
@@ -129,7 +132,6 @@ public sealed partial class QolMod
             order.AddRange(tabs.Where(t => !IsGridType(t.Type) && t.Type is not (4 or 5) && stash.Holds(t.Index, type.Hash)));
             order.AddRange(tabs.Where(t => IsGridType(t.Type) && t.Type != 2 && affinities.Any(a => a < 32 && (t.Affinities & (1u << a)) != 0)));
             order.AddRange(tabs.Where(t => IsGridType(t.Type) && t.Type != 2 && NameHolds(t.Name, type.Class)));
-            int activeTab = ResolveTab(stash, tabOverride);
             if (_choices.Deposit.ShownTabLast && tabs.FirstOrDefault(t => t.Index == activeTab) is { } shown && IsGridType(shown.Type) && shown.Type != 2)
                 order.Add(shown);
             // A unique the unique tab already holds goes to the copies tab, right after the unique tab refuses it.
@@ -176,6 +178,11 @@ public sealed partial class QolMod
                 }
             }
             if (!done) left++;
+        }
+        }
+        finally
+        {
+            stash.SetLastTab(activeTab);
         }
         Tell(player, $"deposited {moved} item(s)" + (where.Count > 0 ? $" ({string.Join(", ", where.Select(w => $"{w.Value} to {w.Key}"))})" : "")
             + (left > 0 ? $"; {left} had no tab" : ""));
