@@ -703,31 +703,37 @@ public sealed class QolClientMod : IClientMod
     }
 
     /// <summary>Collapses PoE's right-side stash tab list drawer if it started open when the stash opened.
-    /// Clicks only the matching <c>tab_list_button</c> and never touches a drawer that is already closed.</summary>
+    /// Hides the native drawer control (and its pin icon sibling above it) directly since <see cref="IButton.Click"/>
+    /// only raises managed events; clicking PoE's native <c>tab_list_button</c> once reopens both cleanly.</summary>
     static bool TryCollapseStashTabLists(IUiControl hud, IUiControl stashPanel, UiRect stashRect)
     {
         try
         {
-            var drawer = FindVisibleTabListDrawer(stashPanel, stashPanel.NativeHandle, hud.NativeHandle, stashRect, maxDepth: 6)
+            var found = FindVisibleTabListDrawer(stashPanel, stashPanel.NativeHandle, hud.NativeHandle, stashRect, maxDepth: 6)
                 ?? FindVisibleTabListDrawer(hud, stashPanel.NativeHandle, hud.NativeHandle, stashRect, maxDepth: 3);
-            if (drawer is null) return false;
-
-            var buttons = new List<IButton>(4);
-            CollectTabListButtons(stashPanel, buttons, maxDepth: 8);
-            if (buttons.Count == 0 && stashPanel.Find<IButton>("tab_list_button") is { Visible: true } fallbackBtn)
-                buttons.Add(fallbackBtn);
-            if (buttons.Count == 0) return false;
-
-            UiRect drawerRect = drawer.Rect;
-            // Pick the visible tab_list_button closest vertically to the open drawer (handles top-level & folder bars).
-            IButton best = buttons[0];
-            float bestDist = Math.Abs(best.Rect.Y - drawerRect.Y);
-            for (int i = 1; i < buttons.Count; i++)
+            if (found is null) return false;
+            var (parent, drawer) = found.Value;
+            UiRect dr = drawer.Rect;
+            drawer.Visible = false;
+            // PoE renders the tab-list lock/pin icon as a small sibling directly above the drawer under the same parent.
+            try
             {
-                float d = Math.Abs(buttons[i].Rect.Y - drawerRect.Y);
-                if (d < bestDist) { bestDist = d; best = buttons[i]; }
+                var siblings = parent.GetChildren();
+                for (int i = 0; i < siblings.Count; i++)
+                {
+                    var s = siblings[i];
+                    if (s.NativeHandle == 0 || s.NativeHandle == drawer.NativeHandle || !s.Visible || IsModOwnedControl(s))
+                        continue;
+                    UiRect sr = s.Rect;
+                    if (sr.X >= dr.X - 40f && sr.X <= dr.X + 80f
+                        && sr.Y < dr.Y && sr.Y + sr.Height >= dr.Y - 30f && sr.Y + sr.Height <= dr.Y + 20f
+                        && sr.Width > 0f && sr.Width <= 120f && sr.Height > 0f && sr.Height <= 120f)
+                    {
+                        s.Visible = false;
+                    }
+                }
             }
-            best.Click();
+            catch (Exception) { }
             return true;
         }
         catch (Exception)
@@ -743,7 +749,7 @@ public sealed class QolClientMod : IClientMod
             || id.StartsWith("ec_", StringComparison.OrdinalIgnoreCase);
     }
 
-    static IUiControl? FindVisibleTabListDrawer(IUiControl root, nint stashHandle, nint hudHandle, UiRect stashRect, int maxDepth)
+    static (IUiControl Parent, IUiControl Drawer)? FindVisibleTabListDrawer(IUiControl root, nint stashHandle, nint hudHandle, UiRect stashRect, int maxDepth)
     {
         if (maxDepth < 0 || root.NativeHandle == 0) return null;
         IReadOnlyList<IUiControl> children;
@@ -764,7 +770,7 @@ public sealed class QolClientMod : IClientMod
                     && r.Width >= 120f && r.Width <= 520f
                     && r.Height >= 250f)
                 {
-                    return c;
+                    return (root, c);
                 }
             }
             if (maxDepth > 0)
@@ -774,27 +780,6 @@ public sealed class QolClientMod : IClientMod
             }
         }
         return null;
-    }
-
-    static void CollectTabListButtons(IUiControl root, List<IButton> results, int maxDepth)
-    {
-        if (maxDepth < 0 || root.NativeHandle == 0) return;
-        IReadOnlyList<IUiControl> children;
-        try { children = root.GetChildren(); }
-        catch (Exception) { return; }
-
-        for (int i = 0; i < children.Count; i++)
-        {
-            var c = children[i];
-            if (c.NativeHandle == 0 || !c.Visible || IsModOwnedControl(c)) continue;
-            if (string.Equals(c.Id, "tab_list_button", StringComparison.OrdinalIgnoreCase))
-            {
-                if (c is IButton btn) results.Add(btn);
-                else if (root.Find<IButton>("tab_list_button") is { } wrapped) results.Add(wrapped);
-            }
-            if (maxDepth > 0)
-                CollectTabListButtons(c, results, maxDepth - 1);
-        }
     }
 
     // ---- the server mod's StatePush payload ----
