@@ -3,7 +3,7 @@
   "name": "Endless Strand",
   "description": "A league with no campaign: one map from level 1 to 100, picks that stack until you die, Pacts, a Forge, Endless runs and Prestige.",
   "author": "EveryDayEngineering",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "compatibleClientVersions": [
     "0.7.3-beta"
   ],

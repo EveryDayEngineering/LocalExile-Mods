@@ -24,35 +24,43 @@ public sealed partial class EndlessStrandMod
     sealed record RogueEffect(string Name, string Text, string[] Keys, double Per, ushort[] Rows, int Weight, bool Fixed = false, int MinSize = 1, string Slots = "");
 
     // Values grow with Strand Tier (1 + Depth/5), read live: curses +10% per tier (T16 = 2.5x), boons +5% (T16 = 1.75x).
-    const double CurseTierStep = 0.10, BoonTierStep = 0.03, LootBoonTierStep = 0.05;   // Fortune/Bounty keep +5%/tier (design, Dec 10)
+    // Dec 11 (design): power boons start tiny and ramp with Tier (+10%/tier, T16 2.5x) so they build over Depth 1-100;
+    // loot/content boons (LootBoons) +5%/tier.
+    const double CurseTierStep = 0.10, BoonTierStep = 0.10, LootBoonTierStep = 0.05;
+    static readonly HashSet<string> LootBoons = ["Fortune", "Bounty", "Teeming", "Elite Hunt", "Swarm", "Diviner", "Boss Tithe", "Fracturing", "Trophy Hunter"];   // Fortune/Bounty keep +5%/tier (design, Dec 10)
 
     // Tooltip rows are text only: the atlas "more" stats have no client text, so Savage/Stubborn/Bulwark/Culling borrow
     // look-alike rows (watchstone, heist sextant, beyond); the applied stat is always RogueMapStats.
     static readonly RogueEffect[] Boons =
     [
-        new("Fury", "{0}% increased damage", ["damage"], 4, [64193], 4),   // Dec 10: small steps, rarer (design)
-        new("Haste", "{0}% increased attack and cast speed", ["attack_speed", "cast_speed"], 4, [39662, 38764], 7),
-        new("Reach", "{0}% increased area of effect", ["aoe"], 8, [8061], 7, Slots: "v000"),
-        new("Precision", "{0}% increased critical strike chance", ["crit"], 20, [51243], 5),
-        new("Fleet", "{0}% increased movement speed", ["move"], 3, [44729], 5),
+        new("Fury", "{0}% increased damage", ["damage"], 2, [64193], 4),   // Dec 10: small steps, rarer (design)
+        new("Haste", "{0}% increased attack and cast speed", ["attack_speed", "cast_speed"], 1.5, [39662, 38764], 7),
+        new("Reach", "{0}% increased area of effect", ["aoe"], 2.5, [8061], 7, Slots: "v000"),
+        new("Precision", "{0}% increased critical strike chance", ["crit"], 6, [51243], 5),
+        new("Fleet", "{0}% increased movement speed", ["move"], 1, [44729], 5),
         new("Fortune", "{0}% increased item rarity", ["rarity"], 15, [48995], 6),
         new("Bounty", "{0}% increased item quantity", ["quantity"], 6, [3698], 6),
-        new("Vigor", "{0}% increased maximum life", ["life"], 3, [35463], 5),   // replaced Wisdom (experience: a Prestige reward later)
-        new("Split", "+{0} projectile", ["projectiles"], 1, [27285], 2, Fixed: true, MinSize: 3),
-        new("Executioner", "monsters take {0}% increased damage", ["monster_taken_inc"], 3, [47517], 4),
-        new("Bulwark", "monsters deal {0}% reduced damage", ["monster_damage_red"], -4, [62024], 6),
-        new("Culling", "monsters have {0}% reduced life", ["monster_life_red"], -5, [4229], 6, Slots: "0v"),
-        new("Alchemist", "{0}% increased flask effect", ["flask"], 6, [65133], 4, Slots: "v0000"),
-        new("Tempo", "{0}% increased cooldown recovery rate", ["cooldown"], 6, [4927], 4, Slots: "000v"),
-        new("Mending", "{0}% increased life and ES recovery rate", ["life_recovery", "es_recovery"], 8, [32733], 4, Slots: "0v"),
+        new("Vigor", "{0}% increased maximum life", ["life"], 1, [35463], 5),   // replaced Wisdom (experience: a Prestige reward later)
+        new("Split", "+{0} projectile", ["projectiles"], 1, [27285], 1, Fixed: true, MinSize: 3),
+        new("Alchemist", "{0}% increased flask effect", ["flask"], 2, [65133], 4, Slots: "v0000"),
+        new("Tempo", "{0}% increased cooldown recovery rate", ["cooldown"], 2, [4927], 4, Slots: "000v"),
+        new("Mending", "{0}% increased life and ES recovery rate", ["life_recovery", "es_recovery"], 2.5, [32733], 4, Slots: "0v"),
+        // Dec 11 (design): reward/content boons from map rolls instead of weaker monsters (Executioner, Bulwark, Culling cut).
+        new("Teeming", "{0}% increased pack size", ["pack_size"], 3, [9732], 6),
+        new("Elite Hunt", "{0}% increased number of rare packs", ["rare_packs"], 6, [6561], 5),
+        new("Swarm", "{0}% increased number of magic packs", ["magic_packs"], 8, [41234], 5),
+        new("Diviner", "{0}% increased divination card drop chance", ["div_cards"], 10, [38396], 4),
+        new("Boss Tithe", "Strand boss drops +{0} currency item", ["boss_currency"], 1, [24623], 3, Fixed: true, MinSize: 2),
+        new("Fracturing", "rares have {0}% chance to fracture on death", ["rare_fracture"], 4, [29768], 3, Slots: "v0"),
+        new("Trophy Hunter", "{0}% chance to gain a rare's mods for 20s on kill", ["hunter"], 4, [18537], 3),
     ];
 
     static readonly RogueEffect[] Curses =
     [
         new("Fragile", "{0}% increased damage taken", ["damage_taken"], 5, [42998], 8),
-        new("Dull", "{0}% reduced damage", ["damage"], -6, [64193], 6),
-        new("Sluggish", "{0}% reduced movement speed", ["move"], -3, [44729], 5),
-        new("Heavy Hands", "{0}% reduced attack and cast speed", ["attack_speed", "cast_speed"], -4, [39662, 38764], 5),
+        new("Dull", "{0}% reduced damage", ["damage"], -2, [64193], 6),
+        new("Sluggish", "{0}% reduced movement speed", ["move"], -1, [44729], 5),
+        new("Heavy Hands", "{0}% reduced attack and cast speed", ["attack_speed", "cast_speed"], -1, [39662, 38764], 5),
         new("Savage", "monsters deal {0}% increased damage", ["monster_damage_inc"], 5, [62024], 9),
         new("Stubborn", "monsters have {0}% increased life", ["monster_life_inc"], 8, [4229], 9, Slots: "0v"),
         new("Poverty", "{0}% reduced item rarity", ["rarity"], -10, [48995], 4),
@@ -72,8 +80,8 @@ public sealed partial class EndlessStrandMod
         new("Vulnerable", "you are cursed with level {0} Vulnerability", ["hex_vuln"], 3, [11921], 4, MinSize: 2, Slots: "0v"),
         new("Shackled", "you are cursed with level {0} Temporal Chains", ["hex_temporal"], 3, [17813], 4, MinSize: 2, Slots: "0v"),
         new("Weakened", "you are cursed with level {0} Elemental Weakness", ["hex_eleweak"], 3, [41976], 4, MinSize: 2, Slots: "0v"),
-        new("Parched", "{0}% reduced flask effect", ["flask"], -4, [65133], 4, Slots: "v0000"),
-        new("Withered", "{0}% reduced life and ES recovery rate", ["life_recovery", "es_recovery"], -5, [32733], 4, Slots: "0v"),
+        new("Parched", "{0}% reduced flask effect", ["flask"], -2, [65133], 4, Slots: "v0000"),
+        new("Withered", "{0}% reduced life and ES recovery rate", ["life_recovery", "es_recovery"], -2, [32733], 4, Slots: "0v"),
         new("Leechless", "{0}% reduced maximum leech rate", ["player_leech"], -8, [34602], 4, Slots: "v000"),
         // Experience picks removed both ways (design: experience is a Prestige reward later). Lock-out curses (no block/suppress, no regen, hexproof) removed (design): curses scale instead of switching things off.
         new("Piercing", "monster damage penetrates {0}% elemental resistances", ["monster_pen"], 2, [6981], 4, MinSize: 2, Slots: "0v"),
@@ -99,6 +107,8 @@ public sealed partial class EndlessStrandMod
         ["player_aoe"] = (-30, 40), ["player_flask"] = (-40, 40), ["player_cooldown"] = (-30, 40), ["player_recovery"] = (-50, 50),
         ["player_leech"] = (-60, 0), ["no_block"] = (0, 1), ["no_regen"] = (0, 1),
         ["monster_pen"] = (0, 25), ["monster_phys_dr"] = (0, 50), ["monster_ailments"] = (0, 40),
+        ["pack_size"] = (0, 40), ["rare_packs"] = (0, 60), ["magic_packs"] = (0, 80), ["div_cards"] = (0, 100),
+        ["boss_currency"] = (0, 5), ["rare_fracture"] = (0, 30), ["hunter"] = (0, 30),
     };
 
     // Keys that ride on the Strand's map mods (core applies them: MapMonsterEffects, AtlasPairs "more", MapPlayerHexes,
@@ -124,6 +134,9 @@ public sealed partial class EndlessStrandMod
         ["no_regen"] = ["map_players_no_regeneration_including_es"],
         ["monster_pen"] = ["map_monsters_penetrate_elemental_resistances_%"], ["monster_phys_dr"] = ["map_monsters_additional_physical_damage_reduction"],
         ["monster_ailments"] = ["map_monsters_%_chance_to_inflict_status_ailments"],
+        ["pack_size"] = ["map_pack_size_+%"], ["rare_packs"] = ["map_number_of_rare_packs_+%"], ["magic_packs"] = ["map_number_of_magic_packs_+%"],
+        ["div_cards"] = ["map_divination_card_drop_chance_+%"], ["boss_currency"] = ["map_boss_drops_additional_currency_items"],
+        ["rare_fracture"] = ["map_rare_monster_fracture_on_death_chance_%"], ["hunter"] = ["map_players_gain_rare_monster_mods_on_kill_%_chance"],
     };
 
     static readonly Dictionary<string, uint> RogueStatIds = new()
@@ -257,7 +270,7 @@ public sealed partial class EndlessStrandMod
     static RogueEffect? BoonBy(string name) => Boons.FirstOrDefault(b => b.Name == name);
     static RogueEffect? CurseBy(string name) => Curses.FirstOrDefault(c => c.Name == name);
     static int Value(RogueEffect e, int size, int tier = 1) => (int)Math.Round(e.Fixed ? e.Per
-        : e.Per * size * (1 + (Array.IndexOf(Curses, e) >= 0 ? CurseTierStep : e.Name is "Fortune" or "Bounty" ? LootBoonTierStep : BoonTierStep) * (Math.Max(1, tier) - 1)));
+        : e.Per * size * (1 + (Array.IndexOf(Curses, e) >= 0 ? CurseTierStep : LootBoons.Contains(e.Name) ? LootBoonTierStep : BoonTierStep) * (Math.Max(1, tier) - 1)));
     static string Describe(RogueEffect e, int size, int tier = 1) => string.Format(e.Text, e.Text.Contains(" less ") || e.Text.Contains(" reduced ") ? Math.Abs(Value(e, size, tier)) : Value(e, size, tier));
     int TierOf(Player player) => StrandTier(Of(player).Depth + 1);
 
@@ -299,7 +312,7 @@ public sealed partial class EndlessStrandMod
         }
         if (f.Length > at)
             foreach (var p in f[at].Split(',', StringSplitOptions.RemoveEmptyEntries))
-                if (p.Split('.') is [var b0, var c0, var s] && (b0 == "Wisdom" ? "Vigor" : b0) is var b && (c0 switch { "Exposed" => "Piercing", "Drained" => "Armoured", "Hexproof" => "Volatile", "Dim" => "Armoured", _ => c0 }) is var c && BoonBy(b) is not null && CurseBy(c) is not null && int.TryParse(s, out int size))
+                if (p.Split('.') is [var b0, var c0, var s] && (b0 switch { "Wisdom" => "Vigor", "Executioner" => "Diviner", "Bulwark" => "Swarm", "Culling" => "Teeming", _ => b0 }) is var b && (c0 switch { "Exposed" => "Piercing", "Drained" => "Armoured", "Hexproof" => "Volatile", "Dim" => "Armoured", _ => c0 }) is var c && BoonBy(b) is not null && CurseBy(c) is not null && int.TryParse(s, out int size))
                     r.Picks.Add(new RoguePick(b, c, size));
         if (f.Length > at + 1) (r.StealFrom, r.Steals) = Mods(f[at + 1]);
         if (f.Length > at + 2) (r.ActiveIn, r.Active) = Mods(f[at + 2]);

@@ -263,7 +263,8 @@ public sealed partial class EndlessStrandMod
         string touchId = ChampionTouches[rng.Next(ChampionTouches.Length)];
         var forced = Game.MonsterModRolls.Mods.ById(touchId) is { } touch ? new List<ModCatalog.Mod> { touch } : null;
         int depth = Of(player).Depth + 1;
-        int want = (giant ? BossRareGiantAffixes : BossRareAffixes) + BossRareAffixDepths.Count(d => depth >= d);
+        int want = (giant ? BossRareGiantAffixes : BossRareAffixes) + BossRareAffixDepths.Count(d => depth >= d)
+            - (depth <= 5 ? 4 : depth <= 10 ? 3 : depth <= 15 ? 2 : 0);   // Dec 11 (design): 4/5/6 mods to Depth 15, then 8
         var mods = BossRareMods(leader, level, want, forced, rng);
         int lifePct = (int)Math.Round((BossRareLifePct + (InEndless(player) ? 0 : Math.Min(depth * BossRareLifePerDepthPct, BossRareLifeDepthCap))) * (InEndless(player) ? 1 : LevelingBossLife(depth)));   // leveling: GearBoost.cs
         var scale = Game.Monsters.MapBossScaling(level);

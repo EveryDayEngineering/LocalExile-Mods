@@ -12,7 +12,9 @@ public sealed partial class EndlessStrandMod
 
     static readonly ActBoss RepeatChampion = new(0, RepeatFromLevel, "a Strand champion", [], []);
 
-    const int ChampionPackMin = 4, ChampionPackMax = 7, ChampionAffixes = 7, ChampionScale = 80;   // base_actor_scale_+%
+    const int ChampionPackMin = 4, ChampionPackMax = 7, ChampionAffixes = 7, ChampionScale = 80, EarlyTouchDepth = 10;
+    static int ChampionAffixesAt(int depth) => depth <= 5 ? 3 : depth <= 10 ? 4 : depth <= 15 ? 5 : ChampionAffixes;   // Dec 11 (design)
+      // base_actor_scale_+%
 
     static readonly double[] ChampionRoute = [0.30, 0.55, 0.80];   // where along the walkable route the champions stand
 
@@ -127,9 +129,12 @@ public sealed partial class EndlessStrandMod
             if (rows.Count > 0 && Game.Monsters.Find(rows[rng.Next(rows.Count)].ToString()) is { Supported: true } v) leader = v;
         }
         if (leader is null || pack is null) { _mod.Log($"endlessstrand: no champion variety at level {zone}"); return null; }
+        // Dec 11 (design): early Strands were too tanky. Fewer affixes to Depth 15 and no god-touched mod before Depth 11.
+        int champDepth = Of(player).Depth + 1;
         string touchId = ChampionTouches[rng.Next(ChampionTouches.Length)];
-        var forced = Game.MonsterModRolls.Mods.ById(touchId) is { } touch ? new List<ModCatalog.Mod> { touch } : null;
-        var mods = Game.MonsterModRolls.Roll(leader, zone, MonsterRarity.Rare, rng, count: ChampionAffixes, forced: forced);
+        var forced = champDepth > EarlyTouchDepth && Game.MonsterModRolls.Mods.ById(touchId) is { } touch ? new List<ModCatalog.Mod> { touch } : null;
+        if (forced is null) touchId = "no touch";
+        var mods = Game.MonsterModRolls.Roll(leader, zone, MonsterRarity.Rare, rng, count: ChampionAffixesAt(champDepth), forced: forced);
         int lifePct = ChampionLifePct(zone);
         mods = mods with { Effects = mods.Effects.Combine(new Dictionary<uint, int> { [Stat.MaximumLifePlusPct] = lifePct, [Stat.BaseActorScalePlusPct] = ChampionScale }) };
         uint? id = await Program.WorldOf(player).SpawnMonsterAsync(leader.Id, x, y, new MonsterSpawnOptions(Level: (byte)zone, Rarity: MonsterRarity.Rare,
