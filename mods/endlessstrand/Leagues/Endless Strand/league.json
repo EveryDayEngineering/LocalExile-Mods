@@ -1,0 +1,9 @@
+{
+  "name": "Endless Strand",
+  "parent": "Standard",
+  "base": "Standard",
+  "hardcore": false,
+  "ssf": false,
+  "description": "An endless run of Strand maps from level 1 to 100. Every boss drops a chest.",
+  "mods": [ "endlessstrand" ]
+}
