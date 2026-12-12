@@ -13,6 +13,25 @@ public sealed class CrucibleModule : IModule
 
     sealed class Cleanup(Action clean) : IDisposable { public void Dispose() => clean(); }
 
+    // AreaObjectRecords replays shared objects to later arrivals. Remove the retained creates and
+    // each player's collision blockers on the area frame, including when disabled from another thread.
+    internal static void RemoveObjects(InstanceState instance, IEnumerable<uint> ids, Action<GameArea>? cleanup = null)
+    {
+        if (instance.World.Frames.Area is not { } world) return;
+        void Remove(GameArea current)
+        {
+            var members = instance.World.Frames.Players();
+            foreach (uint id in ids)
+            {
+                foreach (var member in members) member.RemoveBlocker(id);
+                current.Delta.RemoveSharedObject(id, InstanceProtocol.RemoveObject(id));
+            }
+            cleanup?.Invoke(current);
+        }
+        if (world.Driven && !world.Owned) world.Defer(Remove);
+        else Remove(world);
+    }
+
     public void Load(IModuleContext module)
     {
         var choices = module.Settings<Choices>();
@@ -152,15 +171,41 @@ public sealed class CrucibleModule : IModule
             await CrucibleForgeOfTheTitans.OnAreaGenerated(player);
             await CrucibleEncounter.OnAreaGenerated(player);
         });
-        GameEvents.PlayerEntered.Add(id, async player =>
+        var returning = new System.Runtime.CompilerServices.ConditionalWeakTable<Player, object>();
+        foreach (var present in InGame.Keys)
+            if (!present.Closed && !present.LeavingArea && present.Connection.PlayerSent)
+                returning.Add(present, new object());
+        async Task Enter(Player player)
         {
+            returning.Remove(player);
             await CrucibleForgeOfTheTitans.OnPlayerEntered(player);
             await CrucibleEncounter.OnPlayerEntered(player);
-        });
+        }
+        GameEvents.PlayerEntered.Add(id, Enter);
 
         GameEvents.ObjectUse.Add(id, CrucibleForgeOfTheTitans.UseObject);
-        GameEvents.AreaTick.Add(id, start => CrucibleEncounter.HasForgeInLayout(start) ? CrucibleEncounter.Tick : null);
+        GameEvents.AreaTick.Add(id, start =>
+        {
+            bool forge = CrucibleTables.IsForgeArea(start.Layout.Id);
+            if (!forge && !CrucibleEncounter.HasForgeInLayout(start)) return null;
+            // Reload rebinds area ticks, without repeating PlayerEntered for the current players.
+            bool resume = returning.Remove(start);
+            if (!resume) return forge ? null : CrucibleEncounter.Tick;
+            return (player, dt) =>
+            {
+                if (resume)
+                {
+                    resume = false;
+                    return module.Lifetime.IsActive ? Enter(player) : Task.CompletedTask;
+                }
+                return forge ? Task.CompletedTask : CrucibleEncounter.Tick(player, dt);
+            };
+        });
         GameEvents.Kill.Add(id, CrucibleEncounter.OnKill);
-        GameEvents.PlayerLeaving.Add(id, (player, _) => CrucibleEncounter.OnPlayerLeaving(player));
+        GameEvents.PlayerLeaving.Add(id, (player, _) =>
+        {
+            CrucibleForgeOfTheTitans.OnPlayerLeaving(player);
+            return CrucibleEncounter.OnPlayerLeaving(player);
+        });
     }
 }
