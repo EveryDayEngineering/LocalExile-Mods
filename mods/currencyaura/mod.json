@@ -1,14 +1,11 @@
 {
   "id": "currencyaura",
   "name": "Currency Aura",
-  "description": "Auto-loots currency near you while you play, like gold: orbs, scrolls, essences, fossils, oils, splinters, and optionally divination cards and scarabs. Adjustable radius and a never-pick-up list; gear, flasks and gems always stay.",
+  "description": "Auto-loots currency, and optionally divination cards, scarabs and fragments, near you like gold, with an optional delay so you still see the drops land.",
   "author": "EveryDayEngineering",
-  "version": "1.0.2",
+  "version": "1.2.0",
   "compatibleClientVersions": [
-    "0.6.0-beta",
-    "0.6.1-beta",
-    "0.7.0-beta",
-    "0.7.1-beta"
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": ["Game"],

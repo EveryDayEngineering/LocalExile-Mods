@@ -3,12 +3,14 @@
   "name": "Third Ring Slot",
   "description": "Gives every character the third ring slot, the stat The Unseen Hand ascendancy passive grants.",
   "author": "Qblolz",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "compatibleClientVersions": [
     "0.6.0-beta",
     "0.6.1-beta",
     "0.7.0-beta",
-    "0.7.1-beta"
+    "0.7.1-beta",
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": [],

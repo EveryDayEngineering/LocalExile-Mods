@@ -3,10 +3,12 @@
   "name": "3.26 Mercenaries",
   "description": "Brings 3.26 Mercenaries of Trarthus to every class: permanent mercenaries, all unique slots including body armour, optional all-zone spawning from Mud Flats, and Luminary bonuses that are on by default and can each be turned off.",
   "author": "mrnamwen",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "compatibleClientVersions": [
     "0.7.0-beta",
-    "0.7.1-beta"
+    "0.7.1-beta",
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": [

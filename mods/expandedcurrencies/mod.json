@@ -1,0 +1,39 @@
+{
+  "id": "expandedcurrencies",
+  "name": "Expanded Currencies",
+  "description": "Adds a dynamic, mod-extensible Expanded Currencies stash panel for unspecialized vanilla currencies and custom mod orbs with quick-stash routing, optional LECE native UI, and /ec chat fallback.",
+  "author": "marshmellion",
+  "version": "1.1.0",
+  "compatibleClientVersions": [
+    "0.7.1-beta",
+    "0.7.2-beta",
+    "0.7.3-beta"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ],
+  "leagues": "all",
+  "enabled": true,
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "expandedcurrencies.Client.dll",
+    "replaces": [],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [],
+    "serverHalf": {
+      "id": "expandedcurrencies",
+      "minVersion": "1.0.0",
+      "supportsGracefulFallback": true,
+      "channelName": "expandedcurrencies"
+    }
+  }
+}

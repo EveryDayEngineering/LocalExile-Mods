@@ -1,0 +1,460 @@
+{
+  "version": 1,
+  "settings": {
+    "enabled": {
+      "type": "bool",
+      "default": true,
+      "label": "Cosmetics drop (off: every cosmetic owned, as before)",
+      "description": "Turning it off brings back everything you wore: the saves keep your picks."
+    },
+    "mode": {
+      "type": "choice",
+      "default": "hybrid",
+      "options": [
+        "hybrid",
+        "target",
+        "box"
+      ],
+      "label": "How they unlock",
+      "description": "target: each unlocks from kills in its fitting source (boss, league, or map tileset). box: kills and strongboxes have a chance to unlock a random missing cosmetic. hybrid: both."
+    },
+    "target": {
+      "type": "group",
+      "label": "Target farming",
+      "description": "Each cosmetic drops from one source that fits it: Sirus's from Sirus, a league's from its content, the rest from a map tileset. /cosmetics where <name> tells you where. Chances are 1 in X per kill; 0: never.",
+      "settings": {
+        "pinnacle": {
+          "type": "integer",
+          "default": 4,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Pinnacle and league bosses (the Shaper, Sirus, Kitava...): 1 in"
+        },
+        "mapBoss": {
+          "type": "integer",
+          "default": 50,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Map bosses and other unique monsters: 1 in"
+        },
+        "rare": {
+          "type": "integer",
+          "default": 1500,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Rare monsters: 1 in"
+        },
+        "magic": {
+          "type": "integer",
+          "default": 8000,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Magic monsters: 1 in"
+        },
+        "normal": {
+          "type": "integer",
+          "default": 30000,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Normal monsters: 1 in"
+        },
+        "strongbox": {
+          "type": "integer",
+          "default": 25,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Strongboxes: 1 in",
+          "description": "Strongbox cosmetics, else the tileset's."
+        },
+        "leagueMonsters": {
+          "type": "number",
+          "default": 3.0,
+          "min": 0.01,
+          "max": 1000,
+          "label": "League monsters (Legion, Breach, Delirium...) drop this many times as often"
+        },
+        "onlyNew": {
+          "type": "bool",
+          "default": true,
+          "label": "Only cosmetics you don't own yet"
+        },
+        "fallbackUnbuilt": {
+          "type": "bool",
+          "default": true,
+          "label": "League content the server doesn't run yet drops its cosmetics in a fitting tileset",
+          "description": "Sanctum's in temples, Ultimatum's in dungeons, Ritual's in forests and so on."
+        },
+        "tilesetForOtherMaps": {
+          "type": "bool",
+          "default": true,
+          "label": "A map no tileset names counts as one anyway (chosen by its name)"
+        },
+        "sources": {
+          "type": "map",
+          "value": {
+            "type": "number",
+            "min": 0,
+            "max": 1000
+          },
+          "options": [
+            "shaper",
+            "elder",
+            "maven",
+            "sirus",
+            "conquerors",
+            "eater",
+            "exarch",
+            "atziri",
+            "kitava",
+            "guardians",
+            "mapbosses",
+            "legion",
+            "breach",
+            "abyss",
+            "delve",
+            "heist",
+            "harvest",
+            "betrayal",
+            "blight",
+            "delirium",
+            "bestiary",
+            "incursion",
+            "synthesis",
+            "expedition",
+            "ritual",
+            "ultimatum",
+            "azmeri",
+            "necropolis",
+            "crucible",
+            "kalandra",
+            "ancestral",
+            "sanctum",
+            "mirage",
+            "phrecia",
+            "deepwater",
+            "harbinger",
+            "rogueexiles",
+            "mercenaries",
+            "strongboxes",
+            "tombs",
+            "jungle",
+            "desert",
+            "volcanic",
+            "frozen",
+            "swamp",
+            "city",
+            "coast",
+            "forest",
+            "caves",
+            "temples",
+            "dungeons",
+            "workshops",
+            "peaks"
+          ],
+          "default": {},
+          "label": "Per source: drop chance multiplier",
+          "description": "0 turns a source off, 2 doubles it. E.g. sirus: 2."
+        },
+        "moves": {
+          "type": "map",
+          "value": {
+            "type": "choice",
+            "options": [
+              "shaper",
+              "elder",
+              "maven",
+              "sirus",
+              "conquerors",
+              "eater",
+              "exarch",
+              "atziri",
+              "kitava",
+              "guardians",
+              "mapbosses",
+              "legion",
+              "breach",
+              "abyss",
+              "delve",
+              "heist",
+              "harvest",
+              "betrayal",
+              "blight",
+              "delirium",
+              "bestiary",
+              "incursion",
+              "synthesis",
+              "expedition",
+              "ritual",
+              "ultimatum",
+              "azmeri",
+              "necropolis",
+              "crucible",
+              "kalandra",
+              "ancestral",
+              "sanctum",
+              "mirage",
+              "phrecia",
+              "deepwater",
+              "harbinger",
+              "rogueexiles",
+              "mercenaries",
+              "strongboxes",
+              "tombs",
+              "jungle",
+              "desert",
+              "volcanic",
+              "frozen",
+              "swamp",
+              "city",
+              "coast",
+              "forest",
+              "caves",
+              "temples",
+              "dungeons",
+              "workshops",
+              "peaks"
+            ]
+          },
+          "default": {},
+          "label": "Move a cosmetic or a whole set to another source",
+          "description": "Key: a cosmetic's name or its set's (e.g. \"Kitava\"). Value: the source."
+        }
+      }
+    },
+    "box": {
+      "type": "group",
+      "label": "Random unlocks on kill",
+      "description": "Any kill or strongbox can also unlock a random missing cosmetic or hideout (weighted by shop price). Chances are 1 in X; 0: never.",
+      "settings": {
+        "bosses": {
+          "type": "integer",
+          "default": 20,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Bosses (unique monsters): 1 in"
+        },
+        "rare": {
+          "type": "integer",
+          "default": 800,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Rare monsters: 1 in"
+        },
+        "magic": {
+          "type": "integer",
+          "default": 5000,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Magic monsters: 1 in"
+        },
+        "normal": {
+          "type": "integer",
+          "default": 20000,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Normal monsters: 1 in"
+        },
+        "strongbox": {
+          "type": "integer",
+          "default": 10,
+          "min": 0,
+          "max": 1000000000,
+          "label": "Strongboxes: 1 in"
+        },
+        "onlyNew": {
+          "type": "bool",
+          "default": true,
+          "label": "Only cosmetics you don't own yet"
+        },
+        "hideouts": {
+          "type": "bool",
+          "default": true,
+          "label": "Random unlocks can give hideouts too"
+        },
+        "priceWeights": {
+          "type": "bool",
+          "default": true,
+          "label": "Pricier cosmetics are rarer from caches",
+          "description": "By the shop's price: wings at 640 points are much rarer than a 50-point effect. Supporter-pack pieces count as expensive."
+        },
+        "priceStrength": {
+          "type": "number",
+          "default": 1.0,
+          "min": 0,
+          "max": 5,
+          "label": "How much rarer (0: price doesn't matter, 2: far rarer)"
+        }
+      }
+    },
+    "ownership": {
+      "type": "group",
+      "label": "What is locked",
+      "settings": {
+        "boughtHideouts": {
+          "type": "bool",
+          "default": true,
+          "label": "Bought (shop) hideouts must drop"
+        },
+        "foundHideouts": {
+          "type": "bool",
+          "default": true,
+          "label": "Hideouts found in maps must drop",
+          "description": "The default and campaign hideouts are always yours."
+        },
+        "decorations": {
+          "type": "bool",
+          "default": true,
+          "label": "Shop hideout decorations must drop",
+          "description": "The masters' decorations are always yours."
+        },
+        "mysteryBoxes": {
+          "type": "bool",
+          "default": false,
+          "label": "Mystery boxes drop too",
+          "description": "Opening one goes through the offline shop: turn on \"Keep the offline shop's grants\" as well."
+        },
+        "upgradeScrolls": {
+          "type": "bool",
+          "default": false,
+          "label": "Upgrade scrolls drop too",
+          "description": "The shop's upgrade and convert scrolls (Pet Upgrade Scroll, Goddess Set Upgrade Scroll ...). Off: they never drop, from a source or a Cosmetic Cache."
+        },
+        "shopConsumables": {
+          "type": "bool",
+          "default": false,
+          "label": "Non-cosmetic shop consumables drop too",
+          "description": "Store-only items that do nothing in LocalExile (Stash Tabs, Tencent inventory expansions, Revive Coins, Salvage Fragments, Premium Messages, Passive Skill Refunds). Off: they never drop."
+        },
+        "fireworks": {
+          "type": "bool",
+          "default": true,
+          "label": "Firework consumables drop",
+          "description": "Off: firework consumables never drop from strongboxes, monsters, or random unlocks."
+        },
+        "consumableWeight": {
+          "type": "number",
+          "default": 0.1,
+          "min": 0,
+          "max": 5,
+          "label": "Consumable drop weight multiplier",
+          "description": "Scales how often Consumables (Fireworks, Skin Transfers, etc.) are picked compared to gear/skill/portal skins (0.1 = 10x rarer; 0 disables them)."
+        },
+        "portraitWeight": {
+          "type": "number",
+          "default": 0.15,
+          "min": 0,
+          "max": 5,
+          "label": "Portrait & Portrait Frame drop weight multiplier",
+          "description": "Scales how often Portrait Frames (Social Frames) and Portraits are picked compared to gear/skill/portal skins (0.15 = ~7x rarer; 0 disables them)."
+        },
+        "expiredPets": {
+          "type": "bool",
+          "default": false,
+          "label": "Expired pets drop too",
+          "description": "The \"... Premium Expired Pet\" cosmetics. Off: they never drop, from a source or a Cosmetic Cache."
+        },
+        "keepShopGrants": {
+          "type": "bool",
+          "default": false,
+          "label": "Keep what the offline shop granted (and its mystery boxes gave)"
+        },
+        "copies": {
+          "type": "integer",
+          "default": 1,
+          "min": 1,
+          "max": 127,
+          "label": "Copies of each unlocked cosmetic",
+          "description": "How many copies you receive when unlocking any cosmetic (up to 127), so you can wear the same effect across multiple skills, slots, or characters."
+        },
+        "petCopies": {
+          "type": "integer",
+          "default": 2,
+          "min": 1,
+          "max": 127,
+          "label": "Copies of each pet"
+        },
+        "weaponEffectCopies": {
+          "type": "integer",
+          "default": 2,
+          "min": 1,
+          "max": 127,
+          "label": "Copies of each weapon effect",
+          "description": "Copies granted for each weapon effect (up to 127)."
+        },
+        "invisibleCopies": {
+          "type": "integer",
+          "default": 5,
+          "min": 1,
+          "max": 127,
+          "label": "Copies of each invisible effect (always owned)",
+          "description": "Invisible Buff Effect and Invisible Flask Effect, to hide buffs and flasks anywhere."
+        },
+        "nonStackableCopies": {
+          "type": "integer",
+          "default": 1,
+          "min": 1,
+          "max": 127,
+          "label": "Copies of non-stackable / stat-tracking cosmetics",
+          "description": "Per-instance cosmetics that the game cannot stack in one slot (Toad Idols, Heart of the Grove, Tracking Scrolls, Mannequins, stat-tracking Map Devices & Rings). Defaults to 1 so they don't fill your tab with duplicate tiles."
+        },
+        "alwaysOwned": {
+          "type": "list",
+          "item": {
+            "type": "text",
+            "minLength": 1
+          },
+          "default": [],
+          "label": "Always owned (cosmetic names)"
+        },
+        "alwaysOwnedKinds": {
+          "type": "list",
+          "item": {
+            "type": "text",
+            "minLength": 1
+          },
+          "default": [
+            "Account"
+          ],
+          "label": "Always owned (kinds)",
+          "description": "Kinds such as Pet, Portal, Footprints, Hideout Item, Character Effect. Account: the hideout shop rows (the hideouts themselves are above)."
+        },
+        "decorationsMin": {
+          "type": "integer",
+          "default": 1,
+          "min": 1,
+          "max": 127,
+          "label": "Hideout decorations per drop: at least"
+        },
+        "decorationsMax": {
+          "type": "integer",
+          "default": 5,
+          "min": 1,
+          "max": 127,
+          "label": "Hideout decorations per drop: at most",
+          "description": "Defaults to 1-5 per drop (repeat drops stack up to 127)."
+        }
+      }
+    },
+    "notices": {
+      "type": "group",
+      "label": "When you get one",
+      "settings": {
+        "chat": {
+          "type": "bool",
+          "default": true,
+          "label": "A chat line"
+        },
+        "inGame": {
+          "type": "bool",
+          "default": true,
+          "label": "The game's own new-cosmetic notice"
+        }
+      }
+    },
+    "testCommands": {
+      "type": "bool",
+      "default": true,
+      "label": "Test commands (/cosmetics give, roll, lock)"
+    }
+  }
+}

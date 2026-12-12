@@ -15,7 +15,7 @@ param(
     [string[]]$RequireServerFolder = @()
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $index = Join-Path $root 'mods.json'
 $readmePath = Join-Path $root 'README.md'
 $problems = New-Object System.Collections.Generic.List[string]
@@ -260,11 +260,11 @@ if ($Check) {
     $current = if (Test-Path -LiteralPath $index) { [IO.File]::ReadAllText($index).Replace("`r`n", "`n") } else { '' }
     $stale = $false
     if ($current -cne $json) {
-        Write-Host 'error: mods.json is out of date: run tools/build-index.ps1'
+        Write-Host 'error: mods.json is out of date: run .github/scripts/build-index.ps1'
         $stale = $true
     }
     if ($readmeCurrent -cne $readmeUpdated) {
-        Write-Host 'error: README.md mods table is out of date: run tools/build-index.ps1'
+        Write-Host 'error: README.md mods table is out of date: run .github/scripts/build-index.ps1'
         $stale = $true
     }
     if ($stale) { exit 1 }

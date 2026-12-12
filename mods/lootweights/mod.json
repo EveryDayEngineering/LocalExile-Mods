@@ -3,11 +3,13 @@
   "name": "Loot Weights",
   "description": "Tune drop quantity, rarity, gold, maps, item kinds, map cards and scarabs, and single currencies, cards and scarabs.",
   "author": "nestyy1337",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "compatibleClientVersions": [
     "0.6.1-beta",
     "0.7.0-beta",
-    "0.7.1-beta"
+    "0.7.1-beta",
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": [],

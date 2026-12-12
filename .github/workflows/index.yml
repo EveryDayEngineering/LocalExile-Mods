@@ -45,11 +45,11 @@ jobs:
           }
           $modIds = @($touchedMods | Sort-Object)
           if ($modIds.Count -gt 0) {
-              ./tools/build-index.ps1 -Validate -RequireServerFolder $modIds
+              ./.github/scripts/build-index.ps1 -Validate -RequireServerFolder $modIds
           } else {
-              ./tools/build-index.ps1 -Validate
+              ./.github/scripts/build-index.ps1 -Validate
           }
       - name: Validate mods on main
         if: github.event_name != 'pull_request'
         shell: pwsh
-        run: ./tools/build-index.ps1 -Validate
+        run: ./.github/scripts/build-index.ps1 -Validate

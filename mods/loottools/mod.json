@@ -3,9 +3,11 @@
   "name": "Loot Tools",
   "description": "Filter-aware Loot Magnet, AoE Pickup, atomic Ground Loot Merger, and quick Item Filter reload with optional LECE HUD/keybinds and /loottools chat commands.",
   "author": "mrnamwen",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "compatibleClientVersions": [
-    "0.7.1-beta"
+    "0.7.1-beta",
+    "0.7.2-beta",
+    "0.7.3-beta"
   ],
   "kind": "feature",
   "depends": [

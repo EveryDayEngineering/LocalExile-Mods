@@ -1,0 +1,54 @@
+<Project>
+  <!-- LECE client half of expandedcurrencies: builds expandedcurrencies.Client.dll beside mod.json.
+       Needs the client SDK: NativeModsRoot (a LocalExile-ClientExtender checkout), ClientSdkFeed (a folder holding
+       LocalExile.Client.Sdk.1.2.3.nupkg), or a local LocalExile Client/nativemods-host/LocalExile.Client.Sdk.dll.
+       With none present, restore and build do nothing so building every project under Mods/Source still succeeds.
+       Output: ModClientOutput, else <LocalExileRoot>/Client/Mods/expandedcurrencies/ when LocalExileRoot is given, else bin/. -->
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>LocalExile.Mods.ExpandedCurrencies.Client</RootNamespace>
+    <AssemblyName>expandedcurrencies.Client</AssemblyName>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+
+    <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\</NativeModsRoot>
+    <NativeModsDir Condition="'$(NativeModsRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NativeModsRoot)'))</NativeModsDir>
+    <_SdkProjectPath Condition="'$(NativeModsDir)' != ''">$(NativeModsDir)src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj</_SdkProjectPath>
+    <_SdkDllPath Condition="'$(LocalExileRoot)' != '' and Exists('$([MSBuild]::EnsureTrailingSlash(&quot;$(LocalExileRoot)&quot;))Client\nativemods-host\LocalExile.Client.Sdk.dll')">$([MSBuild]::EnsureTrailingSlash('$(LocalExileRoot)'))Client\nativemods-host\LocalExile.Client.Sdk.dll</_SdkDllPath>
+    <_SdkDllPath Condition="'$(_SdkDllPath)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll')">$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll</_SdkDllPath>
+    <_Sdk Condition="'$(ClientSdkFeed)' != ''">package</_Sdk>
+    <_Sdk Condition="'$(_SdkProjectPath)' != '' and Exists('$(_SdkProjectPath)')">project</_Sdk>
+    <_Sdk Condition="'$(_Sdk)' == '' and '$(_SdkDllPath)' != ''">dll</_Sdk>
+    <RestoreAdditionalProjectSources Condition="'$(_Sdk)' == 'package'">$(ClientSdkFeed)</RestoreAdditionalProjectSources>
+    <EnableDefaultItems Condition="'$(_Sdk)' == ''">false</EnableDefaultItems>
+
+    <OutputPath Condition="'$(_Sdk)' != '' and '$(LocalExileRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(LocalExileRoot)'))Client\Mods\expandedcurrencies\</OutputPath>
+    <OutputPath Condition="'$(ModClientOutput)' != ''">$(ModClientOutput)</OutputPath>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(_Sdk)' != ''">
+    <!-- Compile shared protocol contract directly into expandedcurrencies.Client.dll for clean collectible ALC loading. -->
+    <Compile Include="..\ExpandedCurrenciesContract.cs" Link="Shared\ExpandedCurrenciesContract.cs" />
+
+    <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
+    <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_Sdk)' == 'project'" Private="false" />
+    <Reference Include="LocalExile.Client.Sdk" Condition="'$(_Sdk)' == 'dll'" HintPath="$(_SdkDllPath)" Private="false" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.2.3" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
+
+    <!-- Copy unified mod.json alongside expandedcurrencies.Client.dll for the LECE ClientModLoader. -->
+    <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <!-- Without the client SDK the build has no steps. -->
+  <PropertyGroup Condition="'$(_Sdk)' == ''">
+    <BuildDependsOn />
+  </PropertyGroup>
+</Project>

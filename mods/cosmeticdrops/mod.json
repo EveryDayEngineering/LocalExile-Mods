@@ -1,0 +1,15 @@
+{
+  "id": "cosmeticdrops",
+  "name": "Cosmetic Drops",
+  "description": "Locks microtransactions and hideouts until you earn them from kills and strongboxes across bosses, league encounters, and map tilesets (with configurable copies per unlock and /cosmetics tracking).",
+  "author": "marshmellion",
+  "version": "1.1.0",
+  "compatibleClientVersions": [
+    "0.7.2-beta",
+    "0.7.3-beta"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ]
+}

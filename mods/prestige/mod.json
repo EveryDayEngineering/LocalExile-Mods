@@ -3,8 +3,8 @@
   "name": "Prestige",
   "description": "Retire your exile with Navali, earn a permanent bonus or gold, and begin another life with your waypoints and Book of Lives.",
   "author": "evrydayjunglist",
-  "version": "0.1.2",
-  "compatibleClientVersions": ["0.7.1-beta"],
+  "version": "0.2.0",
+  "compatibleClientVersions": ["0.7.1-beta", "0.7.2-beta", "0.7.3-beta"],
   "depends": ["Game"],
   "leagues": "listed",
   "nativeClient": {

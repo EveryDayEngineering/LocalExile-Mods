@@ -91,6 +91,6 @@ advanced tactical or ascendancy builds remain open.
 
 ## LocalExile versions
 
-Needs a LocalExile with league mods ([LocalExile #1588](https://github.com/LocalExile/LocalExile/pull/1588)): works with
-LocalExile v0.6.1-beta, v0.7.0-beta and v0.7.1-beta. While a LocalExile still has the Custom module, that module runs and this mod waits
+Player Bots 1.3.1 supports LocalExile v0.7.0-beta through v0.7.3-beta. On v0.6.1-beta, use Player Bots 1.3.0.
+While a LocalExile still has the Custom module, that module runs and this mod waits
 ("LocalExile has a module of that id").
