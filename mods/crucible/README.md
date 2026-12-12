@@ -29,7 +29,7 @@ Brings back the **Crucible (3.21)** league as a selectable league (`Crucible`) w
 
 | Command | Effect |
 |---|---|
-| `/crucible open` | Opens Forge of the Titans from a `Primeval Remnant` or `Primordial Remnant` in the Map Device or inventory. |
+| `/crucible open` (alias `/crucible remnant`) | Opens Forge of the Titans from a `Primeval Remnant` or `Primordial Remnant` in the Map Device or inventory. |
 | `/crucible device` | Opens the classic 6-slot Map Device window without 3.29 Atlas node gating. |
 
 ## Settings

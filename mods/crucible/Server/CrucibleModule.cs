@@ -51,7 +51,7 @@ public sealed class CrucibleModule : IModule
             "/crucible open | device (open Forge of the Titans from a Primeval/Primordial Remnant, or open the classic Map Device)",
             async (player, args) =>
             {
-                string sub = args.Length > 0 ? args[0].ToLowerInvariant() : "";
+                string sub = args.Length == 1 ? args[0].ToLowerInvariant() : "";
                 switch (sub)
                 {
                     case "open":

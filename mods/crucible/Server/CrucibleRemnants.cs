@@ -30,6 +30,7 @@ public static class CrucibleRemnants
         uber = false;
         return false;
     }
+
     /// <summary>Handles C→S 0x58 right-click on an Igneous Geode or Crystalline Geode.</summary>
     public static async Task<bool> TryOpenGeode(Player player, byte row, InventoryItem item, ItemCatalog.BaseType type)
     {
@@ -137,22 +138,32 @@ public static class CrucibleRemnants
         if (remnantIndex < 0) return;
 
         var remnantSlot = request.Slots[remnantIndex];
-        bool alreadyForge = request.Opening is { } existing && CrucibleTables.IsForgeArea(existing.Area.Id);
-        MapDevice.Opening? opening = request.Opening;
-        if (!alreadyForge)
+        if (request.Player.Closed || request.Player.LeavingArea || request.Player.PlayerLife == 0)
         {
-            if (ResolveForgeArea(uber) is not { } forgeArea) return;
-            opening = new MapDevice.Opening(forgeArea, MapMods.None, remnantSlot.BaseRow);
-            // 3.29's Atlas Map Device requires a map in slot (0,0) to enable Activate when no AtlasNode exists for
-            // Crucible; consume only the Remnant so the map (and any other slots) stay untouched in the device.
-            request.ConsumeSlots = [remnantIndex];
+            request.Opening = null;
+            request.Reason = "Crucible: you cannot activate the Map Device right now.";
+            return;
         }
-        if (opening is null) return;
 
+        // Preserve recipe bonuses only for the selected Remnant, never those of the companion map.
+        var opening = request.Opening;
+        if (opening is null || !CrucibleTables.IsForgeArea(opening.Area.Id)
+            || CrucibleTables.IsUberForgeArea(opening.Area.Id) != uber)
+        {
+            if (ResolveForgeArea(uber) is not { } forgeArea)
+            {
+                request.Opening = null;
+                request.Reason = "Crucible: Forge of the Titans area data is unavailable.";
+                return;
+            }
+            opening = new MapDevice.Opening(forgeArea, MapMods.None, remnantSlot.BaseRow);
+        }
+
+        request.ConsumeSlots = [remnantIndex];
         var modCatalog = ItemsFor(request.Player).Mods;
         var updatedMods = BuildRemnantMods(
             remnantSlot.Mods, remnantSlot.Quality, remnantSlot.Rarity, remnantSlot.Corrupted,
-            modCatalog, alreadyForge ? opening.Mods : null);
+            modCatalog, opening.Mods);
         request.Opening = opening with { Mods = updatedMods };
         request.ReturnToSource = true;
     }
@@ -272,29 +283,58 @@ public static class CrucibleRemnants
         }
 
         var mods = BuildRemnantMods(found.Item.Mods, found.Item.Quality, found.Item.Rarity, found.Item.Corrupted, catalog.Mods);
-        var consumed = Saves.Atomically(() => items.ConsumeOne(foundRow, found.Id));
+        string owner = CharacterName(player);
+        var previousRun = MapDevice.OpenOf(owner)?.Run;
+        var consumed = Saves.Atomically(() => items.Items(foundRow).Contains(found)
+            ? items.ConsumeOne(foundRow, found.Id) : null);
         if (consumed is null)
         {
             await PlayerOf(player).Tell("Crucible: could not consume the Remnant.");
             return;
         }
 
-        await Send(player,
-            InstanceItems.InventoryChange(PlayerInventories.InventoryId(foundRow), items.NextRevision(foundRow),
-                [found.Id], consumed.Left is { } left ? [left] : []),
-            $"0x00bf inventory {foundRow}: consumed {foundType.Name} for Forge of the Titans");
-
-        var opened = await opener(player, forgeArea, mods, null, MapDevice.PortalCount);
+        // OpenDeviceArea rejects synchronously or activates before its first await. Do not wait on a
+        // network write between committing payment and activation, or publish a removal on refusal.
+        MapDevice.OpenMap? opened;
+        try
+        {
+            opened = await opener(player, forgeArea, mods, null, MapDevice.PortalCount);
+        }
+        catch
+        {
+            // Failure while notifying a visitor must not refund an already active run.
+            if (MapDevice.OpenOf(owner)?.Run == previousRun)
+                RestoreRemnant(items, foundRow, found, consumed);
+            else
+                await SendConsumption();
+            throw;
+        }
         if (opened is null)
         {
-            Console.WriteLine($"[crucible] {CharacterName(player)}: failed to open portals for {forgeArea.Id} after consuming {foundType.Name}");
+            RestoreRemnant(items, foundRow, found, consumed);
             await PlayerOf(player).Tell("Crucible: could not open portals at this Map Device.");
             return;
         }
 
+        await SendConsumption();
+
+        Task SendConsumption() => Send(player,
+            InstanceItems.InventoryChange(PlayerInventories.InventoryId(foundRow), items.NextRevision(foundRow),
+                [found.Id], consumed.Left is { } left ? [left] : []),
+            $"0x00bf inventory {foundRow}: consumed {foundType.Name} for Forge of the Titans");
+
         Console.WriteLine($"[crucible] {CharacterName(player)} opened {forgeArea.Id} (lvl {forgeArea.Level}) from {foundType.Name} via /crucible open");
         await PlayerOf(player).Tell($"Crucible: opened {forgeArea.Name} (Area Level {forgeArea.Level}) from {foundType.Name}.");
     }
+
+    static void RestoreRemnant(PlayerInventories items, byte row, InventoryItem original,
+        PlayerInventories.Consumption consumed) => Saves.Atomically(() =>
+    {
+        if (consumed.Removed)
+            items.Put(row, original);
+        else if (items.Change(row, original.Id, current => current with { StackSize = checked((ushort)(current.StackSize + 1)) }) is null)
+            throw new InvalidOperationException("Crucible: the remaining Remnant stack disappeared during activation");
+    });
 
     /// <summary><c>/crucible device</c>: opens the classic 6-slot Map Device window (kind 5) without 3.29 Atlas node gating.</summary>
     public static async Task TryOpenClassicDevice(Player player)
@@ -305,6 +345,11 @@ public static class CrucibleRemnants
             await PlayerOf(player).Tell("Crucible: stand in your hideout (or Karui Shores) near a Map Device.");
             return;
         }
+        if (player.Layout.Id != MapDevice.EndgameTownArea && !OwnHideout(player))
+        {
+            await PlayerOf(player).Tell("Crucible: only the hideout owner can activate this Map Device.");
+            return;
+        }
         await Send(player, InstanceWaypoints.OpenUi(InstanceWaypoints.MapDeviceUi, device.Id),
             "0x007b open classic Map Device window for Crucible Remnants");
     }
@@ -312,7 +357,9 @@ public static class CrucibleRemnants
     /// <summary>When a Remnant is placed into the Map Device, prints a brief one-time tip on how to activate it in 3.29.</summary>
     public static async Task OnInventoryChanged(Player player, byte row)
     {
-        if (row != PlayerInventories.MapDevice || MapDeviceHere(player) is not { Campaign: false }) return;
+        if (row != PlayerInventories.MapDevice || player.Closed || player.LeavingArea || player.PlayerLife == 0
+            || MapDeviceHere(player) is not { Campaign: false }
+            || (player.Layout.Id != MapDevice.EndgameTownArea && !OwnHideout(player))) return;
         var catalog = ItemsFor(player);
         bool hasRemnant = ItemsOf(player).Items(row)
             .Any(i => catalog.ByHash(i.Item.TypeHash) is { } t && IsRemnantId(t.Id, out _));
