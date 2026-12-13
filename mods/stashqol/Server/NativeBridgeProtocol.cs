@@ -1,486 +1,292 @@
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using GameServer.Core.Protocol.Instance;
 
 namespace LocalExile.Mods.StashQol;
 
-/// <summary>
-/// Minimal zero-dependency LECE <c>HostRuleset</c> (<c>0xA0</c>) <c>NMOD</c> envelope transport
-/// over <c>S→C 0x02C9</c> / <c>C→S 0x02CA</c>. Uses <see cref="Utf8JsonWriter"/> and <see cref="JsonDocument"/>
-/// directly so <c>System.Text.Json</c> never caches mod types in a collectible <c>AssemblyLoadContext</c>,
-/// and coexists cleanly when an external <c>GatewayBridgeBus</c> is present.
-/// </summary>
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true, AllowDuplicateProperties = false,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(DepositAllRequest))]
+[JsonSerializable(typeof(VendorAllRequest))]
+[JsonSerializable(typeof(InventorySortRequest))]
+[JsonSerializable(typeof(UpgradeMapTiersRequest))]
+[JsonSerializable(typeof(UpgradeBlightOilsRequest))]
+[JsonSerializable(typeof(CaptureRequest))]
+[JsonSerializable(typeof(CaptureNotification))]
+[JsonSerializable(typeof(RollUntilRegexRequest))]
+[JsonSerializable(typeof(BulkUseRequest))]
+[JsonSerializable(typeof(PobImportRequest))]
+[JsonSerializable(typeof(PobToggleAutoApplyRequest))]
+[JsonSerializable(typeof(PobClearPlanRequest))]
+[JsonSerializable(typeof(StashQolToastNotification))]
+[JsonSerializable(typeof(CustomAffinitySyncNotification))]
+[JsonSerializable(typeof(CustomAffinityRouteRule[]))]
+[JsonSerializable(typeof(PobPlan))]
+internal sealed partial class QolJson : JsonSerializerContext;
+
+/// <summary>LECE HostRuleset transport. Only BCL values may cross the shared GatewayBridgeBus boundary.</summary>
 internal sealed class NativeBridgeProtocol
 {
-    public const byte HostRulesetId = 0xA0;
-    public const uint EnvelopeMagic = 0x4E4D4F44; // "NMOD"
-    public const ushort ProtocolVersion = 1;
-    public const string SystemChannel = "__host";
-    public const string ModChannel = StashQolProtocol.ChannelName;
-    public const string ClientHandshakeType = "ClientHandshake";
-    public const string ServerHandshakeType = "ServerHandshake";
-    const string GatewayBusDomainKey = "LocalExile.NativeMods.GatewayBus.v1";
+    private const byte Host = 0xA0;
+    private const ushort Version = 1;
+    private const uint EnvelopeMagic = 0x4E4D4F44, ChunkMagic = 0x4E4D434B;
+    private const int MaxBytes = 8 * 1024 * 1024, Header = 22;
+    private const string BusKey = "LocalExile.NativeMods.GatewayBus.v1";
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private readonly ConditionalWeakTable<Player, State> clients = new();
+    private long sequence;
 
-    public sealed class ClientStatus
+    private sealed class State
     {
-        public bool HasNativeHost;
-        public bool HasStashQolPlugin;
+        public bool Ready;
+        public bool Seen;
+        public readonly Dictionary<uint, Transfer> Transfers = [];
     }
 
-    readonly ConditionalWeakTable<Player, ClientStatus> _clients = new();
-    long _sequence;
-
-    public ClientStatus? StatusOf(Player player) =>
-        _clients.TryGetValue(player, out var status) ? status : null;
-
-    public bool IsPluginReady(Player player) =>
-        _clients.TryGetValue(player, out var status) && status.HasStashQolPlugin;
-
-    public void Remove(Player player) => _clients.Remove(player);
-
-    public void Clear() => _clients.Clear();
-
-    /// <summary>
-    /// Handles incoming <c>C→S 0x02CA</c> packets for ruleset <c>0xA0</c>.
-    /// Returns <c>false</c> for <c>ClientHandshake</c> so every other LECE server mod also receives it,
-    /// and returns <c>true</c> when consuming a message on the <c>stashqol</c> channel.
-    /// </summary>
-    public async Task<bool> TryHandleRulesetActionAsync(
-        Player player,
-        byte[] message,
-        Func<Player, string, string, Task> onModMessage,
-        Func<Player, Task>? onPluginHandshake = null)
+    private sealed class Transfer(int bytes, int count)
     {
-        byte row;
-        byte[] payload;
-        try { (row, payload) = InstanceRulesets.ReadAction(message); }
-        catch (InvalidDataException) { return false; }
+        public readonly long Expires = Environment.TickCount64 + 30_000;
+        public readonly int Total = bytes;
+        public readonly byte[]?[] Parts = new byte[count][];
+        public int Received;
+        public int Size;
+    }
 
-        if (row != HostRulesetId) return false;
-        if (!TryDecodeEnvelope(payload, out string channel, out string messageType, out string payloadJson))
-            return false;
+    private static string Key(Player p) => $"{p.Connection.Remote}#{p.Id}";
 
-        if (string.Equals(channel, SystemChannel, StringComparison.Ordinal)
-            && string.Equals(messageType, ClientHandshakeType, StringComparison.Ordinal))
+    private static ConcurrentDictionary<string, object> Bus()
+    {
+        var domain = AppDomain.CurrentDomain;
+        lock (domain)
         {
-            bool hasPlugin = ParseHasStashQolPlugin(payloadJson);
-            var status = _clients.GetOrCreateValue(player);
-            status.HasNativeHost = true;
-            status.HasStashQolPlugin = hasPlugin;
-
-            if (!HasExternalGatewayBus())
+            if (domain.GetData(BusKey) is ConcurrentDictionary<string, object> bus) return bus;
+            bus = new(StringComparer.Ordinal)
             {
-                string handshakeJson = SerializeServerHandshakeJson();
-                await SendEnvelopeAsync(player, SystemChannel, ServerHandshakeType, handshakeJson,
-                    "0x02c9 LECE ServerHandshake (0xA0)").ConfigureAwait(false);
-            }
-
-            if (hasPlugin && onPluginHandshake is not null)
-            {
-                await onPluginHandshake(player).ConfigureAwait(false);
-            }
-
-            return false;
-        }
-
-        if (!string.Equals(channel, ModChannel, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        var pluginStatus = _clients.GetOrCreateValue(player);
-        pluginStatus.HasNativeHost = true;
-        pluginStatus.HasStashQolPlugin = true;
-
-        await onModMessage(player, messageType, payloadJson).ConfigureAwait(false);
-        return true;
-    }
-
-    public Task SendToastAsync(Player player, StashQolToastNotification toast)
-    {
-        if (player.Closed || player.LeavingArea) return Task.CompletedTask;
-        string json = SerializeToastJson(toast);
-        return SendEnvelopeAsync(
-            player,
-            ModChannel,
-            nameof(StashQolToastNotification),
-            json,
-            $"0x02c9 stashqol toast ({toast.Feature}: {toast.Title})");
-    }
-
-    public Task SendCustomAffinitiesAsync(Player player, IReadOnlyList<CustomAffinityRouteRule> routes)
-    {
-        if (player.Closed || player.LeavingArea) return Task.CompletedTask;
-        string json = SerializeCustomAffinitiesJson(routes);
-        return SendEnvelopeAsync(
-            player,
-            ModChannel,
-            nameof(CustomAffinitySyncNotification),
-            json,
-            $"0x02c9 stashqol custom affinities ({routes.Count} route(s))");
-    }
-
-    async Task SendEnvelopeAsync(Player player, string channel, string messageType, string payloadJson, string log)
-    {
-        if (player.Closed || player.LeavingArea) return;
-        long seq = Interlocked.Increment(ref _sequence);
-        byte[] frame = EncodeEnvelope(channel, messageType, payloadJson, seq);
-        byte[] packet = InstanceRulesets.Data(HostRulesetId, frame);
-        try
-        {
-            await Program.Send(player, packet, log).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Ignore transient send errors during disconnect or unload.
+                ["participants"] = new ConcurrentDictionary<string, object[]>(),
+                ["counter"] = new long[1],
+                ["handshakes"] = new ConcurrentDictionary<string, object[]>(),
+                ["lite_handshake_replies"] = new ConcurrentDictionary<string, long>()
+            };
+            domain.SetData(BusKey, bus);
+            return bus;
         }
     }
 
-    static bool HasExternalGatewayBus()
+    private readonly ConcurrentDictionary<string, object> bus = Bus();
+    private ConcurrentDictionary<string, object[]> Handshakes =>
+        (ConcurrentDictionary<string, object[]>)bus.GetOrAdd("handshakes", _ => new ConcurrentDictionary<string, object[]>());
+    private ConcurrentDictionary<string, long> Replies =>
+        (ConcurrentDictionary<string, long>)bus.GetOrAdd("lite_handshake_replies", _ => new ConcurrentDictionary<string, long>());
+
+    public void Remove(Player p)
     {
-        if (AppDomain.CurrentDomain.GetData(GatewayBusDomainKey) is not ConcurrentDictionary<string, object> state)
-            return false;
-        if (!state.TryGetValue("participants", out object? raw)
-            || raw is not ConcurrentDictionary<string, object[]> participants)
-            return false;
-        return !participants.IsEmpty;
+        clients.Remove(p);
+        string key = Key(p);
+        Handshakes.TryRemove(key, out _);
+        foreach (string reply in Replies.Keys)
+            if (reply.StartsWith(key + "|", StringComparison.Ordinal)) Replies.TryRemove(reply, out _);
     }
 
-    static bool ParseHasStashQolPlugin(string json)
+    public void Clear() => clients.Clear(); // Keep the shared wire bytes through /mod_reload.
+    public bool Ready(Player p) => clients.TryGetValue(p, out var state) && state.Ready;
+
+    private bool ShouldReply(string key, long seq)
     {
+        if (bus.TryGetValue("participants", out var value) &&
+            value is ConcurrentDictionary<string, object[]> { IsEmpty: false }) return false;
+        var replies = Replies;
+        string stamp = $"{key}|{Host}|{seq}";
+        long now = DateTime.UtcNow.Ticks;
+        if (replies.Count >= 4096)
+            foreach (var old in replies)
+                if (now - old.Value > TimeSpan.TicksPerMinute * 5) replies.TryRemove(old);
+        if (replies.TryAdd(stamp, now)) return true;
+        return replies.TryGetValue(stamp, out var last) && now - last >= TimeSpan.TicksPerMillisecond * 500 &&
+            replies.TryUpdate(stamp, now, last);
+    }
+
+    private static bool Handshake(string json, out bool installed)
+    {
+        installed = false;
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object
-                || !TryGetPropertyIgnoreCase(doc.RootElement, "installedMods", out var mods)
-                || mods.ValueKind != JsonValueKind.Array)
-                return false;
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("protocolVersion", out var version) ||
+                version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int v) || v != Version ||
+                !root.TryGetProperty("installedMods", out var mods) || mods.ValueKind != JsonValueKind.Array) return false;
+            installed = mods.EnumerateArray().Any(m => m.ValueKind == JsonValueKind.Object &&
+                m.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String &&
+                string.Equals(id.GetString(), StashQolProtocol.ModId, StringComparison.OrdinalIgnoreCase));
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
 
-            foreach (var entry in mods.EnumerateArray())
+    public Task Replay(Player p, Func<Player, Task> sync)
+    {
+        var state = clients.GetOrCreateValue(p);
+        if (state.Seen || p.Closed || p.LeavingArea) return Task.CompletedTask;
+        state.Seen = true;
+        if (Handshakes.TryGetValue(Key(p), out var cached) && cached is [Host, byte[] bytes, false, long _] &&
+            Decode(bytes) is { Channel: "__host", Type: "ClientHandshake" } msg &&
+            Handshake(msg.Json, out bool installed) && installed)
+        {
+            state.Ready = true;
+            return sync(p);
+        }
+        return Task.CompletedTask;
+    }
+
+    public async Task<bool> Handle(Player p, byte[] packet, Func<Player, Task> sync, Func<Player, string, string, Task> dispatch)
+    {
+        if (packet.Length < 4 || packet[2] != Host || InstanceRulesets.ActionLength(packet) != packet.Length) return false;
+        var (_, frame) = InstanceRulesets.ReadAction(packet);
+        var state = clients.GetOrCreateValue(p);
+        if (frame.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(frame) == ChunkMagic)
+        {
+            var complete = Feed(state, frame);
+            if (complete is null) return false; // Other mods must see every fragment too.
+            frame = complete;
+        }
+        if (Decode(frame) is not { } msg) return false;
+        if (msg is { Channel: "__host", Type: "ClientHandshake" })
+        {
+            if (frame.Length > 512 * 1024 || !Handshake(msg.Json, out bool installed)) return false;
+            state.Seen = true;
+            state.Ready = installed;
+            string key = Key(p);
+            Handshakes[key] = [Host, frame, false, DateTime.UtcNow.Ticks];
+            if (ShouldReply(key, msg.Sequence))
             {
-                if (entry.ValueKind == JsonValueKind.Object
-                    && TryGetPropertyIgnoreCase(entry, "id", out var idProp)
-                    && idProp.ValueKind == JsonValueKind.String
-                    && string.Equals(idProp.GetString(), StashQolProtocol.ModId, StringComparison.OrdinalIgnoreCase))
-                    return true;
+                const string reply = """
+                    {"serverVersion":"LocalExile","bridgeVersion":"1.6.11","protocolVersion":1,"hostRulesetId":160,"preferredTransport":1,"requiredMods":[],"serverCapabilities":["ruleset.0x2c9","transport.chunking","stashqol"],"expectedContentRowMapDigest":null}
+                    """;
+                await SendFrame(p, "__host", "ServerHandshake", reply);
             }
+            if (installed) await sync(p);
+            return false;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        if (msg.Channel != StashQolProtocol.ChannelName) return false;
+        await Replay(p, sync);
+        if (state.Ready) await dispatch(p, msg.Type, msg.Json);
+        return true;
+    }
+
+    public Task Send<T>(Player p, T data, JsonTypeInfo<T> type) => Ready(p) && !p.Closed && !p.LeavingArea
+        ? SendFrame(p, StashQolProtocol.ChannelName, typeof(T).Name, JsonSerializer.Serialize(data, type))
+        : Task.CompletedTask;
+
+    private async Task SendFrame(Player p, string channel, string type, string json)
+    {
+        long seq = Interlocked.Increment(ref sequence);
+        var frame = EncodeEnvelope(channel, type, json, seq);
+        foreach (byte[] part in Split(frame, (uint)Random.Shared.Next(1, int.MaxValue)))
+            await Program.Send(p, InstanceRulesets.Data(Host, part), $"stashqol {type}");
+    }
+
+    internal static IEnumerable<byte[]> Split(byte[] frame, uint transfer)
+    {
+        if (frame.Length <= ushort.MaxValue) { yield return frame; yield break; }
+        const int size = 60_000;
+        int count = (frame.Length + size - 1) / size;
+        for (int i = 0; i < count; i++)
         {
+            int length = Math.Min(size, frame.Length - size * i);
+            var part = new byte[length + Header];
+            BinaryPrimitives.WriteUInt32BigEndian(part, ChunkMagic);
+            BinaryPrimitives.WriteUInt16BigEndian(part.AsSpan(4), Version);
+            BinaryPrimitives.WriteUInt32BigEndian(part.AsSpan(6), transfer);
+            BinaryPrimitives.WriteUInt16BigEndian(part.AsSpan(10), (ushort)i);
+            BinaryPrimitives.WriteUInt16BigEndian(part.AsSpan(12), (ushort)count);
+            BinaryPrimitives.WriteInt32BigEndian(part.AsSpan(14), frame.Length);
+            BinaryPrimitives.WriteInt32BigEndian(part.AsSpan(18), length);
+            frame.AsSpan(size * i, length).CopyTo(part.AsSpan(Header));
+            yield return part;
         }
-
-        return false;
     }
 
-    static string SerializeServerHandshakeJson()
+    private static byte[]? Feed(State state, ReadOnlySpan<byte> chunk)
     {
-        var buffer = new ArrayBufferWriter<byte>(256);
-        using (var w = new Utf8JsonWriter(buffer))
+        if (chunk.Length <= Header || chunk.Length > ushort.MaxValue ||
+            BinaryPrimitives.ReadUInt16BigEndian(chunk[4..]) != Version) return null;
+        uint id = BinaryPrimitives.ReadUInt32BigEndian(chunk[6..]);
+        int index = BinaryPrimitives.ReadUInt16BigEndian(chunk[10..]);
+        int count = BinaryPrimitives.ReadUInt16BigEndian(chunk[12..]);
+        int bytes = BinaryPrimitives.ReadInt32BigEndian(chunk[14..]);
+        int length = BinaryPrimitives.ReadInt32BigEndian(chunk[18..]);
+        if (id == 0 || index >= count || count > 1024 || bytes < count || bytes > MaxBytes ||
+            length != chunk.Length - Header || length > bytes) return null;
+        var transfers = state.Transfers;
+        foreach (var expired in transfers.Where(kv => kv.Value.Expires < Environment.TickCount64).ToArray())
+            transfers.Remove(expired.Key);
+        if (!transfers.TryGetValue(id, out var t))
         {
-            w.WriteStartObject();
-            w.WriteString("serverVersion", "LocalExile-3.29.3d");
-            w.WriteString("bridgeVersion", "1.2.3");
-            w.WriteNumber("protocolVersion", ProtocolVersion);
-            w.WriteNumber("hostRulesetId", HostRulesetId);
-            w.WriteNumber("preferredTransport", 1); // NetTransportKind.HostRuleset
-            w.WriteStartArray("requiredMods");
-            w.WriteEndArray();
-            w.WriteStartArray("serverCapabilities");
-            w.WriteStringValue(ModChannel);
-            w.WriteEndArray();
-            w.WriteNull("expectedContentRowMapDigest");
-            w.WriteEndObject();
+            if (transfers.Count >= 4 || transfers.Values.Sum(other => other.Total) + bytes > MaxBytes) return null;
+            transfers[id] = t = new(bytes, count);
         }
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
-
-    static string SerializeToastJson(StashQolToastNotification toast)
-    {
-        var buffer = new ArrayBufferWriter<byte>(256);
-        using (var w = new Utf8JsonWriter(buffer))
+        if (t.Total != bytes || t.Parts.Length != count) { transfers.Remove(id); return null; }
+        if (t.Parts[index] is { } prior)
         {
-            w.WriteStartObject();
-            w.WriteString("feature", toast.Feature);
-            w.WriteString("title", toast.Title);
-            w.WriteString("message", toast.Message);
-            w.WriteString("severity", toast.Severity);
-            w.WriteNumber("affectedCount", toast.AffectedCount);
-            w.WriteBoolean("requiresConfirmation", toast.RequiresConfirmation);
-            if (toast.PendingTabIndex is int tab)
-                w.WriteNumber("pendingTabIndex", tab);
-            else
-                w.WriteNull("pendingTabIndex");
-            w.WriteEndObject();
+            if (!chunk[Header..].SequenceEqual(prior)) transfers.Remove(id);
+            return null;
         }
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        t.Size += length;
+        if (t.Size > bytes) { transfers.Remove(id); return null; }
+        t.Parts[index] = chunk[Header..].ToArray();
+        if (++t.Received < count) return null;
+        transfers.Remove(id);
+        if (t.Size != bytes) return null;
+        var frame = new byte[bytes];
+        int offset = 0;
+        foreach (var part in t.Parts) { part!.CopyTo(frame, offset); offset += part.Length; }
+        return frame;
     }
 
-    static string SerializeCustomAffinitiesJson(IReadOnlyList<CustomAffinityRouteRule> routes)
-    {
-        var buffer = new ArrayBufferWriter<byte>(256);
-        using (var w = new Utf8JsonWriter(buffer))
-        {
-            w.WriteStartObject();
-            w.WriteStartArray("routes");
-            foreach (var rule in routes)
-            {
-                w.WriteStartObject();
-                w.WriteString("pattern", rule.Pattern);
-                w.WriteNumber("tabIndex", rule.TabIndex);
-                w.WriteEndObject();
-            }
-            w.WriteEndArray();
-            w.WriteEndObject();
-        }
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
+    internal sealed record Envelope(string Channel, string Type, string Json, long Sequence);
 
-    // ---- Zero-STJ-cache JsonDocument request parsers ----
-
-    public static DepositAllRequest? ReadDepositAllRequest(string json)
+    internal static Envelope? Decode(ReadOnlySpan<byte> frame)
     {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new DepositAllRequest(
-            FallbackTabIndex: GetNullableInt(root, "fallbackTabIndex"),
-            RespectAffinities: GetBool(root, "respectAffinities", defaultValue: true));
-    }
-
-    public static VendorAllRequest? ReadVendorAllRequest(string json)
-    {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new VendorAllRequest(
-            TabIndex: GetInt(root, "tabIndex", -1),
-            Confirmed: GetBool(root, "confirmed", defaultValue: false));
-    }
-
-    public static InventorySortRequest? ReadInventorySortRequest(string json)
-    {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new InventorySortRequest(
-            IncludeExpanded: GetBool(root, "includeExpanded", defaultValue: false));
-    }
-
-    public static UpgradeMapTiersRequest? ReadUpgradeMapTiersRequest(string json)
-    {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new UpgradeMapTiersRequest(
-            MapTabIndex: GetInt(root, "mapTabIndex", -1),
-            SpecificTier: GetNullableInt(root, "specificTier"),
-            IncludeCorrupted: GetBool(root, "includeCorrupted", defaultValue: false));
-    }
-
-    public static UpgradeBlightOilsRequest? ReadUpgradeBlightOilsRequest(string json)
-    {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new UpgradeBlightOilsRequest(
-            BlightTabIndex: GetInt(root, "blightTabIndex", -1),
-            StopAtTier: GetNullableString(root, "stopAtTier"));
-    }
-
-    public static RollUntilRegexRequest? ReadRollUntilRegexRequest(string json)
-    {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new RollUntilRegexRequest(
-            TargetInventoryId: GetUInt(root, "targetInventoryId", 0),
-            TargetItemId: GetUInt(root, "targetItemId", 0),
-            TargetGridX: GetInt(root, "targetGridX", 0),
-            TargetGridY: GetInt(root, "targetGridY", 0),
-            CurrencyMetadataPath: GetNullableString(root, "currencyMetadataPath") ?? StashQolProtocol.ChaosOrbMetadata,
-            Pattern: GetNullableString(root, "pattern") ?? string.Empty,
-            MaxRolls: GetInt(root, "maxRolls", 200),
-            IgnoreCase: GetBool(root, "ignoreCase", defaultValue: true),
-            MatchFullCard: GetBool(root, "matchFullCard", defaultValue: false));
-    }
-
-    public static BulkUseRequest? ReadBulkUseRequest(string json)
-    {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new BulkUseRequest(
-            HoveredInventoryId: GetUInt(root, "hoveredInventoryId", 0),
-            HoveredItemId: GetUInt(root, "hoveredItemId", 0),
-            HoveredGridX: GetInt(root, "hoveredGridX", 0),
-            HoveredGridY: GetInt(root, "hoveredGridY", 0),
-            HoveredMetadataPath: GetNullableString(root, "hoveredMetadataPath") ?? string.Empty,
-            HoveredStackSize: GetUInt(root, "hoveredStackSize", 0),
-            CursorSourceInventoryId: GetNullableUInt(root, "cursorSourceInventoryId"),
-            CursorItemId: GetNullableUInt(root, "cursorItemId"),
-            CursorMetadataPath: GetNullableString(root, "cursorMetadataPath"),
-            CursorStackSize: GetUInt(root, "cursorStackSize", 0),
-            MaxActions: GetInt(root, "maxActions", 200));
-    }
-
-    public static PobImportRequest? ReadPobImportRequest(string json)
-    {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new PobImportRequest(
-            Payload: GetNullableString(root, "payload") ?? string.Empty,
-            AutoApplyOnLevelUp: GetBool(root, "autoApplyOnLevelUp", defaultValue: true),
-            ApplyImmediately: GetBool(root, "applyImmediately", defaultValue: true));
-    }
-
-    public static PobToggleAutoApplyRequest? ReadPobToggleAutoApplyRequest(string json)
-    {
-        using var doc = TryParseObject(json);
-        if (doc is null) return null;
-        var root = doc.RootElement;
-        return new PobToggleAutoApplyRequest(
-            Enabled: GetBool(root, "enabled", defaultValue: true));
-    }
-
-    static JsonDocument? TryParseObject(string json)
-    {
+        if (frame.Length < Header || frame.Length > MaxBytes || BinaryPrimitives.ReadUInt32BigEndian(frame) != EnvelopeMagic ||
+            BinaryPrimitives.ReadUInt16BigEndian(frame[4..]) != Version) return null;
+        int channel = BinaryPrimitives.ReadUInt16BigEndian(frame[6..]);
+        if (channel is 0 or > 256 || frame.Length < Header + channel) return null;
+        int type = BinaryPrimitives.ReadUInt16BigEndian(frame[(8 + channel)..]);
+        int start = 14 + channel + type;
+        if (type is 0 or > 256 || frame.Length < start + 8 ||
+            BinaryPrimitives.ReadInt32BigEndian(frame[(start - 4)..]) != frame.Length - start - 8) return null;
         try
         {
-            var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                return doc;
-            doc.Dispose();
-            return null;
+            return new(Utf8.GetString(frame.Slice(8, channel)), Utf8.GetString(frame.Slice(10 + channel, type)),
+                Utf8.GetString(frame[start..^8]), BinaryPrimitives.ReadInt64BigEndian(frame[^8..]));
         }
-        catch (JsonException)
-        {
-            return null;
-        }
+        catch (DecoderFallbackException) { return null; }
     }
 
-    static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+    internal static byte[] EncodeEnvelope(string channel, string type, string json, long seq)
     {
-        if (obj.TryGetProperty(name, out value))
-            return true;
-
-        foreach (var prop in obj.EnumerateObject())
-        {
-            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                value = prop.Value;
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
-    }
-
-    static bool GetBool(JsonElement obj, string name, bool defaultValue)
-    {
-        if (!TryGetPropertyIgnoreCase(obj, name, out var prop))
-            return defaultValue;
-        return prop.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            _ => defaultValue,
-        };
-    }
-
-    static int GetInt(JsonElement obj, string name, int defaultValue) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out int v)
-            ? v
-            : defaultValue;
-
-    static int? GetNullableInt(JsonElement obj, string name) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out int v)
-            ? v
-            : null;
-
-    static uint GetUInt(JsonElement obj, string name, uint defaultValue) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetUInt32(out uint v)
-            ? v
-            : defaultValue;
-
-    static uint? GetNullableUInt(JsonElement obj, string name) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetUInt32(out uint v)
-            ? v
-            : null;
-
-    static string? GetNullableString(JsonElement obj, string name) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop) && prop.ValueKind == JsonValueKind.String
-            ? prop.GetString()
-            : null;
-
-    // ---- NMOD binary envelope codec ----
-
-    public static byte[] EncodeEnvelope(string channel, string messageType, string payloadJson, long sequence)
-    {
-        byte[] channelBytes = Encoding.UTF8.GetBytes(channel);
-        byte[] typeBytes = Encoding.UTF8.GetBytes(messageType);
-        byte[] payloadBytes = Encoding.UTF8.GetBytes(payloadJson);
-
-        int totalLength = 4 + 2 + 2 + channelBytes.Length + 2 + typeBytes.Length + 4 + payloadBytes.Length + 8;
-        byte[] buffer = new byte[totalLength];
-        Span<byte> span = buffer;
-        int offset = 0;
-
-        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(offset, 4), EnvelopeMagic);
-        offset += 4;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), ProtocolVersion);
-        offset += 2;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), (ushort)channelBytes.Length);
-        offset += 2;
-        channelBytes.CopyTo(span.Slice(offset, channelBytes.Length));
-        offset += channelBytes.Length;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), (ushort)typeBytes.Length);
-        offset += 2;
-        typeBytes.CopyTo(span.Slice(offset, typeBytes.Length));
-        offset += typeBytes.Length;
-        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(offset, 4), (uint)payloadBytes.Length);
-        offset += 4;
-        payloadBytes.CopyTo(span.Slice(offset, payloadBytes.Length));
-        offset += payloadBytes.Length;
-        BinaryPrimitives.WriteInt64BigEndian(span.Slice(offset, 8), sequence);
-
-        return buffer;
-    }
-
-    public static bool TryDecodeEnvelope(ReadOnlySpan<byte> frame, out string channel, out string messageType, out string payloadJson)
-    {
-        channel = string.Empty;
-        messageType = string.Empty;
-        payloadJson = string.Empty;
-
-        if (frame.Length < 22) return false;
-        int offset = 0;
-        if (BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4)) != EnvelopeMagic)
-            return false;
-        offset += 4;
-
-        // protocolVersion (u16 BE)
-        offset += 2;
-
-        ushort channelLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
-        offset += 2;
-        if (offset + channelLen + 2 > frame.Length) return false;
-        channel = Encoding.UTF8.GetString(frame.Slice(offset, channelLen));
-        offset += channelLen;
-
-        ushort typeLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
-        offset += 2;
-        if (offset + typeLen + 4 > frame.Length) return false;
-        messageType = Encoding.UTF8.GetString(frame.Slice(offset, typeLen));
-        offset += typeLen;
-
-        uint payloadLen = BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4));
-        offset += 4;
-        if (offset + (long)payloadLen + 8 > frame.Length) return false;
-        payloadJson = Encoding.UTF8.GetString(frame.Slice(offset, (int)payloadLen));
-        return true;
+        var name = Utf8.GetBytes(channel);
+        var kind = Utf8.GetBytes(type);
+        var payload = Utf8.GetBytes(json);
+        var bytes = new byte[Header + name.Length + kind.Length + payload.Length];
+        Span<byte> span = bytes;
+        BinaryPrimitives.WriteUInt32BigEndian(span, EnvelopeMagic);
+        BinaryPrimitives.WriteUInt16BigEndian(span[4..], Version);
+        BinaryPrimitives.WriteUInt16BigEndian(span[6..], checked((ushort)name.Length));
+        name.CopyTo(span[8..]);
+        span = span[(8 + name.Length)..];
+        BinaryPrimitives.WriteUInt16BigEndian(span, checked((ushort)kind.Length));
+        kind.CopyTo(span[2..]);
+        span = span[(2 + kind.Length)..];
+        BinaryPrimitives.WriteInt32BigEndian(span, payload.Length);
+        payload.CopyTo(span[4..]);
+        BinaryPrimitives.WriteInt64BigEndian(span[^8..], seq);
+        return bytes;
     }
 }
