@@ -4,6 +4,11 @@ using GameServer.Core.Protocol.Login;
 
 static partial class GmCommandsRules
 {
+    // Explicit height and Z bind to the five-argument overload shipped through 0.7.3-beta.
+    // Omitting them on newer servers would bake the new seven-argument signature into the released DLL.
+    internal static byte[] TeleportPacket(uint id, int x, int y) =>
+        InstanceProtocol.Teleport(id, x, y, InstanceProtocol.FollowTerrain, 0f);
+
     // /tp (dev): put the player somewhere in the area at once, for testing without walking there (TeleportTargets.cs).
     // The same move as an arena gate's (Program.Travel.cs): the current action ends (a pending hit or walk-up no longer
     // happens), the server's position estimate jumps to the cell, and S→C 0x1b7 moves the client's player there.
@@ -35,7 +40,7 @@ static partial class GmCommandsRules
             Interlocked.Increment(ref player.ActionCount);
             player.Walk.Teleport(to.X, to.Y, ProjectileWorldTime(player));
         }
-        await SendWorldRecord(player, player.Id, InstanceProtocol.Teleport(player.Id, to.X, to.Y),
+        await SendWorldRecord(player, player.Id, TeleportPacket(player.Id, to.X, to.Y),
             $"0x01b7 player /tp to ({to.X}, {to.Y}){(to.Next is null ? "" : $" next to {to.Next}")}");
         await player.Commands!.Reply($"Teleported to ({to.X}, {to.Y}) in {player.Layout.Id}{(to.Next is null ? "" : $", next to {to.Next}")}.");
     }
