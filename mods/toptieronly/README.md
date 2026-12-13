@@ -5,6 +5,7 @@ Forces newly rolled explicit modifiers on Magic and Rare items to select the hig
 ## Compatibility
 
 - **LocalExile:** `0.7.3-beta`
+- **Dependency:** Game (for league-specific item, tier and unique data)
 - **Leagues:** All (`"leagues": "all"`)
 - **Hot Reload:** Supported (`/mod_reload toptieronly`, `/mod_disable toptieronly`)
 
@@ -19,12 +20,18 @@ Forces newly rolled explicit modifiers on Magic and Rare items to select the hig
   - **On Drop Ground Loot:** Maximizes numeric stat values on Magic and Rare items dropped on the ground (works independently of tier promotion).
   - **Crafting Bench:** Maximizes numeric values on modifiers applied via the Crafting Bench.
   - **Unique:** Maximizes numeric values on Unique item explicit modifiers when rolled with currency (e.g. Divine Orb) or dropped.
-  - **Implicit:** Maximizes numeric values on Implicit modifiers (base implicits, Vaal corrupted implicits, Synthesis implicits, etc.).
+  - **Implicit:** Maximizes newly rolled numeric values on Implicit modifiers (base implicits, Vaal corrupted implicits, Synthesis implicits, etc.).
   - **Base Item Percentile:** Maximizes the base defence percentile roll (Armour, Evasion, Energy Shield, Ward) when using a Sacred Orb, and also applies to ground drops whenever either ground loot option is enabled.
 - **Exclude**
   - **Exclude Maps:** Prevents all Top Tier Only and Max Roll rules from modifying Maps.
 
+Tier promotion uses the current league's eligible affix pool and requires the same modifier type, generation type and full family list. Essence-only and bench affixes are excluded. A Divine Orb can maximize values without changing tiers. Applying Hinekora's Lock leaves the item rolls alone. Mirrored and vestigial items are skipped.
+
+The bench compares consecutive observations of the same item while the bench is open. It skips ambiguous changes, including a move and craft in the same message batch, a missing previous observation after reload, or a reroll identical to the old roll. Reinsert the item after a reload. Disabling the mod stops future changes. It does not undo completed crafts or drops.
+
 ## Chat Commands
+
+Anyone can read status. Only a loopback connection on the server machine can change the server-wide settings in chat.
 
 | Command | Description |
 |---|---|

@@ -3,11 +3,11 @@
   "name": "Top Tier Only",
   "description": "Forces currency-crafted and/or ground-dropped modifiers to roll the highest tier allowed by the item's Item Level, grants independent perfect numeric rolls for Currency, Ground Loot, Crafting Bench, Uniques, Implicits, and Sacred Orb / Ground Base Item Defence Percentile, and excludes Maps.",
   "author": "FBecalli",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "compatibleClientVersions": [
     "0.7.3-beta"
   ],
-  "depends": [],
+  "depends": ["Game"],
   "leagues": "all",
   "enabled": true
 }

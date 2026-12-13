@@ -45,7 +45,7 @@
           "type": "bool",
           "default": true,
           "label": "Crafting Bench",
-          "description": "Always rolls maximum numeric values on modifiers applied via the Crafting Bench (/tto_bench)."
+          "description": "Maximizes newly observed crafted modifiers on the same bench item (/tto_bench)."
         },
         "maxUniqueRolls": {
           "type": "bool",
