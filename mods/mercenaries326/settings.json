@@ -6,21 +6,28 @@
       "default": true,
       "applies": "now",
       "label": "Allow unique body armour",
-      "description": "Allow permanent mercenaries to equip Unique Body Armours (3.26 parity; native drag and Ctrl+click require the optional LECE (formerly NativeMods) client plugin, or use /merc326 equip on vanilla clients)."
+      "description": "Allow permanent mercenaries to equip identified unique body armour. Existing armour stays active when disabled. Use /merc326 equip without LECE or while you have a temporary recruit."
     },
     "spawnInAllZones": {
       "type": "bool",
       "default": false,
       "applies": "nextArea",
       "label": "Spawn in every combat zone",
-      "description": "Spawn a mercenary encounter in every campaign combat zone, and in every map that can have one, once the character has reached The Mud Flats, scaled to player level."
+      "description": "Force eligible encounters from The Mud Flats onward. Campaign levels scale from the area level up to ten levels higher. Guaranteed encounters and Warrants keep their own level."
+    },
+    "scaleMapMercenaryLevelToPlayer": {
+      "type": "bool",
+      "default": false,
+      "applies": "nextArea",
+      "label": "Scale map mercenaries to player level",
+      "description": "Raise natural map encounters to your level if higher than the map level. Does not affect Warrants or force extra encounters."
     },
     "enableNobleBloodDamagePenalty": {
       "type": "bool",
       "default": false,
       "applies": "now",
       "label": "Noble Blood -30% damage penalty",
-      "description": "Apply Luminary Noble Blood's 30% less Mercenary and Minion Damage penalty (off by default for 3.26 parity)."
+      "description": "Apply 30% less Mercenary and Minion Damage to all classes. Turning this off also removes the penalty from Luminaries who allocated Noble Blood."
     },
     "enableOathOfFealty": {
       "type": "bool",
@@ -62,7 +69,7 @@
       "default": true,
       "applies": "now",
       "label": "Luminary small passive bonuses",
-      "description": "Grant all 7 Luminary small passives (+30% Mercenary and Minion maximum Life, +45% Mercenary and Minion Damage, +20% Link Skill Cast Speed, +35% Light Radius)."
+      "description": "Grant the five active Luminary small passives (+30% Mercenary and Minion maximum Life, +15% Mercenary and Minion Damage, +20% Link Skill Cast Speed, +25% Light Radius)."
     }
   }
 }

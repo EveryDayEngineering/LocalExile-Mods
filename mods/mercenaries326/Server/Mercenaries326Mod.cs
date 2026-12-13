@@ -1,32 +1,18 @@
 using System.Buffers.Binary;
-using System.Text.Json;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
+using GameServer.Modules.Mercenary;
 
 namespace LocalExile.Mods.Mercenaries326;
 
-/// <summary>
-/// 3.26 Mercenaries of Trarthus for every class and ascendancy:
-/// <list type="bullet">
-/// <item>Grants permanent mercenary hiring and all 7 Luminary unique equipment slots via <see cref="GameEvents.PlayerStatSources"/>
-/// and <see cref="GameEvents.CompanionRules"/>, plus Unique Body Armour via <see cref="GameEvents.CompanionEquip"/>.</item>
-/// <item>Optional all-zone spawning from Act 1 Mud Flats onward (scaled to player level) via <see cref="GameEvents.EncounterSpawn"/>.</item>
-/// <item>Configurable Luminary Ascendancy bonuses (Noble Blood penalty, Oath of Fealty, Golden Glory, Loyal Bodyguard,
-/// Bestowed Knighthood, Legendary Arms damage bonus, and all 7 Luminary small nodes) without double-stacking on Luminary Scions.</item>
-/// <item>Speaks NativeMods <c>HostRuleset 0xA0</c> (<c>Mercenaries326StateSync</c>) for native UI Hire &amp; Unique Body Armour support,
-/// and degrades gracefully on vanilla clients with <c>/merc326 hire</c> and <c>/merc326 equip</c>.</item>
-/// </list>
-/// </summary>
-public sealed class Mercenaries326Mod : IMod, IDisposable
+public sealed partial class Mercenaries326Mod : IMod, IDisposable
 {
-    const string RosterSaveKey = "mercenary.roster";
-
-    // Verified PassiveSkillGraphId values of the 7 real Luminary small nodes (excluding [DNT] small 34962).
+    // Only nodes present on the active Luminary graph.
     static readonly ushort[] LuminaryLifeSmallNodes = [61133, 27123];                 // AscendancyLuminary1, 3 (+15% Life each)
-    static readonly ushort[] LuminaryDamageSmallNodes = [35877, 29308, 54193];        // AscendancyLuminary5, 6, 7 (+15% Damage each)
+    static readonly ushort[] LuminaryDamageSmallNodes = [35877];                     // AscendancyLuminary5 (+15% Damage)
     static readonly ushort[] LuminaryLinkCastSmallNodes = [63954, 30675];             // AscendancyLuminary2, 4 (+10% Link Cast Speed each)
-    static readonly ushort[] AllLuminarySmallNodes = [61133, 63954, 27123, 30675, 35877, 29308, 54193]; // +5% Light Radius each
+    static readonly ushort[] AllLuminarySmallNodes = [61133, 63954, 27123, 30675, 35877]; // +5% Light Radius each
 
     // Areas where mercenaries never spawn even with spawnInAllZones enabled (Twilight Strand & non-combat hubs/test zones).
     static readonly HashSet<string> AlwaysExcludedAreas = new(StringComparer.OrdinalIgnoreCase)
@@ -55,6 +41,7 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
     sealed record Settings(
         bool AllowUniqueBodyArmour = true,
         bool SpawnInAllZones = false,
+        bool ScaleMapMercenaryLevelToPlayer = false,
         bool EnableNobleBloodDamagePenalty = false,
         bool EnableOathOfFealty = true,
         bool EnableGoldenGlory = true,
@@ -73,19 +60,15 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
         bool IsPvp,
         bool HasCampaignLeagueChance);
 
-    sealed class RosterSnapshot
-    {
-        public Dictionary<byte, JsonElement>? Slots { get; set; }
-        public byte? InvitedKey { get; set; }
-    }
-
     readonly NativeBridgeProtocol _bridge = new();
     Dictionary<string, AreaMeta> _areas = new(StringComparer.OrdinalIgnoreCase);
     Settings _settings = new();
-    bool _disposed;
+    volatile bool _disposed;
+    Action<string> _log = _ => { };
 
     public void Load(IModContext mod)
     {
+        _log = mod.Log;
         _settings = mod.Settings<Settings>();
         _areas = LoadAreas();
 
@@ -95,13 +78,14 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
         GameEvents.CompanionRules.Add(id, ApplyCompanionRules);
         GameEvents.CompanionEquip.Add(id, ApplyCompanionEquip);
         GameEvents.EncounterSpawn.Add(id, ApplyEncounterSpawn);
-        GameEvents.Packet(InstanceRulesets.ActionId).Add(id, HandleRulesetAction);
-        GameEvents.PlayerEntered.Add(id, OnPlayerEntered);
-        GameEvents.ClientReady.Add(id, OnClientReady);
+        GameEvents.MercenaryEncounterSpawned.Add(id, OnEncounterSpawned);
+        GameEvents.MercenaryDuelResolved.Add(id, OnDuelResolved);
+        GameEvents.RulesetAction(NativeBridgeProtocol.HostRulesetId).Add(id, (player, payload) =>
+            _bridge.HandleAsync(player, payload, RefreshState, RequestExile));
         GameEvents.PlayerLeaving.Add(id, OnPlayerLeaving);
 
         GameEvents.Command(id, "merc326",
-            "/merc326 [status | hire [join|reserve] | equip [1-3]] (3.26 Mercenaries status & vanilla client fallbacks)",
+            "/merc326 [status | hire [join|reserve] | exile [replace <attr>] | equip [1-3]] (3.26 Mercenaries status & vanilla client fallbacks)",
             HandleCommand);
 
         // Immediately apply updated stats and push state to already-connected players (e.g. on hot reload / setting change).
@@ -118,8 +102,9 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        NotifyOnlinePlayers(enabled: false);
-        _bridge.Clear();
+        bool reloading = ModHost.AnyReloading;
+        NotifyOnlinePlayers(enabled: false, reloading);
+        _bridge.Clear(reloading);
     }
 
     // ---- Player Stats (always-on 3.26 core + configurable Luminary toggles) ----------------------------------------------------
@@ -182,7 +167,7 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
             EnsureAtLeast(sources, Stat.PermanenetMercenaryDamagePlusPctFinalAndMinionDamagePlusPctFinalPerEquippedUnique, 8);
         }
 
-        // 8. All 7 Luminary small nodes (+30% Life, +45% Damage, +20% Link Cast Speed, +35% Light Radius).
+        // 8. Five Luminary small nodes (+30% Life, +15% Damage, +20% Link Cast Speed, +25% Light Radius).
         // Subtract any already-allocated Luminary small nodes so Luminary Scions do not double-stack while preserving gear/tree bonuses.
         if (s.EnableLuminarySmallNodes)
         {
@@ -207,55 +192,46 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
 
     // ---- Companion Rules & Unique Body Armour Equip Hooks ----------------------------------------------------------------------
 
-    void ApplyCompanionRules(CompanionRuleCheck rules)
-    {
-        rules.CanHavePermanentFollower = true;
-        if (_settings.AllowUniqueBodyArmour)
-            rules.AllowAllUniqueSlots = true;
-    }
+    static void ApplyCompanionRules(CompanionRuleCheck rules) => rules.CanHavePermanentFollower = true;
 
     void ApplyCompanionEquip(CompanionEquipCheck check)
     {
-        if (!check.IsPermanent) return;
-        if (check.EquipmentRow == PlayerInventories.BodyArmour)
-        {
-            if (_settings.AllowUniqueBodyArmour)
-                check.AllowUnique = true;
-        }
-        else
-        {
+        if (check.IsPermanent && (check.EquipmentRow != PlayerInventories.BodyArmour || _settings.AllowUniqueBodyArmour))
             check.AllowUnique = true;
-        }
     }
-
-    // ---- All-Zone Spawning (from Act 1 Mud Flats onward, scaled to player level) -----------------------------------------------
 
     void ApplyEncounterSpawn(EncounterSpawnRequest request)
     {
-        if (!_settings.SpawnInAllZones) return;
-        if (!string.Equals(request.Kind, "mercenary", StringComparison.OrdinalIgnoreCase)) return;
-
+        if (request.Vetoed || !string.Equals(request.Kind, "mercenary", StringComparison.OrdinalIgnoreCase)) return;
         var player = request.Player;
-        string areaId = request.AreaId;
-        ushort areaHash = request.AreaHash;
-        if (!IsCombatZoneEligibleForAllZoneSpawn(player, areaId, areaHash)) return;
-        // The campaign level gate sets both Allowed=false and Chance=0. Respect other vetoes.
-        if ((!request.Allowed || request.Chance <= 0) && !IsCampaignZero(request)) return;
+        foreach (var entry in GameEvents.GetMercenaryExiledAttributes(player))
+            if (entry.RemainingEncounters > 0) request.ExcludeAttributeMask(entry.AttributeMask);
 
+        // Forced encounters include Warrants and guaranteed campaign encounters. Leave their level alone.
+        if (request.Force || (!request.Allowed && request.BaselineAllowed)
+            || (!_settings.SpawnInAllZones && !_settings.ScaleMapMercenaryLevelToPlayer)) return;
+        bool map = Game.MapDevices.IsMapArea(request.AreaHash);
+        int level = Math.Clamp((int)request.Level, 1, 100);
+        if (map)
+        {
+            if (!request.Allowed || request.Chance <= 0) return;
+            if (_settings.ScaleMapMercenaryLevelToPlayer)
+                request.Level = (byte)Math.Clamp(player.Pools.Level, level, 100);
+        }
+
+        if (!_settings.SpawnInAllZones || (!map && Program.LeagueFor(player).HardMode)
+            || !IsCombatZoneEligibleForAllZoneSpawn(player, request.AreaId, request.AreaHash)) return;
+        if (!map)
+        {
+            // Only relax the stock Act 1/2 and over-level gates. Preserve a zero chance from other sources.
+            bool overLevel = !request.BaselineAllowed && player.Pools.Level > level + 10;
+            if (!request.Allowed && !overLevel) return;
+            if (request.Chance <= 0 && !overLevel && _areas[request.AreaId].Act >= 3) return;
+            request.Level = (byte)Math.Clamp(player.Pools.Level, level, Math.Min(100, level + 10));
+        }
         request.Allowed = true;
         request.Force = true;
         request.Chance = 100;
-        request.Level = (byte)Math.Clamp(player.Pools.Level, 1, 100);
-    }
-
-    bool IsCampaignZero(EncounterSpawnRequest request)
-    {
-        var player = request.Player;
-        return request.Chance == 0
-            && !Game.MapDevices.IsMapArea(request.AreaHash)
-            && !Program.LeagueFor(player).HardMode
-            && _areas.TryGetValue(request.AreaId, out var meta)
-            && (request.Allowed ? meta.Act < 3 : player.Pools.Level > request.Level + 10);
     }
 
     bool IsCombatZoneEligibleForAllZoneSpawn(Player player, string areaId, ushort areaHash)
@@ -329,40 +305,28 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
         return false;
     }
 
-    // ---- NativeMods Bridge Lifecycle -------------------------------------------------------------------------------------------
-
-    NativeBridgeProtocol.StateSync CurrentSyncState(bool enabled) =>
-        new(enabled, enabled && _settings.AllowUniqueBodyArmour);
-
-    Task<bool> HandleRulesetAction(Player player, byte[] message) =>
-        _bridge.TryHandleRulesetActionAsync(player, message, () => CurrentSyncState(enabled: true));
-
-    Task OnPlayerEntered(Player player) =>
-        _bridge.SendStateAsync(player, CurrentSyncState(enabled: true));
-
-    Task OnClientReady(Player player) =>
-        _bridge.StatusOf(player) is { HasNativeHost: true }
-            ? Task.CompletedTask
-            : _bridge.SendStateAsync(player, CurrentSyncState(enabled: true));
-
     Task OnPlayerLeaving(Player player, string why)
     {
         _bridge.Remove(player);
         return Task.CompletedTask;
     }
 
-    void NotifyOnlinePlayers(bool enabled)
+    void NotifyOnlinePlayers(bool enabled, bool reloading = false)
     {
-        var state = CurrentSyncState(enabled);
         foreach (var player in Program.InGame.Keys)
         {
             if (player.Closed || player.LeavingArea) continue;
             Game.MarkPlayerStats(player, PlayerStatStep.Sources);
-            _ = _bridge.SendStateAsync(player, state);
+            if (!reloading) _ = NotifyAsync(player, enabled);
         }
     }
 
-    // ---- Chat Commands (/merc326 status | hire | equip — graceful vanilla client fallbacks) ------------------------------------
+    async Task NotifyAsync(Player player, bool enabled)
+    {
+        try { await SyncState(player, enabled); }
+        catch (Exception) when (player.Closed || player.LeavingArea) { }
+        catch (Exception ex) { _log($"Could not sync mercenary state: {ex.Message}"); }
+    }
 
     async Task HandleCommand(Player player, string[] args)
     {
@@ -376,11 +340,14 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
             case "hire":
                 await HandleHireFallback(player, args);
                 return;
+            case "exile":
+                await HandleExileFallback(player, args);
+                return;
             case "equip":
                 await HandleEquipUniqueBodyArmourFallback(player, args);
                 return;
             default:
-                await player.Commands!.Reply("Usage: /merc326 [status | hire [join|reserve] | equip [1-3]]");
+                await player.Commands!.Reply("Usage: /merc326 [status | hire [join|reserve] | exile [replace <attr>] | equip [1-3]]");
                 return;
         }
     }
@@ -389,20 +356,22 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
     {
         var s = _settings;
         var native = _bridge.StatusOf(player);
-        string clientMode = native is { HasMercenaries326Plugin: true }
-            ? "LECE plugin active (native Hire button + Unique Body Armour drag/Ctrl+click)"
-            : native is { HasNativeHost: true }
-                ? "LECE connected (mercenaries326.Client.dll not installed; use /merc326 hire & /merc326 equip)"
-                : "Vanilla client (use /merc326 hire [join|reserve] & /merc326 equip [1-3])";
-
+        string clientMode = native switch
+        {
+            NativeBridgeProtocol.ClientStatus.Plugin => "LECE plugin connected",
+            NativeBridgeProtocol.ClientStatus.Host => "LECE without mercenaries326 plugin",
+            _ => "Vanilla client"
+        };
+        var entries = ActiveExiles(player);
         string text = string.Join('\n',
             $"3.26 Mercenaries active — {clientMode}",
+            $"Exiled ({entries.Length}/{ExileRules.Limit}): {Describe(entries)}",
             $"Settings: uniqueBodyArmour={OnOff(s.AllowUniqueBodyArmour)}, spawnInAllZones={OnOff(s.SpawnInAllZones)}, " +
-            $"nobleBloodPenalty={OnOff(s.EnableNobleBloodDamagePenalty)}, oathOfFealty={OnOff(s.EnableOathOfFealty)}, " +
+            $"scaleMapMercenaryLevelToPlayer={OnOff(s.ScaleMapMercenaryLevelToPlayer)}, nobleBloodPenalty={OnOff(s.EnableNobleBloodDamagePenalty)}, oathOfFealty={OnOff(s.EnableOathOfFealty)}, " +
             $"goldenGlory={OnOff(s.EnableGoldenGlory)}, loyalBodyguard={OnOff(s.EnableLoyalBodyguard)}, " +
             $"bestowedKnighthood={OnOff(s.EnableBestowedKnighthood)}, legendaryArms={OnOff(s.EnableLegendaryArmsDamageBonus)}, " +
             $"luminarySmallNodes={OnOff(s.EnableLuminarySmallNodes)}",
-            "Commands: /merc326 status | /merc326 hire [join|reserve] | /merc326 equip [1-3]");
+            "Commands: /merc326 status | /merc326 hire [join|reserve] | /merc326 exile [replace <attr>] | /merc326 equip [1-3]");
         return player.Commands!.Reply(text);
     }
 
@@ -415,26 +384,12 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
             return;
         }
         bool join = args.Length < 2 || args[1].Equals("join", StringComparison.OrdinalIgnoreCase);
-        // Synthesize C->S 0x02ca ruleset 0xa1 Hire action [0x02, joinFlag] so MercenaryModule runs the full retail duel & hire flow.
-        byte[] packet =
-        [
-            (byte)(InstanceRulesets.ActionId >> 8),
-            (byte)(InstanceRulesets.ActionId & 0xFF),
-            InstanceMercenaries.EncounterRulesetRow,
-            2,
-            0x02,
-            (byte)(join ? 1 : 0),
-        ];
-
-        bool handled = await GameEvents.AnyPacket(player, InstanceRulesets.ActionId, packet);
-        if (!handled)
-        {
-            await player.Commands!.Reply("No open mercenary encounter found here. Click the area's mercenary to open their window, then run /merc326 hire [join|reserve].");
-            return;
-        }
-        await player.Commands!.Reply(join
-            ? "Asked for a hire duel (join party). Close their window to start it. If none starts, you need a free permanent slot and the wager gold, and the area must be yours."
-            : "Asked for a hire duel (send to reserve). Close their window to start it. If none starts, you need a free permanent slot and the wager gold, and the area must be yours.");
+        var result = await GameEvents.RequestMercenaryEncounterAction(
+            new MercenaryEncounterRequest(player, MercenaryEncounterOfferKind.Hire) { JoinImmediately = join });
+        await player.Commands!.Reply(result == MercenaryEncounterActionResult.Accepted
+            ? $"Hire duel accepted. Victory sends this permanent mercenary to your {(join ? "party" : "reserve")}."
+            : Refusal(result));
+        await RefreshState(player);
     }
 
     async Task HandleEquipUniqueBodyArmourFallback(Player player, string[] args)
@@ -445,7 +400,7 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
             return;
         }
 
-        var roster = LoadRosterSnapshot(player);
+        var roster = MercenaryModule.LoadRoster(player);
         byte? targetKey = null;
         if (args.Length >= 2)
         {
@@ -456,20 +411,23 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
             }
             targetKey = (byte)(slotNum - 1);
         }
-        else if (roster?.InvitedKey is byte invited && invited <= 2)
+        else
         {
-            targetKey = invited;
-        }
-        else if (roster?.Slots is { Count: > 0 })
-        {
-            for (byte k = 0; k <= 2; k++)
-                if (roster.Slots.ContainsKey(k)) { targetKey = k; break; }
+            var keys = roster.Slots.Keys.Where(k => k <= 2).Order().ToArray();
+            if (keys.Length > 1)
+            {
+                await player.Commands!.Reply($"Choose a permanent slot with /merc326 equip [1-3]. Occupied slots: {string.Join(", ", keys.Select(k => k + 1))}.");
+                return;
+            }
+            if (keys.Length == 1) targetKey = keys[0];
         }
 
-        if (targetKey is not byte key || roster?.Slots is null || !roster.Slots.ContainsKey(key)
+        if (targetKey is not byte key || !roster.Slots.ContainsKey(key)
             || PlayerInventories.MercenaryRowForKey(key) is not byte mercRow)
         {
-            await player.Commands!.Reply("No permanent mercenary found in your roster (slots 1-3). Hire a mercenary first.");
+            await player.Commands!.Reply(targetKey is byte missing
+                ? $"Permanent mercenary slot {missing + 1} is empty."
+                : "No permanent mercenary found. Hire a mercenary first.");
             return;
         }
 
@@ -477,13 +435,18 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
         var catalog = Game.ItemsFor(player);
         bool IsUniqueBodyArmour(Item item) =>
             item.Rarity == ItemRarity.Unique
-            && item.Identified
             && catalog.ByHash(item.TypeHash) is { } bt
             && string.Equals(bt.Class, "Body Armour", StringComparison.OrdinalIgnoreCase);
 
         // 1. Prefer a Unique Body Armour currently held on the cursor.
-        if (items.Items(PlayerInventories.Cursor).FirstOrDefault() is { } held && IsUniqueBodyArmour(held.Item))
+        if (items.Items(PlayerInventories.Cursor).FirstOrDefault() is { } held)
         {
+            if (!IsUniqueBodyArmour(held.Item) || !held.Item.Identified)
+            {
+                await player.Commands!.Reply("Identify the unique body armour on your cursor or clear your cursor first.");
+                return;
+            }
+
             Func<Item, PlayerInventories.Shape?> shapeOf = item => catalog.ByHash(item.TypeHash) is { } bt
                 ? new PlayerInventories.Shape(bt.Width, bt.Height, bt.Class, bt.MaxStack)
                 : null;
@@ -512,24 +475,22 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
                 placed.Displaced is { } outItem ? [outItem with { X = 0, Y = 0 }] : []),
                 "0x00bf merc326 cursor after body armour equip");
             await GameEvents.RunInventoryChanged(player, mercRow);
-            await player.Commands!.Reply($"Equipped Unique Body Armour onto permanent mercenary slot {key + 1}.");
+            await ReplyMove(held.Id, PlayerInventories.Cursor);
             return;
         }
 
-        // 2. Otherwise find the first identified Unique Body Armour in Main or Expanded inventory and dispatch C->S 0x010c quick-move.
-        InventoryItem? bagItem = items.Items(PlayerInventories.MainInventory).FirstOrDefault(i => IsUniqueBodyArmour(i.Item));
-        bool fromExpanded = false;
-        if (bagItem is null)
+        // Require a cursor choice if the two bags contain more than one candidate.
+        var choices = new[] { PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory }
+            .SelectMany(row => items.Items(row).Where(i => i.Item.Identified && IsUniqueBodyArmour(i.Item))
+                .Select(i => (Row: row, Item: i))).Take(2).ToArray();
+        if (choices.Length != 1)
         {
-            bagItem = items.Items(PlayerInventories.ExpandedInventory).FirstOrDefault(i => IsUniqueBodyArmour(i.Item));
-            fromExpanded = bagItem is not null;
-        }
-        if (bagItem is null)
-        {
-            await player.Commands!.Reply("Hold an identified Unique Body Armour on your cursor or keep one in your inventory, then run /merc326 equip [1-3].");
+            await player.Commands!.Reply(choices.Length > 1
+                ? "More than one unique body armour found. Hold the one to equip on your cursor."
+                : "Hold an identified unique body armour on your cursor or put one in your inventory.");
             return;
         }
-
+        var (sourceRow, bagItem) = choices[0];
         var existingBody = items.Items(mercRow).FirstOrDefault(i => i.X == 0);
         if (GameEvents.FirstInventoryRefusal(player, mercRow, bagItem.Item, existingBody, 0, 0) is { } bagRefusal)
         {
@@ -540,23 +501,21 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
         byte[] quickMove = new byte[InstanceItems.MercenaryQuickMoveLength];
         BinaryPrimitives.WriteUInt16BigEndian(quickMove.AsSpan(0, 2), InstanceItems.MercenaryQuickMoveId);
         BinaryPrimitives.WriteUInt32BigEndian(quickMove.AsSpan(2, 4), bagItem.Id);
-        quickMove[6] = (byte)(fromExpanded ? 1 : 0);
+        quickMove[6] = (byte)(sourceRow == PlayerInventories.ExpandedInventory ? 1 : 0);
         quickMove[7] = 1; // toMercenary = true
         quickMove[8] = key;
 
         await GameEvents.AnyPacket(player, InstanceItems.MercenaryQuickMoveId, quickMove);
-        bool moved = items.Items(mercRow).Any(i => i.X == 0 && i.Item.TypeHash == bagItem.Item.TypeHash && i.Item.Rarity == ItemRarity.Unique);
-        await player.Commands!.Reply(moved
-            ? $"Equipped Unique Body Armour onto permanent mercenary slot {key + 1}."
-            : $"Could not move Unique Body Armour onto mercenary slot {key + 1} (check inventory space, level, and armour type).");
-    }
+        await ReplyMove(bagItem.Id, sourceRow);
 
-    static RosterSnapshot? LoadRosterSnapshot(Player player)
-    {
-        string? json = CharacterSaves.ModuleData(Program.CharacterName(player), RosterSaveKey);
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        try { return JsonSerializer.Deserialize<RosterSnapshot>(json); }
-        catch (JsonException) { return null; }
+        Task ReplyMove(uint id, byte source)
+        {
+            bool moved = items.Items(mercRow).Any(i => i.X == 0 && i.Y == 0 && i.Id == id)
+                && !items.Items(source).Any(i => i.Id == id);
+            return player.Commands!.Reply(moved
+                ? $"Equipped unique body armour on permanent mercenary slot {key + 1}."
+                : $"Could not equip body armour on slot {key + 1}. Check inventory space, level and armour type.");
+        }
     }
 
     // ---- Helpers ---------------------------------------------------------------------------------------------------------------
