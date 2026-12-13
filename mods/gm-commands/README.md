@@ -67,12 +67,18 @@ item crafter send these commands: install this mod for them.
 
 `/item_tab` fills (slotted, Flask and Gem tabs) refresh unloaded inventories before publishing their changes, including tabs kept in the client cache. Existing items are preserved; quantities are added only once.
 
-**Stash tabs.** `/stash_add <type> [count]` appends 1 to 10 tabs of one type: `normal`, `premium`, `quad`, `merchant`,
-or a special tab, `currency`, `essence`, `fragment`, `divination`, `delve`, `blight`, `ultimatum`, `delirium`, `flask`,
-`gem`, `map` or `unique` (`frag`, `div` and plurals work too). A map or unique tab keeps its items in hidden pages, so
-it is one at a time and only when the stash has none: a new map tab gets its pages at once, a new unique tab when the
-stash next loads (restart LocalExile before opening it). The Breach tab is not offered: 3.29's has no layout. Re-enter
-the area or relog to see new tabs.
+**Stash tabs.** `/stash_add <type> [count]` adds 1–10 tabs. The default limit is 40 visible tabs per stash
+(`Game_STASH_TAB_CAP` overrides it). Use a StashType row number or one of the following names.
+
+- `normal`, `premium`, `quad`, `currency`, `essence`, `fragment`, `divination`, `delve`, `blight`, `ultimatum`,
+  `delirium`, `flask` and `gem` go into the personal stash. Re-enter the area or relog to see the tabs.
+- `merchant` adds public tabs to the merchant shop. Reopen the shop to see them. Solo Self-Found has no shop.
+- `map`, `unique` and `breach` restore a missing tab, one at a time. Map pages are created immediately.
+  Restart LocalExile before using a new Unique or Breach tab so the server can load its hidden pages.
+  Breach requires a server and stash with Wombgift pages from a previous tab. Releases through v0.7.3-beta
+  have only a placeholder and cannot add a usable Breach tab.
+
+Aliases include `trade`, `frag`, `fragments`, `div`, `divcard`, `cards`, `essences`, `flasks`, `gems`, `maps` and `uniques`.
 
 **Missing arguments.** A command missing an argument it needs answers with its usage instead of running anyway. From
 1.8.5 a bare `/goto` no longer sends the character into one of the atlas's nameless placeholder areas, which crashed

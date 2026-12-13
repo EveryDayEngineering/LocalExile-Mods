@@ -22,7 +22,7 @@ static class GmCommands
     internal const int StashAddMax = 10;
 
     /// <summary>The tab types /stash_add makes: the word that picks one, the StashType row, the new tabs' name and colour
-    /// (the starter tabs'). The Breach tab is left out: 3.29's has no layout, and the server keeps nothing in it.</summary>
+    /// (the starter tabs').</summary>
     internal static readonly (string Word, byte Type, string Name, byte R, byte G, byte B)[] StashAddTypes =
     [
         ("normal", 0, "Normal", 0x7c, 0x54, 0x36), ("premium", 1, "Premium", 0x2c, 0x6e, 0xc8), ("quad", 7, "Quad", 0x8a, 0x2b, 0xe2),
@@ -32,6 +32,7 @@ static class GmCommands
         ("delve", StashRules.Delve, "Delve", 0x8c, 0x64, 0x3c), ("blight", StashRules.Blight, "Blight", 0x5a, 0xa0, 0x3c),
         ("ultimatum", StashRules.Ultimatum, "Ultimatum", 0xb4, 0x8c, 0x3c), ("delirium", StashRules.Delirium, "Delirium", 0x78, 0x78, 0x78),
         ("flask", StashRules.Flask, "Flask", 0xb4, 0x28, 0x28), ("gem", StashRules.Gem, "Gem", 0x28, 0xa0, 0x78),
+        ("breach", StashRules.Breach, "Breach", 0x8c, 0x3c, 0xb4),
         ("map", StashRules.Map, "Map", 0x50, 0x82, 0xb4), ("unique", StashRules.Unique, "Unique", 0xaf, 0x60, 0x25),
     ];
 
@@ -50,9 +51,62 @@ static class GmCommands
             "essences" => "essence",
             var w => w,
         };
+        bool numeric = byte.TryParse(word, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out byte row);
         foreach (var t in StashAddTypes)
-            if (t.Word == word || byte.TryParse(word, out byte row) && row == t.Type) return t;
+            if (t.Word == word || numeric && row == t.Type) return t;
         return null;
+    }
+
+    // Keep the cap, duplicate check and map pages in the same save as the root, even for two
+    // characters on the same account issuing the command in different areas.
+    static string AddStashTabs(Player player, string[] args)
+    {
+        if (args.Length is < 1 or > 2) throw new ArgumentException("a tab type and optional count");
+        var tab = StashAddType(args[0]) ?? throw new ArgumentException($"unknown tab type \"{args[0]}\"");
+        int count = 1;
+        if (args.Length == 2 && (!int.TryParse(args[1], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out count) || count is < 1 or > StashAddMax))
+            throw new ArgumentException($"count is 1-{StashAddMax}");
+        bool merchant = tab.Type == StashRules.Trade;
+        if (merchant && player.Character.Ssf) return "Refused: Solo Self-Found has no merchant stash.";
+        bool paged = tab.Type is StashRules.Map or StashRules.Unique or StashRules.Breach;
+        if (paged && count != 1) throw new ArgumentException($"one {tab.Word} tab at a time");
+
+        return Saves.Atomically(() =>
+        {
+            var stash = merchant ? TradeStashOf(player) : PersonalStashOf(player);
+            var indices = Enumerable.Range(0, stash.Count);
+            if (paged && indices.Any(t => stash.IsShownTab(t) && stash.TabType(t) == tab.Type))
+                return $"Refused: the stash already has a {tab.Name} tab.";
+            if (stash.VisibleCount + count > StashTabCap)
+                return $"Refused: the stash has {stash.VisibleCount} visible tab(s) and at most {StashTabCap} are allowed (asked for {count}).";
+
+            // Through 0.7.3 the Breach starter is an empty 1x1 placeholder. Only restore a removed tab when the
+            // server recognises its retained children as Wombgift grids. Newer builds populate them on load.
+            if (tab.Type == StashRules.Breach && !indices.Any(t => stash.TabType(t) == StashRules.Breach
+                && stash.UniqueParent(t) != t && stash.Inventory(t).Slot.Width > 1))
+                return "Refused: this stash has no usable Breach pages on this server.";
+
+            var rules = ItemsFor(player).Stash;
+            int pages = tab.Type switch
+            {
+                StashRules.Map => (rules.MapBases.Count + 2 * AccountStash.SpecialGroups) * AccountStash.MapPages + rules.LegendaryMaps.Count,
+                StashRules.Unique => rules.Uniques.Categories.Count,
+                StashRules.Breach => 24,
+                _ => 0,
+            };
+            if (paged && pages == 0) return $"Refused: missing layout for {tab.Name}.";
+            uint limit = merchant ? 0x10000u : AccountStash.GuildFirstInventoryId;
+            if (stash.InventoryOf(stash.Count) + count + pages > limit)
+                return "Refused: not enough inventory IDs for the tabs and their pages.";
+
+            var added = stash.AddTabs(tab.Type, count, tab.Name, tab.R, tab.G, tab.B);
+            if (tab.Type == StashRules.Map) stash.EnsureMapChildren();
+            string next = tab.Type is StashRules.Unique or StashRules.Breach
+                ? "Restart LocalExile before using this tab so its pages can load."
+                : merchant ? "Reopen the merchant shop to see them." : "Re-enter the area or relog to see them.";
+            return $"Added {added.Count} {stash.TypeOf(added[0])} tab(s) {string.Join(", ", added)}. {stash.VisibleCount}/{StashTabCap} visible tabs. {next}";
+        });
     }
 
     /// <summary>The /stash command: Game_STASH_PROBE=0 turns it off without a rebuild (the map case is unverified).</summary>
@@ -62,7 +116,7 @@ static class GmCommands
     /// it (e.g. "divination" → DivinationStash); null when none or several match.</summary>
     internal static int? ItemTabOf(AccountStash stash, string name)
     {
-        var tabs = Enumerable.Range(0, stash.Count).Where(t => stash.UniqueParent(t) == t).ToList();
+        var tabs = Enumerable.Range(0, stash.Count).Where(stash.IsShownTab).ToList();
         var named = tabs.Where(t => string.Equals(stash.NameOf(t), name, StringComparison.OrdinalIgnoreCase)).ToList();
         if (named.Count > 0) return named[0];
         var typed = tabs.Where(t => stash.TypeOf(t).StartsWith(name, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -440,7 +494,7 @@ static class GmCommands
             var stash = PersonalStashOf(player);
             if (ItemTabOf(stash, name) is not int tab)
             {
-                await player.Commands!.Reply($"No stash tab \"{name}\"; tabs: {string.Join(", ", Enumerable.Range(0, stash.Count).Select(stash.NameOf))}");
+                await player.Commands!.Reply($"No stash tab \"{name}\"; tabs: {string.Join(", ", Enumerable.Range(0, stash.Count).Where(stash.IsShownTab).Select(stash.NameOf))}");
                 return;
             }
             if (stash.TabType(tab) == StashRules.Flask)
@@ -455,6 +509,11 @@ static class GmCommands
             }
             if (stash.TabType(tab) == StashRules.Unique)
             {
+                if (stash.UniqueChildren(tab).Count == 0)
+                {
+                    await player.Commands!.Reply("No Unique pages loaded. Restart LocalExile before filling this tab.");
+                    return;
+                }
                 var collection = stash.FillUniques(tab, UniquesFor(player), ShapeOf);
                 await Game.RefreshUniqueCollection(player, stash, tab);
                 await player.Commands!.Reply($"Tab \"{stash.NameOf(tab)}\": {collection.Added} unique(s) added, {collection.Present} already present, {collection.Skipped.Count} unavailable.");
@@ -491,39 +550,18 @@ static class GmCommands
                 (fill.Full > 0 ? $"; {fill.Full} slot(s) already full" : "") +
                 (fill.Skipped > 0 ? $"; {fill.Skipped} type(s) skipped (the server can't create them or has no cell for their slot)" : ""));
         })
-        .Add("stash_add", $"/stash_add <{string.Join('|', StashAddTypes.Select(t => t.Word))}> [count] (dev: append 1-{StashAddMax} stash tabs of that type, at most {StashTabCap} in all; map and unique: one, when the stash has none; re-enter the area or relog to see them)", async args =>
+        .Add("stash_add", $"/stash_add <{string.Join('|', StashAddTypes.Select(t => t.Word))}> [count] " +
+            $"(dev: append 1-{StashAddMax} tabs, at most {StashTabCap} visible per stash. Map, Unique and Breach: one root each. Merchant uses the trade stash.)", async args =>
         {
-            string usage = $"/stash_add <{string.Join('|', StashAddTypes.Select(t => t.Word))}> [count]";
-            if (args.Length is < 1 or > 2) throw new ArgumentException(usage);
-            var tabType = StashAddType(args[0]) ?? throw new ArgumentException(
-                $"no tab type \"{args[0]}\"; one of {string.Join(", ", StashAddTypes.Select(t => t.Word))}");
-            int count = 1;
-            if (args.Length == 2 && (!int.TryParse(args[1], out count) || count is < 1 or > StashAddMax))
-                throw new ArgumentException($"count is 1-{StashAddMax}");
-            var stash = PersonalStashOf(player);
-            // The map and unique tabs keep their items in hidden pages under the tab. The stash builds the pages of its first
-            // map tab and, when it loads, of each unique tab: a second one of either would stay without them.
-            bool paged = tabType.Type is StashRules.Map or StashRules.Unique;
-            if (paged && count != 1) throw new ArgumentException($"one {tabType.Word} tab at a time");
-            if (paged && Enumerable.Range(0, stash.Count).Any(t => stash.IsShownTab(t) && stash.TabType(t) == tabType.Type))
+            string result;
+            try { result = AddStashTabs(player, args); }
+            catch (IOException e)
             {
-                await player.Commands!.Reply($"Refused: the stash has a {tabType.Name} tab already, and a second one would have no pages to hold its items.");
-                return;
+                Console.WriteLine($"[gm-commands] /stash_add save failed: {e.Message}");
+                result = "Could not save the stash. Check the Gateway log.";
             }
-            if (stash.VisibleCount + count > StashTabCap)
-            {
-                await player.Commands!.Reply($"Refused: the stash has {stash.VisibleCount} visible tab(s) and at most {StashTabCap} are allowed (asked for {count}).");
-                return;
-            }
-            var added = stash.AddTabs(tabType.Type, count, tabType.Name, tabType.R, tabType.G, tabType.B);
-            string kind = AccountStash.Types[tabType.Type].Name;
-            string note = "";
-            if (tabType.Type == StashRules.Map) stash.EnsureMapChildren();
-            // The unique tab's category pages are built when the stash loads (AccountStash.EnsureUniqueChildren).
-            else if (tabType.Type == StashRules.Unique && stash.UniqueChildren(added[0]).Count == 0)
-                note = " Restart LocalExile before opening it: its category pages are made when the stash loads.";
-            Console.WriteLine($"[gateway] {player.Connection.Remote} /stash_add {kind} {count} -> tabs {string.Join(",", added)} ({stash.VisibleCount} visible in all, account {player.Character.Account ?? CharacterName(player)}, league {player.Character.League ?? "Standard"})");
-            await player.Commands!.Reply($"Added {added.Count} {kind} tab(s) {string.Join(", ", added)}; {stash.VisibleCount}/{StashTabCap} tabs. Re-enter the area (or relog) to see them.{note}");
+            Console.WriteLine($"[gateway] {player.Connection.Remote} /stash_add {result}");
+            await player.Commands!.Reply(result);
         })
         .Add("stash", "/stash (open the stash panel where the character stands: S→C 0x7b kind 1 on the area's stash object)", async args =>
         {
