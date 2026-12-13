@@ -10,7 +10,8 @@ public sealed partial class EndlessStrandMod
 
     const string LeceChannel = "endlessstrand";
 
-    readonly HashSet<string> _leceNames = LeceKept("names", () => new HashSet<string>(StringComparer.Ordinal));   // characters whose client has the plugin (toasts replace chat)
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<Player, object> _leceClients =
+        LeceKept("clients", () => new System.Runtime.CompilerServices.ConditionalWeakTable<Player, object>());
 
     readonly System.Runtime.CompilerServices.ConditionalWeakTable<Player, object> _leceReady = LeceKept("ready", () => new System.Runtime.CompilerServices.ConditionalWeakTable<Player, object>());   // this connection re-handshook
 
@@ -28,7 +29,7 @@ public sealed partial class EndlessStrandMod
     }
 
     // ---- Phase 4: LECE plugin ----
-    bool KnownLece(Player player) { lock (_leceNames) return _leceNames.Contains(Name(player)); }
+    bool KnownLece(Player player) => _leceClients.TryGetValue(player, out _);
 
     static Task Fire(Task t) => Task.CompletedTask;
 
@@ -40,8 +41,9 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
+            if (_stopping.IsCancellationRequested || !KnownLece(player)) return;
             if (type == "StrandState" && !_leceReady.TryGetValue(player, out _)) return;
-            for (int i = 0; i < 300 && !_leceReady.TryGetValue(player, out _); i++) { if (player.Closed) return; await Task.Delay(100); }
+            for (int i = 0; i < 300 && !_leceReady.TryGetValue(player, out _); i++) { if (player.Closed) return; await Task.Delay(100, _stopping); }
             if (player.Closed || !_leceReady.TryGetValue(player, out _)) return;
             await Program.PlayerOf(player).Send(InstanceRulesets.Data(LeceRuleset, Envelope(LeceChannel, type, json, Interlocked.Increment(ref _leceSeq))),
                 $"0x02c9 endlessstrand {type}");
@@ -55,7 +57,7 @@ public sealed partial class EndlessStrandMod
         if (!KnownLece(player) || player.Closed) return Task.CompletedTask;
         var p = Of(player);
         Run? run;
-        lock (_runs) run = _runs.GetValueOrDefault(Name(player));
+        lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
         bool home = Game.OwnHideout(player);
         int portals = run is { Cleared: false } ? MapDevice.PortalCount - run.Entries : -1;
         bool reroll = home && run is not null;   // a cleared run: the button is Next Strand (free)
@@ -63,7 +65,7 @@ public sealed partial class EndlessStrandMod
         int lilly = WaitingRewards(player).Count + (AscendancyPending(player) ? 1 : 0);
         _mod.Log($"endlessstrand {Name(player)}: state depth {p.Depth + 1} best {p.Best} portals {portals} reroll {reroll} lilly {lilly}");
         return Lece(player, "StrandState",
-            $"{{\"depth\":{p.Depth + 1},\"best\":{p.Best},\"next\":{J(NextMilestone(player))},\"portals\":{portals},\"canReroll\":{(reroll ? "true" : "false")},\"lilly\":{lilly},\"pickWait\":{PickWaiting(player)},\"cleared\":{(cleared ? "true" : "false")},\"wait\":{RogueWaiting(player)},\"picks\":{EndlessPicks(player, RoguePicksJson(player))},\"prestige\":{TreePrestigeJson(Name(player))},\"tree\":{TreeStateJson(Name(player))},\"forge\":{ForgeStateJson(player)},\"endless\":{EndlessStateJson(player)}}}");
+            $"{{\"depth\":{p.Depth + 1},\"best\":{p.Best},\"next\":{J(NextMilestone(player))},\"portals\":{portals},\"canReroll\":{(reroll ? "true" : "false")},\"lilly\":{lilly},\"pickWait\":{PickWaiting(player)},\"cleared\":{(cleared ? "true" : "false")},\"wait\":{RogueWaiting(player)},\"picks\":{EndlessPicks(player, RoguePicksJson(player))},\"prestige\":{TreePrestigeJson(CharacterKey(player))},\"tree\":{TreeStateJson(CharacterKey(player))},\"forge\":{ForgeStateJson(player)},\"endless\":{EndlessStateJson(player)}}}");
     }
 
     static string NextMilestone(Player player)
@@ -114,6 +116,7 @@ public sealed partial class EndlessStrandMod
     {
         channel = type = json = "";
         if (f.Length < 22 || System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(f) != 0x4E4D4F44) return false;
+        if (System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(f[4..]) != 1) return false;
         int o = 6;
         int cl = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(f[o..]); o += 2;
         if (o + cl + 2 > f.Length) return false;
@@ -122,7 +125,7 @@ public sealed partial class EndlessStrandMod
         if (o + tl + 4 > f.Length) return false;
         type = System.Text.Encoding.UTF8.GetString(f.Slice(o, tl)); o += tl;
         long jl = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(f[o..]); o += 4;
-        if (o + jl + 8 > f.Length) return false;
+        if (o + jl + 8 != f.Length) return false;
         json = System.Text.Encoding.UTF8.GetString(f.Slice(o, (int)jl));
         return true;
     }
@@ -138,7 +141,8 @@ public sealed partial class EndlessStrandMod
             if (channel == "__host" && type == "ClientHandshake")
             {
                 bool has = HandshakeHasPlugin(json);
-                lock (_leceNames) { if (has) _leceNames.Add(Name(player)); else _leceNames.Remove(Name(player)); }
+                if (has) _leceClients.AddOrUpdate(player, new object());
+                else { _leceClients.Remove(player); _leceReady.Remove(player); }
                 if (!has) return false;
                 await Program.PlayerOf(player).Send(InstanceRulesets.Data(LeceRuleset, Envelope("__host", "ServerHandshake",
                     "{\"serverVersion\":\"LocalExile-3.29.3d\",\"bridgeVersion\":\"1.2.3\",\"protocolVersion\":1,\"hostRulesetId\":160,\"preferredTransport\":1,\"requiredMods\":[],\"serverCapabilities\":[\"endlessstrand\"],\"expectedContentRowMapDigest\":null}",
@@ -147,17 +151,27 @@ public sealed partial class EndlessStrandMod
                 return false;   // other LECE server mods see the handshake too
             }
             if (!channel.Equals(LeceChannel, StringComparison.OrdinalIgnoreCase)) return false;
-            _mod.Log($"endlessstrand {Name(player)}: client {type}");
-            if (type == "ClientReady") { _leceReady.AddOrUpdate(player, new object()); _ = PushState(player); }
-            else if (type == "RerollRequest") _ = Reroll(player);   // not awaited: a packet hook shares the player's queue
-            else if (type == "PortalNextRequest") { if (InEndless(player)) _ = EndlessNext(player); else await PortalNext(player); }
-            else if (type == "EndlessStartRequest") _ = EndlessStart(player);   // Endless mode (Zones)
-            else if (type == "PortalHomeRequest") { if (InEndless(player)) _ = EndlessHome(player); else await PortalHome(player); }
-            else if (type == "TreeBuyRequest") _ = TreeBuyFromTracker(player, json);   // prestige tree (Tree)
-            else if (type == "ForgeRequest") _ = json.Contains("\"remove:") ? PactRemoveFromTracker(player, json) : ForgeFromTracker(player, json);   // Pact remove (Cards)   // Strand Forge (Forge)
-            else if (type == "PickRequest") _ = CardFromTracker(player, json);
-            else if (type == "PickOpenRequest") _ = CardOpenFromTracker(player);   // the HUD pick square (Cards)
-            else if (type == "PickOpenRequest") _ = OpenPickFromTracker(player);   // v32: the HUD Reward square   // picks + Pacts card window (Cards)
+            if (!KnownLece(player) || player.Closed || player.LeavingArea || _stopping.IsCancellationRequested
+                || type.Length > 48 || json.Length > 1024) return true;
+            if (type == "ClientReady")
+            {
+                _leceReady.AddOrUpdate(player, new object());
+                await PushState(player);
+                return true;
+            }
+            if (!_leceReady.TryGetValue(player, out _) || player.PlayerLife == 0 || player.PendingTransfer is not null) return true;
+            // Finish each request on the player's packet queue before accepting another spend or pick.
+            switch (type)
+            {
+                case "RerollRequest": await Reroll(player); break;
+                case "PortalNextRequest": if (InEndless(player)) await EndlessNext(player); else await PortalNext(player); break;
+                case "EndlessStartRequest": await EndlessStart(player); break;
+                case "PortalHomeRequest": if (InEndless(player)) await EndlessHome(player); else await PortalHome(player); break;
+                case "TreeBuyRequest": await TreeBuyFromTracker(player, json); break;
+                case "ForgeRequest" when Game.OwnHideout(player) && !InEndless(player): await ForgeFromTracker(player, json); break;
+                case "PickRequest": await CardFromTracker(player, json); break;
+                case "PickOpenRequest": await CardOpenFromTracker(player); break;
+            }
             return true;
         });
     }

@@ -9,7 +9,7 @@ using GameServer.Core.Protocol.Instance;
 public sealed partial class EndlessStrandMod
 {
     // ---- Scarab tuning ----
-    const bool ScarabsEnabled = false;      // off (design, Dec 8): dead drops turn into Fuel instead (EndlessStrand.DeadDrops.cs)
+    static readonly bool ScarabsEnabled = false;      // off (design, Dec 8): dead drops turn into Fuel instead (EndlessStrand.DeadDrops.cs)
     const double ScarabBasePct = 0.2;        // core drop_scarab_chance_pct, per normal kill
     const double ScarabRampLow = 0.25;       // x at level 1, rising linearly to x1 at level 68
     const double ScarabRampPerLevel = 0.0625; // + per level past 68 (x2 at 84)

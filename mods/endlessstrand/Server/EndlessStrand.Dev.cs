@@ -7,9 +7,17 @@ public sealed partial class EndlessStrandMod
 {
     void HookDev(string id)
     {
-        GameEvents.Command(id, "strand", "/strand [reroll | next | area id | depth n | acts n | boss variety | endless zone n] (Endless Strand: reroll the open Strand for 1 Depth; next: after a clear, straight into the next Strand; dev: a Strand at your level +1, set Depth, act bosses beaten, spawn a boss)", async (Player player, string[] args) =>
+        GameEvents.Command(id, "strand", "/strand [reroll | next | endless [stop]] (Endless Strand status and travel)", async (Player player, string[] args) =>
         {
             if (await DevOnly(player, "strand", args)) return;   // beta: dev commands off
+            if (args.Length == 0)
+            {
+                var progress = Of(player);
+                await Say(player, $"Strand depth {progress.Depth + 1}, best {progress.Best}.{Records(progress)}");
+                return;
+            }
+            string areaId = args[0];
+            args = args.Select(a => a.ToLowerInvariant()).ToArray();
             if (args is ["prestige", ..]) { await PrestigeDev(player, args.Skip(1).ToArray()); return; }
             if (args is ["tree", ..]) { await TreeDev(player, args.Skip(1).ToArray()); return; }
             if (args is ["depth", var n, ..] && int.TryParse(n, out int set))
@@ -61,7 +69,7 @@ public sealed partial class EndlessStrandMod
             if (args is ["endless", ..]) { await EndlessStart(player); return; }
             if (args is ["next", ..] && InEndless(player)) { await EndlessNext(player); return; }
             if (args is ["next", ..]) { if (Game.OwnHideout(player)) await OpenNext(player); else await PortalNext(player); return; }   // chat stand-in for the LECE pop-up's "Portal to next"
-            string areaId = args.Length > 0 ? args[0] : StrandMap;
+            if (!DevCommands) return;
             if (StrandArea(player, areaId) is not { } area) { await player.Commands!.Reply($"Endless Strand: unknown area {areaId}"); return; }
             var run = new MapDevice.Run(Name(player), area, StrandMods(area.Level)) { Atlas = false };
             _mod.Log($"endlessstrand {Name(player)}: /strand -> {areaId} at level {area.Level}");

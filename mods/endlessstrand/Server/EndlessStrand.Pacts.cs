@@ -11,7 +11,7 @@ using GameServer.Core.Protocol.Instance;
 public sealed partial class EndlessStrandMod
 {
     // ---- Tuning ----
-    const bool PactsEnabled = true;
+    static readonly bool PactsEnabled = true;
     const int PactEvery = 5;                  // the pick earned on a Depth that is a multiple of this is a Pact pick
     const int PactMaxMechanics = 4, PactMaxTier = 3;
     const int PactAbsMaxTier = 4;   // Forge Ascend (Phase 12) lifts a Pact to IV; picks still stop at III
@@ -189,7 +189,7 @@ public sealed partial class EndlessStrandMod
     void SavePacts()
     {
         lock (_pacts)
-            File.WriteAllLines(_pactSavePath, _pacts.Where(e => !e.Key.Contains(EndlessPactMark) && (e.Value.Pacts.Count > 0 || e.Value.Due > 0)).Select(e =>
+            WriteSnapshot(_pactSavePath, _pacts.Where(e => !e.Key.Contains(EndlessPactMark) && (e.Value.Pacts.Count > 0 || e.Value.Due > 0)).Select(e =>
                 $"{e.Key}|{e.Value.Due}|{string.Join(",", e.Value.Pacts.Select(p => $"{p.Mech}:{p.Tier}:{string.Join(";", p.Lines.Select(l => $"{l.Row}.{l.Base}"))}"))}"));
     }
 
@@ -248,7 +248,7 @@ public sealed partial class EndlessStrandMod
     {
         var rng = Random.Shared;
         var cands = PactCandidates(PactKey(player));
-        int n = 3 + (TreeRank(Name(player), "keeneye") > 0 ? 1 : 0);   // Keen Eye (Tree): a 4th jewel
+        int n = 3 + (TreeRank(CharacterKey(player), "keeneye") > 0 ? 1 : 0);   // Keen Eye (Tree): a 4th jewel
         var list = new List<PactChoice>();
         while (list.Count < n && cands.Count > 0)
         {
@@ -342,21 +342,21 @@ public sealed partial class EndlessStrandMod
             if (MechBy(p.Mech) is not { } m) continue;
             Add(m.FixedStat, FixedAt(m, p.Tier));
             foreach (var (st, vals) in m.Hidden) Add(st, HiddenAt(vals, p.Tier));
-            foreach (var (row, b) in p.Lines) if (m.Lines.FirstOrDefault(l => l.Row == row) is { } pl) Add(pl.Stat, ForgeLine(Name(player), p.Mech, pl, LineValue(pl, b, p.Tier)));
+            foreach (var (row, b) in p.Lines) if (m.Lines.FirstOrDefault(l => l.Row == row) is { } pl) Add(pl.Stat, ForgeLine(CharacterKey(player), p.Mech, pl, LineValue(pl, b, p.Tier)));
             foreach (var k in m.DangerKeys) if (RogueMapStats.TryGetValue(k, out var names)) foreach (var nm in names) Add(nm, DangerValue(m, p.Tier));
         }
         _mod.Log($"endlessstrand {Name(player)}: pact map stats T{StrandTier(depth)} ({string.Join(", ", pacts.Select(p => $"{p.Mech} {Roman(p.Tier)}"))}): {string.Join(", ", log)}");
         return new MapMods(stats, mods?.Quality ?? 0);
     }
 
-    double PactJuice(Player player) { var d = PactsOf(PactKey(player)); lock (d) return d.Pacts.Sum(p => PactJuiceByTier[Math.Clamp(p.Tier, 0, PactAbsMaxTier)]) + ForgeJuice(Name(player)); }
+    double PactJuice(Player player) { var d = PactsOf(PactKey(player)); lock (d) return d.Pacts.Sum(p => PactJuiceByTier[Math.Clamp(p.Tier, 0, PactAbsMaxTier)]) + ForgeJuice(CharacterKey(player)); }
 
     // Rogue.ForfeitWaitingPicks: a waiting Pact pick is lost with the other waiting picks.
     void PactForfeit(Player player)
     {
         var d = PactsOf(PactKey(player));
         int lost; lock (d) { lost = d.Due; d.Due = 0; }
-        lock (_offers) if (_offers.TryGetValue(Name(player), out var o)) o.Pacts = [];
+        lock (_offers) if (_offers.TryGetValue(CharacterKey(player), out var o)) o.Pacts = [];
         if (lost > 0) { SavePacts(); _mod.Log($"endlessstrand {Name(player)}: {lost} waiting pact pick(s) lost"); }
     }
 
@@ -377,7 +377,7 @@ public sealed partial class EndlessStrandMod
             foreach (var p in d.Pacts)
                 if (MechBy(p.Mech) is { } m)
                 {
-                    lines.Add(($"{m.Name} Pact {Roman(p.Tier)}: {string.Format(m.FixedText, FixedAt(m, p.Tier))}{ForgeTag(Name(player), m.Name)}", "m"));
+                    lines.Add(($"{m.Name} Pact {Roman(p.Tier)}: {string.Format(m.FixedText, FixedAt(m, p.Tier))}{ForgeTag(CharacterKey(player), m.Name)}", "m"));
                     lines.Add(($"{m.Name} Pact: {string.Format(m.DangerText, DangerValue(m, p.Tier))}", "c"));
                 }
         lines.AddRange(ForgeTrackerLines(player));   // Forge boosts
@@ -399,7 +399,7 @@ public sealed partial class EndlessStrandMod
                 if (d.Pacts.Count == 0) return;
                 before = string.Join(", ", d.Pacts.Select(p => $"{p.Mech} {Roman(p.Tier)}"));
                 if (d.Pacts.All(p => p.Tier <= 1)) return;
-                foreach (var p in d.Pacts) if (p.Tier > 1 && !ForgeSealUse(Name(ctx.Player), p.Mech)) p.Tier--;   // a Forge seal keeps one (Phase 12)
+                foreach (var p in d.Pacts) if (p.Tier > 1 && !ForgeSealUse(CharacterKey(ctx.Player), p.Mech)) p.Tier--;   // a Forge seal keeps one (Phase 12)
                 after = d.Pacts.Count == 0 ? "none" : string.Join(", ", d.Pacts.Select(p => $"{p.Mech} {Roman(p.Tier)}"));
             }
             SavePacts();
@@ -419,7 +419,7 @@ public sealed partial class EndlessStrandMod
                 lock (d) d.Due++;
                 lock (r) r.Offers++;
                 SavePacts(); Save();
-                lock (_offers) if (_offers.TryGetValue(Name(player), out var o) && !o.Open) { o.Choices = []; o.Cur = null; }
+                lock (_offers) if (_offers.TryGetValue(CharacterKey(player), out var o) && !o.Open) { o.Choices = []; o.Cur = null; }
                 await player.Commands!.Reply(await OpenRogueOffer(player) is { } w ? $"Pact pick granted; window: {w}." : "Pact pick granted, window open.");
                 return;
             }
@@ -446,7 +446,7 @@ public sealed partial class EndlessStrandMod
             }
             if (sub == "wipe")
             {
-                PactWipe(Name(player));
+                PactWipe(CharacterKey(player));
                 _ = PushState(player);
                 await player.Commands!.Reply("Pacts wiped.");
                 return;

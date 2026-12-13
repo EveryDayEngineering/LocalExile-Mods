@@ -145,10 +145,11 @@ public sealed class EndlessStrandClientMod : IClientMod
             ctx.Game.Lifecycle.AreaEntered -= OnAreaEntered;
             ctx.Game.Lifecycle.Disconnected -= OnDisconnected;
         }
+        OnAreaLeft("");
         _ctx = null;
     }
 
-    void OnDisconnected(string? _) { _live = false; _state = null; }
+    void OnDisconnected(string? _) => OnAreaLeft("");
     void OnAreaEntered(AreaEventArgs _) { _live = false; _liveIn = SettleSeconds; }
     void OnAreaLeft(string _) { _panelW = 0f; _live = false; _liveIn = -1; _state = null; _confirmLeft = 0; _clearedDepth = 0; _menu = Menu.None; _haulShown = false; _offer = null; _pactAsk = -1; }
 
@@ -685,7 +686,7 @@ public sealed class EndlessStrandClientMod : IClientMod
     // The server sends every row (text, colour, cost hint, up to two buttons); a greyed [button] cannot be paid yet.
     // v17.4: Endless records, left edge like the Forge window. Columns by SameLine offsets.
     // v34: how the league works, one tab per system. Plain text for now (art later). Opens by itself the first time
-    // the hideout HUD shows on this PC (help-seen.txt beside the DLL), then from the ? square.
+    // the hideout HUD shows after the plugin loads, then from the ? square.
     static readonly (string Tab, string Title, string[] Lines)[] HelpPages =
     [
         ("Start", "Welcome to the Endless Strand", [
@@ -739,18 +740,8 @@ public sealed class EndlessStrandClientMod : IClientMod
     void FirstHelp()
     {
         _helpChecked = true;
-        try
-        {
-            string dir = Path.GetDirectoryName(typeof(EndlessStrandClientMod).Assembly.Location) ?? "";
-            if (dir.Length == 0) dir = Path.Combine(Environment.CurrentDirectory, "Mods", "endlessstrand");
-            string seen = Path.Combine(dir, "help-seen.txt");
-            if (File.Exists(seen)) return;
-            OpenOnly(help: true);
-            _helpTab = 0;
-            File.WriteAllText(seen, "Endless Strand help shown once. Delete this file to see it again on the next start.");
-            Log($"help shown first time ({seen})");
-        }
-        catch (Exception e) { Log("help first-time check failed: " + e.Message); }
+        OpenOnly(help: true);
+        _helpTab = 0;
     }
 
     // Wraps one help line at maxW pixels (at the window's font scale fs); later lines get a hanging indent.
@@ -1525,7 +1516,7 @@ public sealed class EndlessStrandClientMod : IClientMod
         if (_ctx is not { } ctx) return;
         ctx.Scheduler.RunOnGameThread(() =>
         {
-            if (_ctx is null) return;
+            if (!ReferenceEquals(ctx, _ctx)) return;
             try { action(); } catch (Exception e) { Log($"error: {e.Message}"); }
         });
     }

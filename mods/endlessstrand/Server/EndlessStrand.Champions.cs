@@ -65,7 +65,7 @@ public sealed partial class EndlessStrandMod
     ActBoss? ChampionHere(Player player)
     {
         if (!IsStrand(player) || InEndless(player)) return null;
-        lock (_champHere) if (_champHere.TryGetValue(Name(player), out var cached)) return cached;
+        lock (_champHere) if (_champHere.TryGetValue(CharacterKey(player), out var cached)) return cached;
         return Game.MapRunOf(player) is { Area.Level: > 0 } m ? ChampionOf(player, m.Area.Level) : null;
     }
 
@@ -102,7 +102,7 @@ public sealed partial class EndlessStrandMod
         try
         {
             if (ChampionHere(player) is not { } champ) return;
-            await Task.Delay(1500);
+            await Task.Delay(1500, _stopping);
             foreach (double fraction in ChampionRoute)
             {
                 if (player.Closed || player.LeavingArea || !IsStrand(player)) return;

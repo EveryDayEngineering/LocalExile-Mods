@@ -10,7 +10,7 @@ using GameServer.Core.Protocol.Instance;
 // taken) and Temporal Chains (-20% action speed, buffs 25% slower). The bane's size no longer changes the strength.
 public sealed partial class EndlessStrandMod
 {
-    const bool HexCursesEnabled = true;
+    static readonly bool HexCursesEnabled = true;
     const int HexCurseDelayMs = 1500;        // after entry: the player's own stats are built
     const double HexCurseSeconds = 7200;     // the buff goes with the area anyway
 
@@ -41,7 +41,7 @@ public sealed partial class EndlessStrandMod
         try
         {
             ulong here = player.InstanceNumber;
-            await Task.Delay(HexCurseDelayMs);
+            await Task.Delay(HexCurseDelayMs, _stopping);
             if (player.Closed || player.LeavingArea || player.InstanceNumber != here || !IsStrand(player)) return;
             int zone = AreaLevel(player);
             var done = new List<string>();

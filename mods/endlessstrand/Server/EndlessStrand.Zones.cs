@@ -12,7 +12,7 @@ using GameServer.Core.Protocol.Instance;
 public sealed partial class EndlessStrandMod
 {
     // ---- Tuning ----
-    const bool EndlessEnabled = true;
+    static readonly bool EndlessEnabled = true;
     const int EndlessBossEvery = 5;          // every 5th zone's boss also gives the boss rewards (chests)
     const double EndlessBossAt = 0.95;       // Ledge zones: the boss stands this far along the route (the end)
     const int EndlessLevelEvery = 5;         // zone level = character level + 1, +1 per 5 zones cleared (capped at MaxLevel)
@@ -55,7 +55,7 @@ public sealed partial class EndlessStrandMod
     readonly Dictionary<string, string> _endlessHomeNote = new(StringComparer.Ordinal);   // said once home (a toast sent mid-trip is lost)
     string EndlessPath => Path.Combine(Path.GetDirectoryName(_savePath)!, "endlessstrand.endless.txt");
 
-    EndlessRun? EndlessOf(Player player) { lock (_endless) return _endless.GetValueOrDefault(Name(player)); }
+    EndlessRun? EndlessOf(Player player) { lock (_endless) return _endless.GetValueOrDefault(CharacterKey(player)); }
 
     // A live run; also after it ended, for as long as the player is still in its last zone (dead on the death screen): hooks there
     // never see the Strand's Progress or Pacts (13b; was 5 s, then a minion's boss kill could have cleared a real Strand Depth).
@@ -94,7 +94,7 @@ public sealed partial class EndlessStrandMod
 
     // Pacts (design, Dec 9): a run has its own, earned every 5th zone and gone when the run ends; the Strand's stay out of it.
     const string EndlessPactMark = "#endless";   // never saved (SavePacts skips it)
-    string PactKey(Player player) => InEndless(player) ? Name(player) + EndlessPactMark : Name(player);
+    string PactKey(Player player) => InEndless(player) ? CharacterKey(player) + EndlessPactMark : CharacterKey(player);
 
     static MapMods? EndlessRamp(MapMods? mods, int depth)
     {
@@ -174,7 +174,7 @@ public sealed partial class EndlessStrandMod
     int EndlessCashOut(Player player, EndlessRun run)
     {
         List<(string Base, string Name, int N)> cur; List<string> uniq;
-        lock (run.Bank) { cur = [.. run.Bank]; uniq = [.. run.BankUniques]; run.Bank.Clear(); run.BankUniques.Clear(); }
+        lock (run.Bank) { cur = [.. run.Bank]; uniq = [.. run.BankUniques]; }
         if (cur.Count == 0 && uniq.Count == 0) return 0;
         var stash = Game.PersonalStashOf(player);
         var tabs = EndlessHaulTabs(stash);
@@ -187,8 +187,7 @@ public sealed partial class EndlessStrandMod
             {
                 bool fresh = i == tabs.Count;
                 if (fresh) { tabs.Add(stash.AddTabs(7, 1, EndlessHaulTab, 0xd4, 0x8a, 0x1e)[0]); made++; }
-                AccountStash.Stacking? st = null;
-                try { st = stash.AddStacked(tabs[i], item with { StackSize = (ushort)left }, Game.ShapeOf, out _); } catch { }
+                var st = stash.AddStacked(tabs[i], item with { StackSize = (ushort)left }, Game.ShapeOf, out _);
                 if (st is { Any: true }) left = st.Left;
                 else if (fresh) break;   // even an empty tab refuses it: no tab ever will
             }
@@ -215,8 +214,8 @@ public sealed partial class EndlessStrandMod
             if (Game.UniquesFor(player).Create(u, Random.Shared) is not { } item) { lost++; continue; }
             if (Put(item) == 0) placed++; else lost++;
         }
+        if (lost > 0) throw new InvalidOperationException("Bank does not fit in the stash");
         _mod.Log($"endlessstrand {Name(player)}: endless cash-out into tab(s) {string.Join(", ", tabs.Select(stash.NameOf))} ({made} new): {cur.Sum(c => c.N)} currency, {uniq.Count} uniques, {placed} placed, {lost} not placed");
-        lock (_endlessHomeNote) _endlessHomeNote[Name(player)] = "Check Your Stash For Your Endless Loot!";   // design: a surprise, no list
         return placed;
     }
 
@@ -226,7 +225,7 @@ public sealed partial class EndlessStrandMod
     // The tab an item goes home to: the one its affinity is set on, else the first special tab that holds it; -1 = none.
     static int EndlessHomeTab(AccountStash stash, Item item, List<int> hauls)
     {
-        bool Ok(int t) => t >= 0 && !hauls.Contains(t) && stash.Holds(t, item);
+        bool Ok(int t) => t >= 0 && !stash.IsPublic(t) && !hauls.Contains(t) && stash.Holds(t, item);
         if (stash.FindAffinityTab(item, Game.ShapeOf) is int aff)
         {
             int d = stash.UniqueDestination(aff, item);
@@ -258,44 +257,21 @@ public sealed partial class EndlessStrandMod
             {
                 int dest = EndlessHomeTab(stash, it.Item, hauls);
                 if (dest < 0) { kept++; continue; }
-                if (stash.Take(tab, it.Id) is not { } took) continue;   // the player took it meanwhile
-                AccountStash.Stacking? st = null;
-                try { st = stash.AddStacked(dest, took.Item, Game.ShapeOf, out _); }
-                catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: collect haul: tab {dest} refused: {e.GetBaseException().Message}"); }
-                int left = st is null ? took.Item.StackSize : st.Left;
-                List<InventoryItem> back = [];
-                if (left > 0)   // the rest goes back to the haul, where it just was
+                AccountStash.Stacking? transfer = null;
+                Saves.Atomically(() =>
                 {
-                    var r = stash.AddStacked(tab, took.Item with { StackSize = (ushort)left }, Game.ShapeOf, out _);
-                    if (r is null || r.Left > 0) _mod.Log($"endlessstrand {Name(player)}: collect haul: {left} of {took.Item.TypeHash} did not go back");
-                    else { back = [.. r.Changed, .. r.Added]; }
-                    kept++;
-                    if (r is not null) await Game.SendTabChange(player, stash, tab, [it.Id, .. r.Changed.Select(c => c.Id)], back, "0x00bf Endless haul: kept");
-                }
-                else await Game.SendTabChange(player, stash, tab, [it.Id], [], "0x00bf Endless haul: collected");
-                if (st is { Any: true })
-                {
-                    moved++;
-                    await Game.SendTabChange(player, stash, dest, [.. st.Changed.Select(c => c.Id)], [.. st.Changed, .. st.Added], "0x00bf Endless haul: into its tab");
-                }
+                    if (stash.Take(tab, it.Id) is not { } took) return;
+                    transfer = stash.AddStacked(dest, took.Item, Game.ShapeOf, out _);
+                    if (transfer is not { Left: 0 }) throw new InvalidOperationException("Haul destination is full");
+                });
+                if (transfer is null) continue;
+                moved++;
+                await Game.SendTabChange(player, stash, tab, [it.Id], [], "0x00bf Endless haul: collected");
+                await Game.SendTabChange(player, stash, dest, [.. transfer.Changed.Select(c => c.Id)], [.. transfer.Changed, .. transfer.Added], "0x00bf Endless haul: into its tab");
             }
         _mod.Log($"endlessstrand {Name(player)}: collect haul: {moved} moved, {kept} kept, from {hauls.Count} tab(s)");
         return moved == 0 ? (kept == 0 ? "Your Endless Haul is empty." : "Nothing in the haul has a tab to go to.")
             : kept == 0 ? $"Haul collected: {moved} stacks sent to their tabs." : $"Haul collected: {moved} stacks sent to their tabs, {kept} left in the haul.";
-    }
-
-    // An empty Endless Haul tab goes (seen gone on the next area entry).
-    void EndlessPruneHaulTabs(Player player)
-    {
-        try
-        {
-            var stash = Game.PersonalStashOf(player);
-            for (int t = stash.Count - 1; t >= 0; t--)
-                if (stash.IsShownTab(t) && stash.NameOf(t).StartsWith(EndlessHaulTab, StringComparison.Ordinal) && stash.Inventory(t).Items.Count == 0
-                    && stash.RemoveTab(t) is not null)
-                    _mod.Log($"endlessstrand {Name(player)}: empty {EndlessHaulTab} tab {t} removed");
-        }
-        catch (Exception e) { _mod.Log($"endlessstrand: haul tab prune failed: {e.GetBaseException().Message}"); }
     }
 
     static string EndlessAscName(Player player)
@@ -313,7 +289,7 @@ public sealed partial class EndlessStrandMod
     // Records board: the character's level and ascendancy, kept current on every hideout entry (and at a run's end).
     void EndlessRecordWho(Player player)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         var now = (player.Pools.Level, EndlessAscName(player));
         lock (_endlessBest)
         {
@@ -332,7 +308,7 @@ public sealed partial class EndlessStrandMod
             return "[" + string.Join(",", _endlessBest.OrderByDescending(e => e.Value).ThenBy(e => e.Key).Take(30).Select(e =>
             {
                 var w = _endlessWho.TryGetValue(e.Key, out var x) ? x : (0, "?");
-                return $"{{\"n\":{J(e.Key)},\"z\":{e.Value},\"l\":{w.Item1},\"c\":{J(w.Item2)}}}";
+                return $"{{\"n\":{J(e.Key.Split('#')[0])},\"z\":{e.Value},\"l\":{w.Item1},\"c\":{J(w.Item2)}}}";
             })) + "]";
     }
 
@@ -344,7 +320,7 @@ public sealed partial class EndlessStrandMod
         int mode = 0, zone = 0, pick = 0;   // pick: rewards to take before the next zone (client v22's "Pick Reward")
         if (InEndless(player) && EndlessOf(player) is { } r) { mode = 2; zone = r.P.Depth + (r.Cleared ? 0 : 1); lock (r.P.Rogue) pick = r.P.Rogue.Offers; }
         else if (EndlessEnabled && Game.OwnHideout(player)) mode = 1;   // always shown: with a Strand open, the click says why it can't start
-        return $"{{\"mode\":{mode},\"best\":{EndlessBestOf(Name(player))},\"zone\":{zone},\"pick\":{pick}{(mode == 1 ? $",\"records\":{EndlessRecordsJson()}" : "")}}}";
+        return $"{{\"mode\":{mode},\"best\":{EndlessBestOf(CharacterKey(player))},\"zone\":{zone},\"pick\":{pick}{(mode == 1 ? $",\"records\":{EndlessRecordsJson()}" : "")}}}";
     }
 
     void LoadEndless()
@@ -365,7 +341,7 @@ public sealed partial class EndlessStrandMod
 
     void SaveEndless()
     {
-        try { lock (_endlessBest) File.WriteAllLines(EndlessPath, _endlessBest.Select(e => _endlessWho.TryGetValue(e.Key, out var w) ? $"{e.Key}|{e.Value}|{w.Level}|{w.Asc}" : $"{e.Key}|{e.Value}")); }
+        try { lock (_endlessBest) WriteSnapshot(EndlessPath, _endlessBest.Select(e => _endlessWho.TryGetValue(e.Key, out var w) ? $"{e.Key}|{e.Value}|{w.Level}|{w.Asc}" : $"{e.Key}|{e.Value}")); }
         catch (Exception e) { _mod.Log($"endlessstrand: endless records not saved: {e.GetBaseException().Message}"); }
     }
 
@@ -423,7 +399,7 @@ public sealed partial class EndlessStrandMod
     {
         run.Test = true;
         run.P.Depth = zone - 1;
-        string key = Name(player) + EndlessPactMark;
+        string key = CharacterKey(player) + EndlessPactMark;
         lock (_pacts) _pacts.Remove(key);
         var r = run.P.Rogue;
         lock (r) { r.Picks.Clear(); r.Offers = 0; r.Tier = StrandTier(zone); }
@@ -473,7 +449,7 @@ public sealed partial class EndlessStrandMod
     async Task EndlessStart(Player player, int testZone = 0)
     {
         if (!EndlessEnabled) return;
-        string name = Name(player);
+        string name = CharacterKey(player);
         if (!Game.OwnHideout(player)) { await Say(player, "Endless: start a run from your hideout.", "Endless"); return; }
         if (InEndless(player)) { await Say(player, "Endless: a run is already going.", "Endless"); return; }
         Run? open;
@@ -491,9 +467,8 @@ public sealed partial class EndlessStrandMod
         if (testZone > 0) await EndlessTestLoad(player, run, testZone);   // dev jump
         int at = run.P.Depth + 1;
         MapDevice.OpenMap? map = null;
-        // The open wrapper (Rogue) adds the picks and Pacts: adding them here too doubled them on a test jump.
         if (EndlessArea(player, run.Area, at - 1) is { } area)
-            map = await openPortals(player, area, EndlessRamp(StrandMods(area.Level), at - 1),
+            map = await openPortals(player, area, StrandOpeningMods(player, EndlessRamp(StrandMods(area.Level), at - 1), at),
                 new Dictionary<string, string> { ["endlessstrand.depth"] = at.ToString(), ["endlessstrand.endless"] = "1" }, 1);
         if (map is null)
         {
@@ -510,7 +485,7 @@ public sealed partial class EndlessStrandMod
 
     async Task EndlessEnter(Player player, EndlessRun run, MapDevice.OpenMap map)
     {
-        await Task.Delay(400);
+        await Task.Delay(400, _stopping);
         string who = map.Owner is { Length: > 0 } o ? o : Name(player);
         if (player.Closed || map.Left.Count == 0 || MapDevice.TakePortal(who, map.Left[0], map.Run) is not var (taken, _))
         {
@@ -557,12 +532,28 @@ public sealed partial class EndlessStrandMod
     // HUD Portal Home / /strand endless stop: the run ends, home you go.
     async Task EndlessHome(Player player)
     {
-        if (EndlessOf(player) is { Over: false } run)
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0 || !InEndlessZone(player)
+            || EndlessOf(player) is not { Over: false } run || run.Instance != player.InstanceNumber) return;
+        lock (_endless) { if (run.Moving || run.Over) return; run.Moving = true; }
+        try
         {
-            int paid = EndlessCashOut(player, run);
-            await EndlessEnd(player, run, "went home");
+            lock (run.Bank)
+            {
+                int placed = Saves.Atomically(() => EndlessCashOut(player, run));
+                run.Bank.Clear();
+                run.BankUniques.Clear();
+                if (placed > 0) lock (_endlessHomeNote) _endlessHomeNote[CharacterKey(player)] = "Check Your Stash For Your Endless Loot!";
+            }
         }
-        if (!Game.OwnHideout(player)) await Game.WarpToHideout(player, "Endless: home");
+        catch (Exception e)
+        {
+            lock (_endless) run.Moving = false;
+            _mod.Log($"endlessstrand: could not bank haul: {e.Message}");
+            await Say(player, "Your haul could not be stashed. Your bank is intact. Try again.");
+            return;
+        }
+        await EndlessEnd(player, run, "went home");
+        await Game.WarpToHideout(player, "Endless: home");
     }
 
     // Proof (13b): the Strand's own Depth, picks and Pacts, logged at a run's start and end: both lines must match.
@@ -575,7 +566,7 @@ public sealed partial class EndlessStrandMod
     async Task EndlessEnd(Player player, EndlessRun run, string why)
     {
         lock (_endless) { if (run.Over) return; run.Over = true; run.OverAt = DateTime.UtcNow; }
-        string name = Name(player);
+        string name = CharacterKey(player);
         int zones = run.Test ? 0 : run.P.Depth, best, points = EndlessMilestonePoints(name);
         bool record;
         lock (_endlessBest) { record = zones > _endlessBest.GetValueOrDefault(name); best = Math.Max(_endlessBest.GetValueOrDefault(name), zones); _endlessBest[name] = best; }
@@ -629,7 +620,7 @@ public sealed partial class EndlessStrandMod
     async Task EndlessClear(Player player, EndlessRun run, string why)
     {
         var p = run.P;
-        lock (_endless) { if (run.Cleared) return; run.Cleared = true; }
+        lock (_endless) { if (run.Cleared || run.Moving || run.Over || player.PlayerLife == 0) return; run.Cleared = true; }
         p.Depth++;
         p.Best = Math.Max(p.Best, p.Depth);
         p.ClearedInstance = player.InstanceNumber;
@@ -654,10 +645,10 @@ public sealed partial class EndlessStrandMod
         OpenOffer? o; bool open, stale;
         lock (_offers)
         {
-            open = _offers.TryGetValue(Name(player), out o) && o.Open;
+            open = _offers.TryGetValue(CharacterKey(player), out o) && o.Open;
             // The game can drop the window without telling us: a click 2 s later opens it again (an exit click arrives twice at once).
-            stale = open && DateTime.UtcNow - _endlessPickAt.GetValueOrDefault(Name(player)) > TimeSpan.FromSeconds(2);
-            if (!open || stale) _endlessPickAt[Name(player)] = DateTime.UtcNow;
+            stale = open && DateTime.UtcNow - _endlessPickAt.GetValueOrDefault(CharacterKey(player)) > TimeSpan.FromSeconds(2);
+            if (!open || stale) _endlessPickAt[CharacterKey(player)] = DateTime.UtcNow;
         }
         if (stale) { await CloseRogueWindow(player, o!, "opened again"); open = false; }
         string? why = open ? null : await OpenRogueOffer(player);
@@ -698,7 +689,7 @@ public sealed partial class EndlessStrandMod
         {
             ulong here = run.Instance;
             if (ExileZone(player) || !EndlessIsMap(run.Area)) await EndlessPlaceBoss(player, run);   // a Ledge zone: our boss at the end
-            await Task.Delay(EndlessCheckMs);
+            await Task.Delay(EndlessCheckMs, _stopping);
             if (player.Closed || run.Over || player.InstanceNumber != here) return;
             if (run.Boss == 0 && EndlessLeft(player, run) < 0) await EndlessPlaceBoss(player, run);   // a map with no boss of its own (or the spawn failed): ours
             int left = EndlessLeft(player, run);
@@ -716,12 +707,11 @@ public sealed partial class EndlessStrandMod
         {
             if (Game.OwnHideout(player))
             {
-                EndlessPruneHaulTabs(player);
                 EndlessRecordWho(player);
-                string? note; lock (_endlessHomeNote) { _endlessHomeNote.Remove(Name(player), out note); }
+                string? note; lock (_endlessHomeNote) { _endlessHomeNote.Remove(CharacterKey(player), out note); }
                 if (note is not null) _ = Task.Run(async () =>
                 {
-                    await Task.Delay(3000);   // after the HUD's handshake on arrival
+                    await Task.Delay(3000, _stopping);   // after the HUD's handshake on arrival
                     if (player.Closed) return;
                     if (KnownLece(player)) await Lece(player, "EndlessBanner", $"{{\"text\":{J(note)},\"seconds\":5}}");   // client v17.2: big 5 s banner
                     else await (player.Commands?.Reply(note) ?? Task.CompletedTask);
@@ -729,8 +719,8 @@ public sealed partial class EndlessStrandMod
                 });
             }
             if (EndlessOf(player) is not { } run) return;
-            if (run.Over) { if (Game.OwnHideout(player)) lock (_endless) _endless.Remove(Name(player)); return; }
-            if (!IsStrand(player)) { await EndlessEnd(player, run, "left the run"); if (Game.OwnHideout(player)) lock (_endless) _endless.Remove(Name(player)); return; }
+            if (run.Over) { if (Game.OwnHideout(player)) lock (_endless) _endless.Remove(CharacterKey(player)); return; }
+            if (!IsStrand(player)) { await EndlessEnd(player, run, "left the run"); if (Game.OwnHideout(player)) lock (_endless) _endless.Remove(CharacterKey(player)); return; }
             bool fresh = player.InstanceNumber != run.Instance;
             run.Moving = false;
             if (!fresh) { _ = PushState(player); return; }   // back in the same zone (a login)
@@ -742,7 +732,7 @@ public sealed partial class EndlessStrandMod
             int zone = run.P.Depth + 1;
             bool boss = zone % EndlessBossEvery == 0;
             _mod.Log($"endlessstrand {Name(player)}: endless zone {zone} entered: {run.Area} level {AreaLevel(player)} in {player.InstanceNumber}{(boss ? ", boss zone" : "")}");
-            await Say(player, $"Endless zone {zone}: {EndlessTitle(run.Area)} (level {AreaLevel(player)}). Kill the boss at the end to go on.{(boss ? " Boss chests on this one." : "")} Best run: {EndlessBestOf(Name(player))} zones.", "Endless");
+            await Say(player, $"Endless zone {zone}: {EndlessTitle(run.Area)} (level {AreaLevel(player)}). Kill the boss at the end to go on.{(boss ? " Boss chests on this one." : "")} Best run: {EndlessBestOf(CharacterKey(player))} zones.", "Endless");
             _ = PushState(player);
             _ = EndlessArrived(player, run, boss);
         });
@@ -755,7 +745,7 @@ public sealed partial class EndlessStrandMod
             if (EndlessOf(player) is not { Over: false, Cleared: false } run || !IsStrand(player)) return;
             _ = Task.Run(async () =>
             {
-                await Task.Delay(500);
+                await Task.Delay(500, _stopping);
                 try { await EndlessCheck(player, run, $"{drops.Monster.Name} died"); }
                 catch (Exception e) { _mod.Log($"endlessstrand: endless check failed: {e.GetBaseException().Message}"); }
             });
@@ -776,9 +766,6 @@ public sealed partial class EndlessStrandMod
             _ = EndlessNext(player);
             return waiting > 0 ? "Endless: take your pick first." : $"Endless: on to zone {run.P.Depth + 1}.";
         });
-
-        // Leaving the hideout: an emptied haul tab is removed before the next area's tab list is sent.
-        GameEvents.PlayerLeaving.Add(id, async (player, why) => { if (Game.OwnHideout(player)) EndlessPruneHaulTabs(player); await Task.CompletedTask; });
 
         // Not PlayerLeaving: the old zone's leaving fires after the next zone's arrival (Dec 9, ended a live run). Arriving anywhere
         // that is not an Endless zone (PlayerEntered above) ends the run; death ends it at once.

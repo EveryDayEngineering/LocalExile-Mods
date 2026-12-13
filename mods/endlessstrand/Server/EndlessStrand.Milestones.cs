@@ -37,7 +37,7 @@ public sealed partial class EndlessStrandMod
     // Waiting quest gem rewards: offers with gem choices for the class, not taken, whose lowest gem requirement the character meets.
     // Off (design, Dec 10): the gem choices stacked up, fluff currency buys gems at Lilly anyway, and every prestige handed
     // them all out again. Lilly's shop, the ascendancy picker and waiting picks at Lilly stay.
-    const bool QuestGemRewardsEnabled = false;
+    static readonly bool QuestGemRewardsEnabled = false;
 
     List<(int Row, int Level)> WaitingRewards(Player player)
     {
@@ -143,7 +143,7 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
-            if (delayMs > 0) await Task.Delay(delayMs);   // after the hideout has loaded on the client
+            if (delayMs > 0) await Task.Delay(delayMs, _stopping);   // after the hideout has loaded on the client
             if (player.Closed || player.LeavingArea || !Game.OwnHideout(player) || !AscendancyPending(player)) return;
             await Program.PlayerOf(player).Send(InstanceWaypoints.OpenUi(InstanceWaypoints.AscendancySelectUi), "0x007b open the ascendancy class selector (Endless Strand)");
             _mod.Log($"endlessstrand {Name(player)}: ascendancy selector opened");

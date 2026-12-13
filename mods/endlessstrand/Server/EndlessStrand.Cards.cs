@@ -23,12 +23,6 @@ public sealed partial class EndlessStrandMod
         lock (r) return r.Offers;
     }
 
-    async Task OpenPickFromTracker(Player player)
-    {
-        if (RogueWaiting(player) <= 0) { _mod.Log($"endlessstrand {Name(player)}: reward button with no pick waiting"); await PushState(player); return; }
-        string? why = await OpenRogueOffer(player);
-        _mod.Log($"endlessstrand {Name(player)}: reward button: {why ?? "window opened"}");
-    }
     static readonly string[] CardSizes = ["", "Small", "Medium", "Large"];
     // Hidden Pact stats (no tooltip line before): words, "" = don't show.
     static readonly Dictionary<string, string> PactHiddenWords = new(StringComparer.Ordinal)
@@ -99,7 +93,7 @@ public sealed partial class EndlessStrandMod
         GameEvents.PlayerEntered.Add(id, async player =>
         {
             OpenOffer? o;
-            lock (_offers) _offers.TryGetValue(Name(player), out o);
+            lock (_offers) _offers.TryGetValue(CharacterKey(player), out o);
             if (o is { Open: true, Card: true })
             {
                 o.Open = false; o.Card = false; o.ClosedAt = DateTime.UtcNow;
@@ -153,8 +147,9 @@ public sealed partial class EndlessStrandMod
             bool reroll = root.TryGetProperty("reroll", out var rr) && rr.ValueKind == JsonValueKind.True;
             uint id = root.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetUInt32(out var u) ? u : 0;
             OpenOffer? o;
-            lock (_offers) _offers.TryGetValue(Name(player), out o);
+            lock (_offers) _offers.TryGetValue(CharacterKey(player), out o);
             if (o is not { Open: true, Card: true }) { _mod.Log($"endlessstrand {Name(player)}: card request with no window open"); await Lece(player, "PickClose", "{}"); return; }
+            if (Of(player).Rogue.Offers <= 0 || !Game.OwnHideout(player) && !InEndlessZone(player)) return;
             if (reroll)
             {
                 string? why = await CardReroll(player, o);
@@ -210,14 +205,19 @@ public sealed partial class EndlessStrandMod
         var inv = Game.ItemsOf(player);
         const byte row = PlayerInventories.MainInventory;
         if (!inv.Fits(row, item, Game.ShapeOf)) { _mod.Log($"endlessstrand {Name(player)}: currency choice doesn't fit the inventory, it drops instead"); return false; }
-        var added = inv.AddStacked(row, item, Game.ShapeOf);
-        if (added.Left != 0) _mod.Log($"endlessstrand {Name(player)}: currency choice: {added.Left} left over after the fit check");
-        await Program.PlayerOf(player).Send(InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), inv.NextRevision(row), added.RemovedIds, added.AddedItems),
-            $"0x00bf Endless Strand currency choice: {cur.Name} x{cur.N}");
+        var added = Saves.Atomically(() =>
+        {
+            var result = inv.AddStacked(row, item, Game.ShapeOf);
+            if (result.Left != 0) throw new InvalidOperationException("Inventory changed during reward delivery");
+            return result;
+        });
+        o.Open = false;
         var rs = Of(player).Rogue;
         int left;
         lock (rs) { rs.Offers = Math.Max(0, rs.Offers - 1); left = rs.Offers; }
         Save();
+        await Program.PlayerOf(player).Send(InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), inv.NextRevision(row), added.RemovedIds, added.AddedItems),
+            $"0x00bf Endless Strand currency choice: {cur.Name} x{cur.N}");
         await CloseRogueWindow(player, o, "currency taken");
         lock (_offers) { o.Choices = []; o.SkipId = 0; o.Cur = null; }
         _mod.Log($"endlessstrand {Name(player)}: took currency {cur.Name} x{cur.N} into the inventory instead of a pick, {left} waiting");
@@ -258,7 +258,7 @@ public sealed partial class EndlessStrandMod
         if (fuel < cost) return $"Removing {mech} {Roman(tier)} needs {cost} Fuel. Your stash has {fuel}.";
         if (!await StashTake(player, stash, [(s => s.Key == "fuel", cost)], $"remove {mech}")) return "The stash changed, try again.";
         lock (d) d.Pacts.RemoveAll(p => p.Mech == mech);
-        var f = ForgeOf(Name(player));
+        var f = ForgeOf(CharacterKey(player));
         lock (f)
         {
             f.Mastery.Remove(mech);

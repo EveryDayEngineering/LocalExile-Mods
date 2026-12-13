@@ -4,10 +4,7 @@ using GameServer.Core.Protocol.Instance;
 using GameServer.Storage;
 using AccountCharacter = GameServer.Core.Accounts.Character;
 
-// Phase 9b: our own Prestige (no Prestige mod). Navali stands in the hideout: talk 1 = reward window (life/mana/speed jewel
-// or gold); talk 2 within 2 minutes = retire: gear moves to a new "Life N" stash tab, the pending retirement is written to
-// our save, the session ends. CharacterAtRest (after the session is saved) rewrites the saved character as a fresh level-1
-// start that keeps the non-gear parts. The next entry resets our side (Depth, picks, records).
+// Navali confirms retirement on a second talk. Only the retiring session may move gear and reset the character at rest.
 public sealed partial class EndlessStrandMod
 {
     const bool NavaliInHideout = true;
@@ -31,6 +28,7 @@ public sealed partial class EndlessStrandMod
         public int Rank, Seen, Life, Mana, Speed;
         public List<string> Lives = [];
         public List<string> Tabs = [];
+        public Guid Retiring;
         public string Pending = "";   // "reward:value" while a retirement waits for CharacterAtRest
         public int Choices => Life + Mana + Speed;
     }
@@ -69,7 +67,7 @@ public sealed partial class EndlessStrandMod
     void SavePrestige()
     {
         lock (_prestigeSaves)
-            File.WriteAllLines(_prestigeSavePath, _prestigeSaves.Select(e =>
+            WriteSnapshot(_prestigeSavePath, _prestigeSaves.Select(e =>
                 $"{e.Key}|{e.Value.Rank}|{string.Join(";", e.Value.Lives)}|{string.Join(",", e.Value.Tabs)}|{e.Value.Life},{e.Value.Mana},{e.Value.Speed}|{e.Value.Pending}|{e.Value.Seen}"));
     }
 
@@ -118,6 +116,9 @@ public sealed partial class EndlessStrandMod
     {
         int need = PrestigeLevelFor(rec.Rank + 1);
         if (player.Pools.Level < need) return $"Reach level {need}.";
+        if (player.Closed || player.LeavingArea || !Game.OwnHideout(player)) return "Return to your own hideout.";
+        if (rec.Pending.Length > 0) return "A retirement is already pending.";
+        if (Game.ItemsOf(player).Items(PlayerInventories.PassiveJewels).Count > 0) return "Remove your passive jewels before retiring.";
         if (player.PlayerLife == 0) return "You must be alive.";
         if (player.PendingTransfer is not null || player.BuildImport.HasPending) return "Finish your area change or build import first.";
         return null;
@@ -141,34 +142,40 @@ public sealed partial class EndlessStrandMod
     {
         LoadPrestige();
 
-        // A new life resets our side first (this hook runs before the Loop's and Rogue's). A pending retirement still here
-        // means the reset never ran (Gateway stopped before CharacterAtRest): drop it, the gear stays in its tab.
+        // A crash between the SQLite commit and the rank file leaves a pending retirement.
+        // Only the committed level-one reset can finish it. Never run the gear transfer twice.
         GameEvents.PlayerEntered.Add(id, async player =>
         {
-            string name = Name(player);
+            string name = CharacterKey(player);
+            lock (_prestigeOffers) _prestigeOffers.Remove(name);
+            lock (_treeOffers) _treeOffers.Remove(name);
+            lock (_offers) _offers.Remove(name);
             var rec = PrestigeRecOf(name);
             if (rec.Pending.Length > 0)
             {
-                _mod.Log($"endlessstrand {name}: prestige pending '{rec.Pending}' dropped (the reset never ran); nothing chosen");
-                lock (_prestigeSaves) rec.Pending = "";
+                var account = OwnedCharacter(new SqliteAccountStore(Saves.Db), player);
+                string reward = rec.Pending.Split(':')[0];
+                if (account.Level == 1 && CharacterSaves.Load(account.Name)?.Experience == 0
+                    && (reward == RetirePick || PrestigeRewards.Contains(reward)))
+                    FinishRetirement(rec, Of(player), reward, "");
+                else lock (_prestigeSaves) rec.Pending = "";
                 SavePrestige();
-                _ = Say(player, "Prestige: your last retirement didn't finish. Nothing was used up; talk to Navali again.", "Prestige", "Warning");
             }
             if (rec.Rank > rec.Seen) PrestigeReset(player, rec);
-            CleanGearTabs(player, rec);
+
             if (NavaliInHideout && Game.OwnHideout(player)) _ = PlaceChronicler(player);
         });
 
         GameEvents.CharacterAtRest.Add(id, async player =>
         {
-            string name = Name(player);
+            string name = CharacterKey(player);
             PrestigeRec? rec;
             lock (_prestigeSaves) _prestigeSaves.TryGetValue(name, out rec);
-            if (rec is not { Pending.Length: > 0 }) return;
+            if (rec is not { Pending.Length: > 0 } || rec.Retiring != player.VitalsSessionId) return;
             try { ApplyPrestigeReset(player, rec); }
             catch (Exception e)
             {
-                _mod.Log($"endlessstrand {name}: prestige reset FAILED, save left as it was: {e.GetBaseException().Message}");
+                _mod.Log($"endlessstrand {name}: prestige reset failed: {e.GetBaseException().Message}");
                 lock (_prestigeSaves) rec.Pending = "";
                 SavePrestige();
             }
@@ -177,7 +184,7 @@ public sealed partial class EndlessStrandMod
         GameEvents.PlayerStatSources.Add(id, (player, sources) =>
         {
             PrestigeRec? rec;
-            lock (_prestigeSaves) _prestigeSaves.TryGetValue(Name(player), out rec);
+            lock (_prestigeSaves) _prestigeSaves.TryGetValue(CharacterKey(player), out rec);
             if (rec is null || rec.Choices == 0) return sources;
             var with = new Dictionary<uint, int>(sources);
             void Add(string stat, int v) { if (v == 0) return; uint s = Stat.Of(stat); with[s] = with.GetValueOrDefault(s) + v; }
@@ -189,7 +196,7 @@ public sealed partial class EndlessStrandMod
         GameEvents.PoolSources.Add(id, (player, sources, attributes) =>
         {
             PrestigeRec? rec;
-            lock (_prestigeSaves) _prestigeSaves.TryGetValue(Name(player), out rec);
+            lock (_prestigeSaves) _prestigeSaves.TryGetValue(CharacterKey(player), out rec);
             if (rec is null || rec.Life + rec.Mana == 0) return;
             void Add(string stat, int v) { if (v == 0) return; uint s = Stat.Of(stat); sources[s] = sources.GetValueOrDefault(s) + v; }
             Add("base_maximum_life", rec.Life * PrestigeLife);
@@ -203,33 +210,32 @@ public sealed partial class EndlessStrandMod
             if (npc.Npc.Name != ChroniclerName || !Game.OwnHideout(player)) return false;
             lock (_prestigeTalkAt)
             {
-                if (_prestigeTalkAt.TryGetValue(Name(player), out var last) && (DateTime.UtcNow - last).TotalSeconds < 3) { _ = EndPrestigeTalk(player); return true; }
-                _prestigeTalkAt[Name(player)] = DateTime.UtcNow;
+                if (_prestigeTalkAt.TryGetValue(CharacterKey(player), out var last) && (DateTime.UtcNow - last).TotalSeconds < 3) { _ = EndPrestigeTalk(player); return true; }
+                _prestigeTalkAt[CharacterKey(player)] = DateTime.UtcNow;
             }
             try { await PrestigeTalk(player); }
             catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: prestige talk failed: {e.GetBaseException().Message}"); await EndPrestigeTalk(player); }
             return true;
         });
 
-        foreach (ushort op in new[] { InstanceNpcs.BuyId, InstanceNpcs.CtrlBuyId, InstanceNpcs.BuyAndSocketId })
+        foreach (ushort op in new[] { InstanceNpcs.BuyId, InstanceNpcs.CtrlBuyId })
         {
             ushort code = op;
-            _rogueSubs.Add(GameEvents.Packet(code).Add(LeagueOwner, async (player, bytes) =>
+            GameEvents.Packet(code).Add(id, async (player, bytes) =>
             {
                 PrestigeOffer? o;
-                lock (_prestigeOffers) _prestigeOffers.TryGetValue(Name(player), out o);
+                lock (_prestigeOffers) _prestigeOffers.TryGetValue(CharacterKey(player), out o);
                 if (o is not { Open: true }) return false;
                 uint item = code == InstanceNpcs.BuyId ? InstanceNpcs.ReadBuy(bytes).ItemId
-                    : code == InstanceNpcs.CtrlBuyId ? InstanceNpcs.ReadCtrlBuy(bytes).ItemId
-                    : InstanceNpcs.ReadBuyAndSocket(bytes).OfferItemId;
+                    : InstanceNpcs.ReadCtrlBuy(bytes).ItemId;
                 return await TakePrestige(player, o, item);
-            }));
+            });
         }
 
         GameEvents.RewardClosing.Add(id, async player =>
         {
             PrestigeOffer? o;
-            lock (_prestigeOffers) _prestigeOffers.TryGetValue(Name(player), out o);
+            lock (_prestigeOffers) _prestigeOffers.TryGetValue(CharacterKey(player), out o);
             if (o is not { Open: true }) return false;
             await ClosePrestigeWindow(player, o, "closed");
             return true;
@@ -247,7 +253,7 @@ public sealed partial class EndlessStrandMod
 
     async Task PrestigeTalk(Player player)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         var rec = PrestigeRecOf(name);
         var o = OfferOf(name);
         if (o.Picked is not null && o.Rank == rec.Rank && (DateTime.UtcNow - o.PickedAt).TotalSeconds <= PrestigeConfirmSeconds)
@@ -271,7 +277,7 @@ public sealed partial class EndlessStrandMod
 
     async Task OpenPrestigeWindow(Player player, PrestigeOffer o, PrestigeRec rec)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         if (player.NpcRewardOffer is not null) return;
         lock (_offers) if (_offers.TryGetValue(name, out var ro) && ro.Open) return;
         if (Game.ItemsFor(player) is not ItemCatalog items) return;
@@ -348,42 +354,59 @@ public sealed partial class EndlessStrandMod
 
     async Task PrestigeRetire(Player player, PrestigeOffer o, PrestigeRec rec)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         string? why = PrestigeEligible(player, rec) ?? (o.Picked == RetirePick ? null : PrestigeRewardError(rec, o.Picked!));
         if (why is not null) { o.Picked = null; await EndPrestigeTalk(player); await Say(player, $"Prestige stopped: {why}", "Prestige"); return; }
         await EndPrestigeTalk(player);
 
-        var (tab, moved, left) = MoveGearToTab(player);
-        PlayerInventories.SaveAllUnsaved();
-        if (o.Picked == "Gold") Game.PersonalStashOf(player).AddGold(o.Value);
-        var p = Of(player);
+        // Only this connection can complete a retirement. Leave gear untouched until Gateway
+        // has saved the session and blocked a second login in CharacterAtRest.
         lock (_prestigeSaves)
         {
-            if (tab.Length > 0) rec.Tabs.Add(tab);
-            rec.Lives.Add($"{rec.Rank + 1}:{p.Best}:{string.Join(":", p.LevelSeconds)}:{o.Picked}");
+            if (rec.Pending.Length != 0) return;
             rec.Pending = $"{o.Picked}:{o.Value}";
+            rec.Retiring = player.VitalsSessionId;
         }
-        SavePrestige();   // before the session ends: CharacterAtRest reads it
         lock (_prestigeOffers) _prestigeOffers.Remove(name);
-        _mod.Log($"endlessstrand {name}: prestige retire rank {rec.Rank + 1} {o.Picked} {o.Value}: gear {moved} moved to '{tab}', {left} left; ending the session");
         try { await Program.EndAsync(player, "endless strand prestige", "Navali is recording this life. Select your character again."); }
-        catch (Exception e) { _mod.Log($"endlessstrand {name}: prestige session end: {e.GetBaseException().Message}"); }
+        catch (Exception e)
+        {
+            lock (_prestigeSaves) rec.Pending = "";
+            _mod.Log($"endlessstrand {name}: prestige session end: {e.GetBaseException().Message}");
+        }
     }
 
     // After the session is saved: the character becomes a fresh level-1 start. Gear rows (CharacterBuildImports.Replaced) are
-    // emptied (their items are already in the Life tab) and get the class's start kit; everything else listed is carried.
+    // moved to the Life tab in the reset transaction and replaced by the class start kit.
     void ApplyPrestigeReset(Player player, PrestigeRec rec)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         var parts = rec.Pending.Split(':');
         string reward = parts[0];
         int value = parts.Length > 1 && int.TryParse(parts[1], out int v) ? v : 0;
         var catalog = Game.ItemsFor(player);
-        Guid id = player.Character.Id ?? throw new InvalidOperationException("no character id");
+        string character = Name(player);
+        string tab = "";
+        if (!player.Closed || player.TransferAccepted || player.PendingTransfer is not null || player.BuildFinalized
+            || player.BuildImport.HasPending || player.BuildImport.Confirmed is not null || player.PlayerLife == 0
+            || Program.InGame.Keys.Any(other => !ReferenceEquals(other, player) && !other.Closed && other.Character.Id == player.Character.Id))
+            throw new InvalidOperationException("Character is not at rest");
+        var progress = Of(player);
+        SavePrestige();
         int kitItems = 0;
         Saves.Atomically(() =>
         {
-            var prev = CharacterSaves.Load(name) ?? new CharacterSaves.Save([]);
+            var store = new SqliteAccountStore(Saves.Db);
+            var record = OwnedCharacter(store, player);
+            var prev = CharacterSaves.Load(character) ?? throw new InvalidOperationException("Missing character save");
+            if (CharacterSaves.LevelOf(prev, record.Level) < PrestigeLevelFor(rec.Rank + 1)
+                || Game.SkillsFor(player).RowOfClass((int)record.Class) != player.Character.ClassRow)
+                throw new InvalidOperationException("Character no longer qualifies for retirement");
+            if (catalog.Error is not null || !ClientTables.Has("Characters") || !ClientTables.Has("SkillGems"))
+                throw new InvalidOperationException("Missing starter item data");
+            tab = MoveGearToTab(player, prev);
+            if (reward == "Gold" && Game.PersonalStashOf(player).AddGold(value) == uint.MaxValue)
+                throw new InvalidOperationException("Not enough room for the gold reward");
             var inv = prev.Inventories.Where(kv => !CharacterBuildImports.Replaced.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
             uint next = inv.Values.SelectMany(l => l).Select(i => i.Id).DefaultIfEmpty(0u).Max();
             var (weapon, tutorial) = StartKit(catalog, player.Character.ClassRow, inv, ref next, ref kitItems);
@@ -394,21 +417,29 @@ public sealed partial class EndlessStrandMod
                 MonsterStatues: prev.MonsterStatues, Sulphite: prev.Sulphite, AtlasPassivePresets: prev.AtlasPassivePresets,
                 AtlasPassivePoints: prev.AtlasPassivePoints, SelectedAtlasLayout: prev.SelectedAtlasLayout,
                 ModuleData: data is { Count: > 0 } ? data : null) { Unknown = prev.Unknown };
-            CharacterSaves.Write(name, fresh);
-            ResetAccountRecord(id);
-            CharacterSaves.ForgetExperience(name);
-            PlayerInventories.Invalidate(name);
+            CharacterSaves.Write(character, fresh);
+            store.UpdateCharacter(record with { Level = 1, AreaId = GameServer.Core.Accounts.AccountService.StartingArea, LastTown = null });
+            if (store.GetCharacter(record.Id)?.Level != 1) throw new InvalidOperationException("Account reset failed");
+            Saves.FlushSession(character, player.Character.Account, record.League);
         });
-        CharacterEquipmentState.Replaced(name);
-        Saves.FlushSession(name, player.Character.Account, null);
+        FinishRetirement(rec, progress, reward, tab);
+        CharacterSaves.ForgetExperience(character);
+        PlayerInventories.Invalidate(character);
+        CharacterEquipmentState.Replaced(character);
+        SavePrestige();
+        _mod.Log($"endlessstrand {name}: prestige at rest: saved character reset to level 1 (rank {rec.Rank}, {reward} {value}, kit {kitItems} items, choices {rec.Life}/{rec.Mana}/{rec.Speed})");
+    }
+
+    void FinishRetirement(PrestigeRec rec, Progress progress, string reward, string tab)
+    {
         lock (_prestigeSaves)
         {
+            if (tab.Length > 0) rec.Tabs.Add(tab);
+            rec.Lives.Add($"{rec.Rank + 1}:{progress.Best}:{string.Join(":", progress.LevelSeconds)}:{reward}");
             rec.Rank++;
             switch (reward) { case "Life": rec.Life++; break; case "Mana": rec.Mana++; break; case "MovementSpeed": rec.Speed++; break; }
             rec.Pending = "";
         }
-        SavePrestige();
-        _mod.Log($"endlessstrand {name}: prestige at rest: saved character reset to level 1 (rank {rec.Rank}, {reward} {value}, kit {kitItems} items, choices {rec.Life}/{rec.Mana}/{rec.Speed})");
     }
 
     // The class's start kit as core's PlayerInventories.StartKit builds it (private there): start weapon (pending on the
@@ -439,66 +470,44 @@ public sealed partial class EndlessStrandMod
         return (weapon, tutorial);
     }
 
-    // The account record: level 1, back to the starting area (as the prestige mod's retirement).
-    static void ResetAccountRecord(Guid id)
+    static AccountCharacter OwnedCharacter(SqliteAccountStore store, Player player)
     {
-        var store = new SqliteAccountStore(Saves.Db);
-        var record = store.GetCharacter(id) ?? throw new InvalidOperationException("character record not found");
-        store.UpdateCharacter(record with { Level = 1, AreaId = GameServer.Core.Accounts.AccountService.StartingArea, LastTown = null });
+        if (player.Character.Id is not Guid id || store.GetCharacter(id) is not { } record
+            || record.Name != Name(player) || record.League != player.Character.League
+            || record.HardcoreDeath is not null || player.Character.HardcoreDeathRecorded
+            || player.Character.Account is not { Length: > 0 } account
+            || !(Guid.TryParse(account, out var accountId) && record.AccountId == accountId
+                || string.Equals(store.GetAccount(record.AccountId)?.Name, account, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Character, league or account changed during retirement");
+        return record;
     }
 
-    (string Tab, int Moved, int Left) MoveGearToTab(Player player)
+    static string MoveGearToTab(Player player, CharacterSaves.Save saved)
     {
         var items = Game.ItemsOf(player);
-        var stash = Game.PersonalStashOf(player);
         var ids = new List<uint>();
         foreach (byte row in CharacterBuildImports.Replaced)
         {
-            try { ids.AddRange(items.Items(row).Select(i => i.Id)); }
-            catch { }
+            var live = items.Items(row);
+            var expected = saved.Inventories.GetValueOrDefault(row) ?? [];
+            if (live.Count != expected.Count || expected.Any(e => !live.Any(i => i.Id == e.Id && i.Item.TypeHash == e.Item.Type)))
+                throw new InvalidOperationException("Equipment differs from saved inventory");
+            ids.AddRange(live.Select(i => i.Id));
         }
-        if (ids.Count == 0) return ("", 0, 0);
+        if (ids.Count == 0) return "";
+        var stash = Game.PersonalStashOf(player);
         int tab = stash.AddTabs(GearTabType, 1, "Life", 0xd4, 0xaf, 0x37)[0];
-        string tabName = stash.NameOf(tab);
-        int moved = 0, left = 0;
         foreach (uint id in ids)
-        {
-            if (items.RowOf(id) is null) continue;   // went with its parent item (socketed)
             if (ItemMoves.InventoryToStash(stash, items, tab, id, Game.ShapeOf, out string why) is null)
-            { left++; _mod.Log($"endlessstrand {Name(player)}: prestige gear item {id} stays: {why}"); }
-            else moved++;
-        }
-        return (tabName, moved, left);
-    }
-
-    // A gear tab deletes itself once it is empty.
-    void CleanGearTabs(Player player, PrestigeRec rec)
-    {
-        List<string> tabs;
-        lock (_prestigeSaves) tabs = [.. rec.Tabs];
-        if (tabs.Count == 0) return;
-        try
-        {
-            var stash = Game.PersonalStashOf(player);
-            bool changed = false;
-            foreach (var name in tabs)
-            {
-                int tab = -1;
-                for (int i = 0; i < stash.Count; i++) if (stash.NameOf(i) == name && stash.IsShownTab(i)) { tab = i; break; }
-                if (tab >= 0 && stash.Inventory(tab).Items.Count > 0) continue;
-                if (tab >= 0) stash.RemoveTab(tab);
-                lock (_prestigeSaves) rec.Tabs.Remove(name);
-                changed = true;
-                _mod.Log($"endlessstrand {Name(player)}: prestige gear tab '{name}' {(tab >= 0 ? "empty, removed" : "gone")}");
-            }
-            if (changed) SavePrestige();
-        }
-        catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: prestige tab check failed: {e.GetBaseException().Message}"); }
+                throw new InvalidOperationException($"Cannot stash gear {id}: {why}");
+        if (CharacterBuildImports.Replaced.Any(row => items.Items(row).Count != 0))
+            throw new InvalidOperationException("Some equipment could not be moved");
+        return stash.NameOf(tab);
     }
 
     void PrestigeReset(Player player, PrestigeRec rec)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         var p = Of(player);
         int best = p.Best;
         p.Depth = p.Best = TreeValue(name, "headstart"); p.Kit = false; p.ClearedInstance = 0; p.Started = 0; p.LevelSeconds = new long[3];
@@ -517,7 +526,7 @@ public sealed partial class EndlessStrandMod
     // /strand prestige status | ready | pick <life|mana|speed|gold> | undo (dev; nothing here counts toward records)
     async Task PrestigeDev(Player player, string[] args)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         var rec = PrestigeRecOf(name);
         var o = OfferOf(name);
         string sub = args.Length > 0 ? args[0] : "status";
@@ -554,7 +563,7 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
-            await Task.Delay(1500);   // let the hideout finish entering
+            await Task.Delay(1500, _stopping);   // let the hideout finish entering
             if (player.Closed || player.LeavingArea || !Game.OwnHideout(player)) return;
             lock (player.Npcs) if (player.Npcs.Values.Any(n => n.Npc.Name == ChroniclerName)) return;
             if (Game.Npcs.Find(ChroniclerActor) is not { Supported: true } npc || npc.Id != ChroniclerActor)

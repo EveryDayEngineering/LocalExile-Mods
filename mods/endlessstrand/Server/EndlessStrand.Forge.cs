@@ -12,7 +12,7 @@ using GameServer.Core.Protocol.Instance;
 public sealed partial class EndlessStrandMod
 {
     // ---- Tuning ----
-    const bool ForgeEnabled = true, ForgeDropsOn = true;
+    static readonly bool ForgeEnabled = true, ForgeDropsOn = true;
     const int ForgeMasteryMax = 3, ForgeMasteryLinePct = 15, ForgeMasteryJuice = 15;   // Empower
     const double ForgeVaalHigh = 1.25;
     // Pact upgrades: Fuel for the 1st, 2nd, 3rd+ use on that Pact (back to the first on a retire).
@@ -145,7 +145,7 @@ public sealed partial class EndlessStrandMod
             var d = new ForgeData();
             foreach (var kv in Items(f[1])) if (kv.Split(':') is [var k, var v] && int.TryParse(v, out int n)) d.Mastery[k] = n;
             foreach (var k in Items(f[2])) d.Seals.Add(k);
-            foreach (var kv in Items(f[3])) if (kv.Split(':') is [var k, var v] && int.TryParse(v, out int n)) d.Uses[k] = n;
+            foreach (var kv in Items(f[3])) if (kv.Split(':') is [var k, var v] && int.TryParse(v, out int n)) d.Uses[k] = Math.Max(0, n);
             Read(f[4], d.Next);
             if (f.Length > 7 && f[7].Split('@') is [var at, var act] && ulong.TryParse(at, out ulong inst)) { d.ActiveIn = inst; Read(act, d.Active); }
             lock (_forge) _forge[f[0]] = d;
@@ -155,7 +155,7 @@ public sealed partial class EndlessStrandMod
     {
         static string W(Dictionary<string, (int Size, int Val)> b) => string.Join(";", b.Select(kv => $"{kv.Key}:{kv.Value.Size}:{kv.Value.Val}"));
         lock (_forge)
-            File.WriteAllLines(_forgeSavePath, _forge.Select(e =>
+            WriteSnapshot(_forgeSavePath, _forge.Select(e =>
             {
                 var d = e.Value;
                 lock (d) return $"{e.Key}|{string.Join(";", d.Mastery.Select(kv => $"{kv.Key}:{kv.Value}"))}|{string.Join(";", d.Seals)}|{string.Join(";", d.Uses.Select(kv => $"{kv.Key}:{kv.Value}"))}|{W(d.Next)}||0|{d.ActiveIn}@{W(d.Active)}";
@@ -207,7 +207,7 @@ public sealed partial class EndlessStrandMod
     {
         var lines = new List<(string T, string C)>();
         if (!ForgeEnabled || InEndless(player)) return lines;
-        var f = ForgeOf(Name(player));
+        var f = ForgeOf(CharacterKey(player));
         lock (f)
         {
             if (IsStrand(player) && f.ActiveIn == player.InstanceNumber)
@@ -225,7 +225,7 @@ public sealed partial class EndlessStrandMod
     int BoostHere(Player player, string id)
     {
         if (!ForgeEnabled) return 0;
-        var f = ForgeOf(Name(player));
+        var f = ForgeOf(CharacterKey(player));
         lock (f) return f.ActiveIn == player.InstanceNumber && f.Active.TryGetValue(id, out var v) ? v.Val : 0;
     }
 
@@ -233,9 +233,9 @@ public sealed partial class EndlessStrandMod
     MapMods? ForgeMapStats(Player player, MapMods? mods)
     {
         if (!ForgeEnabled || InEndless(player)) return mods;
-        var f = ForgeOf(Name(player));
+        var f = ForgeOf(CharacterKey(player));
         Dictionary<string, (int Size, int Val)> on; lock (f) on = new(f.Next);
-        lock (_boostsOpened) _boostsOpened[Name(player)] = on;
+        lock (_boostsOpened) _boostsOpened[CharacterKey(player)] = on;
         if (on.Count == 0) return mods;
         var stats = new Dictionary<uint, int>(mods?.Stats ?? new Dictionary<uint, int>());
         var log = new List<string>();
@@ -262,6 +262,9 @@ public sealed partial class EndlessStrandMod
     {
         return Game.ItemsFor(player) as ItemCatalog;
     }
+    static bool ForgeTab(AccountStash stash, int tab) => stash.IsShownTab(tab) && !stash.IsPublic(tab)
+        && stash.TabType(tab) is not (StashRules.Trade or StashRules.Folder);
+
     List<StashStack> ScanStash(Player player)
     {
         var list = new List<StashStack>();
@@ -269,18 +272,42 @@ public sealed partial class EndlessStrandMod
         var stash = Game.PersonalStashOf(player);
         for (int tab = 0; tab < stash.Count; tab++)
         {
+            if (!ForgeTab(stash, tab)) continue;
             IReadOnlyList<InventoryItem> inv;
             try { inv = stash.Inventory(tab).Items; } catch { continue; }
             foreach (var it in inv)
-                if (items.ByHash(it.Item.TypeHash) is { } t)
+                if (items.ByHash(it.Item.TypeHash) is { Supported: true } t && it.Item.StackSize > 0)
                     list.Add(new StashStack(tab, it.Id, t.Id, t.Name, ForgeMatKey(t.Id, t.Class, it.Item.Rarity), Math.Max(1, (int)it.Item.StackSize)));
         }
         return list;
     }
     static int Have(List<StashStack> stash, string key) => stash.Where(s => s.Key == key).Sum(s => s.N);
 
-    // Takes every want (smallest stacks first) or nothing; one 0xbf per stash tab touched.
-    async Task<bool> StashTake(Player player, List<StashStack> scan, List<(Func<StashStack, bool> Match, int N)> wants, string label)
+    sealed record TabDiff(int Tab, uint[] Removed, InventoryItem[] Updated);
+
+    static async Task SendForgeChanges(Player player, List<TabDiff> changes, string label)
+    {
+        var stash = Game.PersonalStashOf(player);
+        foreach (var change in changes)
+            await Game.SendTabChange(player, stash, change.Tab, change.Removed, change.Updated, $"0x00bf Endless Strand forge: {label}");
+    }
+
+    async Task<bool> StashTake(Player player, List<StashStack> scan, List<(Func<StashStack, bool> Match, int N)> wants, string label,
+        int fuel = 0, int preferredTab = 0)
+    {
+        var changes = new List<TabDiff>();
+        bool paid = Saves.Atomically(() =>
+        {
+            if (!TakeMaterials(player, scan, wants, changes)) return false;
+            if (fuel > 0 && GiveMaterials(player, FuelBase, fuel, preferredTab, changes) != fuel)
+                throw new InvalidOperationException("Not enough room for the fuel. Nothing was melted.");
+            return true;
+        });
+        if (paid) await SendForgeChanges(player, changes, label);
+        return paid;
+    }
+
+    bool TakeMaterials(Player player, List<StashStack> scan, List<(Func<StashStack, bool> Match, int N)> wants, List<TabDiff> changes)
     {
         var plan = new List<(StashStack S, int Take)>();
         foreach (var (match, n) in wants)
@@ -297,21 +324,38 @@ public sealed partial class EndlessStrandMod
             if (left > 0) return false;
         }
         var stash = Game.PersonalStashOf(player);
+        var items = Game.ItemsFor(player);
+        foreach (var (s, _) in plan)
+            if (!ForgeTab(stash, s.Tab) || !stash.Inventory(s.Tab).Items.Any(i => i.Id == s.Id
+                && i.Item.StackSize == s.N && items.ByHash(i.Item.TypeHash)?.Id == s.Base)) return false;
         foreach (var g in plan.GroupBy(p => p.S.Tab))
         {
             var gone = new List<uint>();
             var now = new List<InventoryItem>();
             foreach (var (s, t) in g)
             {
-                if (t >= s.N) { if (stash.Take(s.Tab, s.Id) is not null) gone.Add(s.Id); }
-                else if (stash.Shrink(s.Tab, s.Id, t) is { } rest) { gone.Add(s.Id); now.Add(rest); }
+                if (t == s.N)
+                {
+                    if (stash.Take(s.Tab, s.Id) is null) throw new InvalidOperationException("Stash item moved");
+                }
+                else if (stash.Shrink(s.Tab, s.Id, t) is { } rest) now.Add(rest);
+                else throw new InvalidOperationException("Stash stack changed");
+                gone.Add(s.Id);
             }
-            await Game.SendTabChange(player, stash, g.Key, gone, now, $"0x00bf Endless Strand forge: {label}");
+            changes.Add(new(g.Key, [.. gone], [.. now]));
         }
         return true;
     }
     // Puts n of a base into the stash (preferred tab first, then any tab with room). Returns how many went in.
     async Task<int> StashGive(Player player, string baseId, int n, int prefTab, string label)
+    {
+        var changes = new List<TabDiff>();
+        int given = Saves.Atomically(() => GiveMaterials(player, baseId, n, prefTab, changes));
+        await SendForgeChanges(player, changes, label);
+        return given;
+    }
+
+    int GiveMaterials(Player player, string baseId, int n, int prefTab, List<TabDiff> changes)
     {
         if (ForgeCatalog(player) is not { } items || items.Find(baseId) is not { Supported: true } type || type.Id != baseId) return 0;
         var stash = Game.PersonalStashOf(player);
@@ -321,15 +365,14 @@ public sealed partial class EndlessStrandMod
         for (int t = 0; t < stash.Count; t++) if (!tabs.Contains(t)) tabs.Add(t);
         foreach (int tab in tabs)
         {
+            if (!ForgeTab(stash, tab)) continue;
             while (given < n)
             {
                 int chunk = Math.Min(max, n - given);
-                AccountStash.Stacking? st;
-                try { st = stash.AddStacked(tab, ItemCatalog.Create(type) with { StackSize = (ushort)chunk }, Game.ShapeOf, out _); }
-                catch { st = null; }
-                if (st is null || !st.Any) break;
+                var st = stash.AddStacked(tab, ItemCatalog.Create(type) with { StackSize = (ushort)chunk }, Game.ShapeOf, out _);
+                if (st is null || !st.Any || st.Left >= chunk) break;
                 given += chunk - st.Left;
-                await Game.SendTabChange(player, stash, tab, [.. st.Changed.Select(c => c.Id)], [.. st.Changed, .. st.Added], $"0x00bf Endless Strand forge: {label}");
+                changes.Add(new(tab, [.. st.Changed.Select(c => c.Id)], [.. st.Changed, .. st.Added]));
                 if (st.Left > 0) break;
             }
             if (given >= n) break;
@@ -341,7 +384,7 @@ public sealed partial class EndlessStrandMod
     async Task<string> ForgeAct(Player player, string action)
     {
         if (!ForgeEnabled) return "the Forge is off";
-        string name = Name(player);
+        string name = CharacterKey(player);
         var a = action.Split(':');
         string kind = a[0], arg = a.Length > 1 ? a[1] : "";
         switch (kind)
@@ -431,10 +474,18 @@ public sealed partial class EndlessStrandMod
                 if (!int.TryParse(arg, out int want) || want is not (ForgeGoldBuySmall or ForgeGoldBuyBig)) return "no such amount";
                 var purse = Game.PersonalStashOf(player);
                 long price = (long)want * ForgeGoldPerFuel;
-                if (purse.TrySpendGold(price) is null) return $"needs {price:N0} gold (have {purse.Gold:N0})";
-                int gotFuel = await StashGive(player, FuelBase, want, ScanStash(player).FirstOrDefault(s => s.Key == "fuel")?.Tab ?? 0, "gold fuel");
-                // What didn't fit is refunded; a 0 delta still syncs the client's gold.
-                uint goldLeft = await Program.WorldOf(player).AddGoldAsync((long)(want - gotFuel) * ForgeGoldPerFuel, "forge fuel");
+                var changes = new List<TabDiff>();
+                int gotFuel = Saves.Atomically(() =>
+                {
+                    if (purse.Gold < price) return -1;
+                    int got = GiveMaterials(player, FuelBase, want, ScanStash(player).FirstOrDefault(s => s.Key == "fuel")?.Tab ?? 0, changes);
+                    if (got > 0 && purse.TrySpendGold((long)got * ForgeGoldPerFuel) is null)
+                        throw new InvalidOperationException("Gold balance changed");
+                    return got;
+                });
+                if (gotFuel < 0) return $"needs {price:N0} gold (have {purse.Gold:N0})";
+                await SendForgeChanges(player, changes, "gold fuel");
+                uint goldLeft = await Program.WorldOf(player).AddGoldAsync(0, "forge fuel");
                 _mod.Log($"endlessstrand {name}: forge buy fuel: {gotFuel}/{want} Fuel for {(long)gotFuel * ForgeGoldPerFuel} gold, {goldLeft} gold left");
                 return gotFuel == 0 ? "No room in your stash. No gold spent."
                     : gotFuel < want ? $"Only {gotFuel} Fuel fit in your stash: {(long)gotFuel * ForgeGoldPerFuel:N0} gold spent."
@@ -445,10 +496,8 @@ public sealed partial class EndlessStrandMod
                 var all = ScanStash(player);
                 var plan = MeltPlan(all);
                 if (plan.Fuel <= 0) return "Nothing to melt.";
-                if (!await StashTake(player, all, plan.Wants, "melt")) return "The stash changed, try again.";
-                int got = await StashGive(player, FuelBase, plan.Fuel, plan.Tab, "melt fuel");
-                _mod.Log($"endlessstrand {name}: forge melt: {plan.Items} item(s) -> {plan.Fuel} Fuel ({got} placed in the stash)");
-                return got < plan.Fuel ? $"Melted into {plan.Fuel} Fuel, but only {got} fit in your stash." : $"Melted {plan.Items} items into {plan.Fuel} Fuel.";
+                if (!await StashTake(player, all, plan.Wants, "melt", plan.Fuel, plan.Tab)) return "The stash changed, try again.";
+                return $"Melted {plan.Items} items into {plan.Fuel} Fuel.";
             }
         }
         return "unknown action";
@@ -479,7 +528,7 @@ public sealed partial class EndlessStrandMod
 
     async Task ForgeRun(Player player, string action, string from)
     {
-        await _forgeGate.WaitAsync();
+        await _forgeGate.WaitAsync(_stopping);
         string result;
         try { result = await ForgeAct(player, action); }
         catch (Exception e) { result = "failed: " + e.GetBaseException().Message; _mod.Log($"endlessstrand {Name(player)}: forge {action} failed: {e.GetBaseException()}"); }
@@ -496,6 +545,7 @@ public sealed partial class EndlessStrandMod
             using (var doc = System.Text.Json.JsonDocument.Parse(json))
                 foreach (var prop in doc.RootElement.EnumerateObject())
                     if (prop.Name.Equals("a", StringComparison.OrdinalIgnoreCase)) act = prop.Value.GetString() ?? "";
+            if (act.StartsWith("remove:", StringComparison.Ordinal)) { await PactRemoveFromTracker(player, json); return; }
             if (act == "refresh") { await PushState(player); return; }   // the window opened: fresh stash counts
             await ForgeRun(player, act, "window");
         }
@@ -548,7 +598,7 @@ public sealed partial class EndlessStrandMod
 
     string PactTabJson(Player player, List<StashStack> scan)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         var f = ForgeOf(name);
         var pd = PactsOf(name);
         List<Pact> pacts; lock (pd) pacts = [.. pd.Pacts.Select(p => new Pact { Mech = p.Mech, Tier = p.Tier, Lines = [.. p.Lines] })];
@@ -596,7 +646,7 @@ public sealed partial class EndlessStrandMod
         try
         {
             var scan = ScanStash(player);
-            var f = ForgeOf(Name(player));
+            var f = ForgeOf(CharacterKey(player));
             Dictionary<string, (int Size, int Val)> next; lock (f) next = new(f.Next);
             static string B(bool b) => b ? "true" : "false";
             static string Art(string a) => J("Art/2DItems/Currency/" + a + ".dds");
@@ -647,7 +697,7 @@ public sealed partial class EndlessStrandMod
         GameEvents.PlayerEntered.Add(id, async player =>
         {
             if (!IsStrand(player) || InEndless(player) || player.InstanceNumber == Of(player).ClearedInstance) return;
-            string name = Name(player);
+            string name = CharacterKey(player);
             var f = ForgeOf(name);
             lock (f) if (f.ActiveIn == player.InstanceNumber) return;   // a re-entry (or one after a mod reload)
             bool first; lock (_forgeEntered) first = _forgeEntered.Add(player.InstanceNumber);
@@ -667,7 +717,7 @@ public sealed partial class EndlessStrandMod
         GameEvents.Drops.Add(id, drops =>
         {
             if (!IsStrand(drops.Player)) return;
-            string name = Name(drops.Player);
+            string name = CharacterKey(drops.Player);
             string v = drops.Monster.VarietyId ?? "";
             var rng = Random.Shared;
             bool unique = drops.Monster.Rarity == MonsterRarity.Unique, boss = unique && (IsStrandBoss(v) || IsOurExile(drops.Player, drops.Monster));
@@ -719,7 +769,7 @@ public sealed partial class EndlessStrandMod
         {
             if (!ForgeDropsOn || !IsStrand(player) || !kind.Contains("strongbox", StringComparison.Ordinal) || ForgeCatalog(player) is not { } items) return;
             if (items.Find(FuelBase) is not { Supported: true } type) return;
-            double tm = 1 + 0.25 * Math.Max(0, PactTierOf(Name(player), "Strongbox") - 1);
+            double tm = 1 + 0.25 * Math.Max(0, PactTierOf(CharacterKey(player), "Strongbox") - 1);
             int n = (int)Math.Round(Random.Shared.Next(ForgeStrongboxFuelMin, ForgeStrongboxFuelMax + 1) * tm * (kind.StartsWith("corrupted", StringComparison.Ordinal) ? 2 : 1));
             list.Add(new ItemDrops.Drop(ItemCatalog.Create(type) with { StackSize = (ushort)Math.Min(n, Math.Max(1, (int)type.MaxStack)) }, type));
             _mod.Log($"endlessstrand {Name(player)}: forge drops from {kind} {box}: Fuel x{n}");
@@ -729,7 +779,7 @@ public sealed partial class EndlessStrandMod
         {
             if (await DevOnly(player, "forge", args)) return;   // beta: dev commands off
             string sub = args.Length > 0 ? args[0].ToLowerInvariant() : "";
-            string name = Name(player);
+            string name = CharacterKey(player);
             if (sub == "give")
             {
                 int n = args.Length > 1 && int.TryParse(args[1], out int nn) ? Math.Clamp(nn, 1, 500) : 20;

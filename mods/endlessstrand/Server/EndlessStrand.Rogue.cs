@@ -15,7 +15,6 @@ public sealed partial class EndlessStrandMod
     const int StackMax = 20;
     const int StackQuantity = 5, StackRarity = 8;   // reward per Strand mod (map quantity / rarity %)
     const ushort PickOfferRow = 0;          // QuestRewardOffers row the window is opened with (its frame only)
-    const string LeagueOwner = "Endless Strand";   // league-rank owner: our pick packets run before the Vendors module's
     static readonly string[] ChoiceBases = ["Metadata/Items/Jewels/JewelPrismatic", "Metadata/Items/Jewels/JewelInt"];
 
     // An effect: name, text ({0} = value), keys it changes, value per size step (choices are size 1, 2, 3), the Mods.dat rows
@@ -207,7 +206,7 @@ public sealed partial class EndlessStrandMod
         lock (r) { lost = r.Offers; r.Offers = 0; }
         PactForfeit(player);
         if (lost == 0) return;
-        lock (_offers) if (_offers.TryGetValue(Name(player), out var o)) { o.Choices = []; o.Cur = null; o.SkipId = 0; }
+        lock (_offers) if (_offers.TryGetValue(CharacterKey(player), out var o)) { o.Choices = []; o.Cur = null; o.SkipId = 0; }
         Save();
         _ = PushState(player);
         _mod.Log($"endlessstrand {Name(player)}: {lost} waiting pick(s) lost on entering a new Strand");
@@ -216,10 +215,10 @@ public sealed partial class EndlessStrandMod
     async Task DropPendingCurrency(Player player)
     {
         List<(string Base, string Name, int N)>? list;
-        lock (_pendingCurrency) if (!_pendingCurrency.Remove(Name(player), out list)) return;
+        lock (_pendingCurrency) if (!_pendingCurrency.Remove(CharacterKey(player), out list)) return;
         try
         {
-            await Task.Delay(1500);   // let the area finish entering
+            await Task.Delay(1500, _stopping);   // let the area finish entering
             if (Game.ItemsFor(player) is not ItemCatalog items) return;
             var (px, py) = Program.PlayerOf(player).Position;
             int k = 0;
@@ -233,12 +232,8 @@ public sealed partial class EndlessStrandMod
         }
         catch (Exception e) { _mod.Log($"endlessstrand: currency choice drop failed: {e.GetBaseException().Message}"); }
     }
-    // Portals used to wait (90 s) for a waiting pick; off (design): a pick never blocks the next Strand.
-    const bool PickWaitEnabled = false;
-
     readonly Dictionary<string, OpenOffer> _offers = new(StringComparer.Ordinal);
     readonly HashSet<ulong> _rogueAnnounced = [];
-    readonly List<IDisposable> _rogueSubs = [];
     static uint _choiceIds = 0x7E5A0000;
 
     // Proof lines: the first time a pick changes something in a Strand instance, one log line (instance, what).
@@ -375,7 +370,7 @@ public sealed partial class EndlessStrandMod
     MapMods? WithStacks(Player player, MapMods? baseMods, int depth)
     {
         RogueRetier(player, depth);
-        var rolls = StackRolls(Name(player), depth);
+        var rolls = StackRolls(CharacterKey(player), depth);
         var picked = new List<(string Key, int Value)>();
         var r = Of(player).Rogue;
         lock (r) foreach (var (key, _) in RogueMapStats) if (Math.Round(r.Totals.GetValueOrDefault(key)) is var v && v != 0) picked.Add((key, (int)v));
@@ -396,56 +391,12 @@ public sealed partial class EndlessStrandMod
         string.Join(", ", rolls.GroupBy(j => j).Select(g => g.Count() > 1 ? $"{StackMods[g.Key].Name} x{g.Count()}" : StackMods[g.Key].Name))
         + $" (+{StackQuantity * rolls.Count}% quantity, +{StackRarity * rolls.Count}% rarity)";
 
-    // The Loop (frozen) opens Strands through MapDevice.OpenPortalsFromDevice: wrapped here so the Strand mods ride along.
-    const string OpenOrigKey = "endlessstrand.open.orig", OpenWrapKey = "endlessstrand.open.wrap";
-    Func<Player, MapDevice.MapArea, MapMods?, IReadOnlyDictionary<string, string>?, int, Task<MapDevice.OpenMap?>>? _openWrap;
-
-    void EnsureOpenWrapped()
+    // Apply only to maps opened by this mod. The device UI uses the MapOpening hook below.
+    MapMods? StrandOpeningMods(Player player, MapMods? mods, int depth)
     {
-        var cur = MapDevice.OpenPortalsFromDevice;
-        if (cur is null || (_openWrap is not null && ReferenceEquals(cur, _openWrap))) return;
-        var stale = AppDomain.CurrentDomain.GetData(OpenWrapKey);
-        var orig = stale is not null && ReferenceEquals(cur, stale)
-            ? AppDomain.CurrentDomain.GetData(OpenOrigKey) as Func<Player, MapDevice.MapArea, MapMods?, IReadOnlyDictionary<string, string>?, int, Task<MapDevice.OpenMap?>> ?? cur
-            : cur;
-        _openWrap = async (pl, area, mods, data, n) =>
-        {
-            if (area.Name != "Endless Strand") return await orig(pl, area, mods, data, n);
-            if (PickWaitEnabled) await WaitForPick(pl);   // a waiting pick first: its curses ride on the Strand it opens
-            if (!InEndless(pl) && RogueWaiting(pl) > 0 && KnownLece(pl)) { _mod.Log($"endlessstrand {Name(pl)}: pick warning banner (device)"); _ = Lece(pl, "EndlessBanner", $"{{\"text\":{J(PickWarnBanner)},\"seconds\":6}}"); }
-            return await orig(pl, area, WithPacts(pl, WithStacks(pl, mods, Of(pl).Depth + 1), Of(pl).Depth + 1), data, n);
-        };
-        AppDomain.CurrentDomain.SetData(OpenOrigKey, orig);
-        AppDomain.CurrentDomain.SetData(OpenWrapKey, _openWrap);
-        MapDevice.OpenPortalsFromDevice = _openWrap;
-        _mod.Log("endlessstrand: rogue open wrapper on");
-    }
-
-    async Task WaitForPick(Player pl)
-    {
-        var start = DateTime.UtcNow;
-        while (DateTime.UtcNow - start < TimeSpan.FromSeconds(90))
-        {
-            if (pl.Closed || pl.LeavingArea || !Game.OwnHideout(pl) || Of(pl).Rogue.Offers <= 0) return;
-            OpenOffer? o;
-            lock (_offers) _offers.TryGetValue(Name(pl), out o);
-            bool open = o is { Open: true };
-            if (!open && o is not null && o.ClosedAt > start) return;   // picked or escaped
-            if (!open && DateTime.UtcNow - start > TimeSpan.FromMilliseconds(OfferDelayMs + 4000)) return;   // the window never came
-            await Task.Delay(250);
-        }
-    }
-
-    void UnhookRogue()
-    {
-        foreach (var s in _rogueSubs) s.Dispose();
-        _rogueSubs.Clear();
-        if (_openWrap is not null && ReferenceEquals(MapDevice.OpenPortalsFromDevice, _openWrap)
-            && AppDomain.CurrentDomain.GetData(OpenOrigKey) is Func<Player, MapDevice.MapArea, MapMods?, IReadOnlyDictionary<string, string>?, int, Task<MapDevice.OpenMap?>> orig)
-        {
-            MapDevice.OpenPortalsFromDevice = orig;
-            AppDomain.CurrentDomain.SetData(OpenWrapKey, null);
-        }
+        if (!InEndless(player) && RogueWaiting(player) > 0 && KnownLece(player))
+            _ = Lece(player, "EndlessBanner", $"{{\"text\":{J(PickWarnBanner)},\"seconds\":6}}");
+        return WithPacts(player, WithStacks(player, mods, depth), depth);
     }
 
     // ---- Pick 1 of 3 ----
@@ -463,7 +414,7 @@ public sealed partial class EndlessStrandMod
             usedBoons.Add(boon.Name); usedCurses.Add(curse.Name);
             choices.Add(new RogueChoice(Interlocked.Increment(ref _choiceIds), boon, curse, size));
         }
-        if (TreeRank(Name(player), "keeneye") > 0)   // Keen Eye (Tree): a 4th jewel of a random size
+        if (TreeRank(CharacterKey(player), "keeneye") > 0)   // Keen Eye (Tree): a 4th jewel of a random size
         {
             int size = rng.Next(1, 4);
             choices.Add(new RogueChoice(Interlocked.Increment(ref _choiceIds), RogueRoll(Boons, r, size, rng, usedBoons, true), RogueRoll(Curses, r, size, rng, usedCurses, false), size));
@@ -513,7 +464,7 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
-            if (delayMs > 0) await Task.Delay(delayMs);
+            if (delayMs > 0) await Task.Delay(delayMs, _stopping);
             await OpenRogueOffer(player);
         }
         catch (Exception e) { _mod.Log($"endlessstrand: pick window failed: {e.GetBaseException().Message}"); }
@@ -529,13 +480,13 @@ public sealed partial class EndlessStrandMod
         OpenOffer o;
         lock (_offers)
         {
-            if (!_offers.TryGetValue(Name(player), out o!)) _offers[Name(player)] = o = new OpenOffer();
+            if (!_offers.TryGetValue(CharacterKey(player), out o!)) _offers[CharacterKey(player)] = o = new OpenOffer();
             if (o.Open) return "already open";
             if (o.Choices.Count == 0 && o.Pacts.Count == 0 && PactDue(player)) o.Pacts = RollPacts(player);   // Pact pick (Pacts)
             if (o.Choices.Count == 0 && o.Pacts.Count == 0)
             {
                 o.Choices = RollOffer(player);
-                o.Cur = Random.Shared.NextDouble() < CurrencyChoiceChance + TreeValue(Name(player), "charmed") / 100.0 ? RollCurrency(TierOf(player)) : null;   // Charmed (Tree)
+                o.Cur = Random.Shared.NextDouble() < CurrencyChoiceChance + TreeValue(CharacterKey(player), "charmed") / 100.0 ? RollCurrency(TierOf(player)) : null;   // Charmed (Tree)
             }
         }
         if (o.Pacts.Count > 0) return await OpenPactOffer(player, o);
@@ -574,8 +525,10 @@ public sealed partial class EndlessStrandMod
     async Task<bool> TakePick(Player player, uint itemId)
     {
         OpenOffer? o;
-        lock (_offers) _offers.TryGetValue(Name(player), out o);
+        lock (_offers) _offers.TryGetValue(CharacterKey(player), out o);
         if (o is not { Open: true }) return false;
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0 || Of(player).Rogue.Offers <= 0
+            || !Game.OwnHideout(player) && !InEndlessZone(player)) return true;
         if (o.Pacts.Count > 0) return await TakePact(player, o, itemId);
         var c = o.Choices.FirstOrDefault(x => x.Id == itemId);
         if (c is null && o.SkipId != 0 && itemId == o.SkipId)
@@ -586,7 +539,7 @@ public sealed partial class EndlessStrandMod
             lock (rs) { rs.Offers = Math.Max(0, rs.Offers - 1); leftS = rs.Offers; }
             lock (_pendingCurrency)
             {
-                if (!_pendingCurrency.TryGetValue(Name(player), out var pend)) _pendingCurrency[Name(player)] = pend = [];
+                if (!_pendingCurrency.TryGetValue(CharacterKey(player), out var pend)) _pendingCurrency[CharacterKey(player)] = pend = [];
                 pend.Add(cur);
             }
             Save();
@@ -673,7 +626,7 @@ public sealed partial class EndlessStrandMod
             // Pending steals ("Next Strand: …") no longer listed (design, Dec 8): they show as "Stolen:" once applied.
         }
         lines.AddRange(PactTrackerLines(player));
-        int stacks = StackRolls(Name(player), Of(player).Depth + 1).Count;
+        int stacks = StackRolls(CharacterKey(player), Of(player).Depth + 1).Count;
         if (stacks > 0) lines.Add(($"Strand mods: {stacks}  (+{StackQuantity * stacks}% qty, +{StackRarity * stacks}% rarity)", "m"));
         return "[" + string.Join(",", lines.Select(l => $"{{\"t\":{J(l.T)},\"c\":\"{l.C}\"}}")) + "]";
     }
@@ -698,14 +651,14 @@ public sealed partial class EndlessStrandMod
         {
             if (r.StealFrom != player.InstanceNumber) { r.Steals.Clear(); r.StealFrom = player.InstanceNumber; }
             var fresh = eligible.Where(a => r.Steals.All(s => s.Hash != a.Hash)).ToList();
-            if (r.Steals.Count >= StealMax + TreeRank(Name(player), "lodestar") || fresh.Count == 0) return false;   // Lodestar (Tree)
+            if (r.Steals.Count >= StealMax + TreeRank(CharacterKey(player), "lodestar") || fresh.Count == 0) return false;   // Lodestar (Tree)
             var a = fresh[Random.Shared.Next(fresh.Count)];
             r.Steals.Add(new ItemMod(ModSection.Explicit, a.Hash, [.. a.Values]));
             name = catalog.ByHash(a.Hash) is { } row ? (row.Name.Length > 0 ? row.Name : row.Id) : a.Hash.ToString();
         }
         Save();
         _ = PushState(player);
-        _mod.Log($"endlessstrand {Name(player)}: stole {name} from the {from} (pending, {r.Steals.Count}/{StealMax + TreeRank(Name(player), "lodestar")})");
+        _mod.Log($"endlessstrand {Name(player)}: stole {name} from the {from} (pending, {r.Steals.Count}/{StealMax + TreeRank(CharacterKey(player), "lodestar")})");
         _ = Say(player, $"Stolen: {name}. Yours for the whole next Strand (death takes it).", "Champion steal");
         return true;
     }
@@ -714,7 +667,7 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
-            await Task.Delay(1200);
+            await Task.Delay(1200, _stopping);
             if (player.Closed || player.LeavingArea || !IsStrand(player)) return;
             var r = Of(player).Rogue;
             ulong here = player.InstanceNumber;
@@ -758,7 +711,7 @@ public sealed partial class EndlessStrandMod
             n = r.Picks.Count - kept.Count + r.Steals.Count + r.Active.Count;
             r.Picks.Clear(); r.Picks.AddRange(kept); r.Steals.Clear(); r.Active.Clear(); r.StealFrom = 0; r.ActiveIn = 0;
         }
-        lock (_offers) _offers.Remove(Name(player));
+        lock (_offers) _offers.Remove(CharacterKey(player));
         RogueRecompute(r);
         Save();
         _ = PushState(player);
@@ -767,7 +720,6 @@ public sealed partial class EndlessStrandMod
 
     void HookRogue(string id)
     {
-        EnsureOpenWrapped();
 
         // The device window path (re-roll, no Strand open): the Loop set the Opening; the Strand mods are added on top.
         GameEvents.MapOpening.Add(id, request =>
@@ -776,27 +728,26 @@ public sealed partial class EndlessStrandMod
             request.Opening = o with { Mods = WithPacts(request.Player, WithStacks(request.Player, o.Mods, Of(request.Player).Depth + 1), Of(request.Player).Depth + 1) ?? o.Mods };
         });
 
-        // Picks: the window's ordinary buy messages. League rank, so these run before the Vendors module takes every 0x88.
-        foreach (ushort op in new[] { InstanceNpcs.BuyId, InstanceNpcs.CtrlBuyId, InstanceNpcs.BuyAndSocketId })
+        // Picks: the window's ordinary buy messages. Vendors passes through buys when it has no shop or reward open.
+        foreach (ushort op in new[] { InstanceNpcs.BuyId, InstanceNpcs.CtrlBuyId })
         {
             ushort code = op;
-            _rogueSubs.Add(GameEvents.Packet(code).Add(LeagueOwner, async (player, bytes) =>
+            GameEvents.Packet(code).Add(id, async (player, bytes) =>
             {
                 OpenOffer? o;
-                lock (_offers) _offers.TryGetValue(Name(player), out o);
+                lock (_offers) _offers.TryGetValue(CharacterKey(player), out o);
                 if (o is not { Open: true } || o.Card) return false;   // the card window never takes vendor buys
                 uint item = code == InstanceNpcs.BuyId ? InstanceNpcs.ReadBuy(bytes).ItemId
-                    : code == InstanceNpcs.CtrlBuyId ? InstanceNpcs.ReadCtrlBuy(bytes).ItemId
-                    : InstanceNpcs.ReadBuyAndSocket(bytes).OfferItemId;
+                    : InstanceNpcs.ReadCtrlBuy(bytes).ItemId;
                 return await TakePick(player, item);
-            }));
+            });
         }
 
         // Escape: the pick stays waiting (Lilly, next hideout entry, /rogue offer) until a new Strand is entered.
         GameEvents.RewardClosing.Add(id, async player =>
         {
             OpenOffer? o;
-            lock (_offers) _offers.TryGetValue(Name(player), out o);
+            lock (_offers) _offers.TryGetValue(CharacterKey(player), out o);
             if (o is not { Open: true }) return false;
             await CloseRogueWindow(player, o, "closed");
             _mod.Log($"endlessstrand {Name(player)}: pick window closed, the pick waits");
@@ -818,7 +769,6 @@ public sealed partial class EndlessStrandMod
             var r = Of(player).Rogue;
             if (Game.OwnHideout(player))
             {
-                EnsureOpenWrapped();
                 RogueRetier(player, Of(player).Depth + 1);
                 GrantPick(player, "hideout");
                 if (r.Offers > 0) _ = OpenOfferLater(player, OfferDelayMs);
@@ -835,7 +785,7 @@ public sealed partial class EndlessStrandMod
             bool first;
             lock (_rogueAnnounced) first = _rogueAnnounced.Add(player.InstanceNumber);
             if (!first) return;
-            List<int> stacks = InEndless(player) ? [] : StackRolls(Name(player), Of(player).Depth + 1);
+            List<int> stacks = InEndless(player) ? [] : StackRolls(CharacterKey(player), Of(player).Depth + 1);
             int picks; lock (r) picks = r.Picks.Count;
             if (picks > 0) _mod.Log($"endlessstrand {Name(player)}: rogue totals in {player.InstanceNumber}: {RogueTotalsLine(r)}");
             if (stacks.Count > 0 || picks > 0)
@@ -850,12 +800,12 @@ public sealed partial class EndlessStrandMod
             if (IsChampion(player, kill.Monster)) StealFromChampion(player, kill.Monster);
             if (!IsRunBoss(kill.Player, kill.Monster)) return;
             ulong here = player.InstanceNumber;
-            _ = Task.Run(async () => { await Task.Delay(500); if (Of(player).ClearedInstance == here) GrantPick(player, "boss kill"); });
+            _ = Task.Run(async () => { await Task.Delay(500, _stopping); if (Of(player).ClearedInstance == here) GrantPick(player, "boss kill"); });
         });
 
         GameEvents.PlayerDeath.Add(id, async ctx =>
         {
-            int keep = TreeValue(Name(ctx.Player), "stubborn");
+            int keep = TreeValue(CharacterKey(ctx.Player), "stubborn");
             int n = WipeRogue(ctx.Player, keep);
             if (keep > 0) _mod.Log($"endlessstrand {Name(ctx.Player)}: tree stubborn fate: death keeps up to {keep} largest pick(s)");
             if (n == 0) return;
@@ -980,7 +930,7 @@ public sealed partial class EndlessStrandMod
             {
                 lines = [$"Picks ({r.Picks.Count}), waiting: {r.Offers}. Totals: {RogueTotalsLine(r)}."];
                 lines.AddRange(r.Picks.Select(p => BoonBy(p.Boon) is { } b && CurseBy(p.Curse) is { } c ? $"  {b.Name} {Describe(b, p.Size, TierOf(player))} / {c.Name} {Describe(c, p.Size, TierOf(player))}" : "  ?"));
-                lines.Add($"Steals pending: {r.Steals.Count}, active: {r.Active.Count}. Next Strand mods: {StackLine(StackRolls(Name(player), Of(player).Depth + 1))}.");
+                lines.Add($"Steals pending: {r.Steals.Count}, active: {r.Active.Count}. Next Strand mods: {StackLine(StackRolls(CharacterKey(player), Of(player).Depth + 1))}.");
             }
             foreach (var l in lines) await player.Commands!.Reply(l);
         });

@@ -1,4 +1,5 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <!-- LECE client plugin for endlessstrand: endlessstrand.Client.dll beside mod.json.
        It builds only with the SDK: from the checkout in -p:NativeModsRoot=<path> (or one beside this repository), or from
        the LocalExile.Client.Sdk package in the folder -p:ClientSdkFeed=<path> (.github/scripts/build-release.ps1). Without either it
@@ -35,4 +36,8 @@
     <!-- Copy the unified dual-side mod.json alongside endlessstrand.Client.dll for the LECE ClientModLoader. -->
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup Condition="'$(_Sdk)' == ''">
+    <BuildDependsOn />
+  </PropertyGroup>
 </Project>

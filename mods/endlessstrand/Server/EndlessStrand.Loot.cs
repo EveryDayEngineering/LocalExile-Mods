@@ -92,13 +92,13 @@ public sealed partial class EndlessStrandMod
             // New heights 3, 6, 9...: a random unique from a higher tier than the zone usually drops (the server's own pool rolled
             // MilestoneUniqueLevels above the zone). The Descent uniques now only come in the starting chest.
             Item? rolled = null;
-            if (p.Depth % UniqueEvery == 0 && Random.Shared.NextDouble() < MilestoneUniqueChance + TreeValue(Name(player), "collector") / 100.0   // Collector (Tree)
+            if (p.Depth % UniqueEvery == 0 && Random.Shared.NextDouble() < MilestoneUniqueChance + TreeValue(CharacterKey(player), "collector") / 100.0   // Collector (Tree)
                 && Game.DropsFor(player).UniqueDrop(Math.Min(AreaLevel(player) + MilestoneUniqueLevels, 86), Random.Shared, out string high) is { } hd)
             { rolled = hd.Item; items.Add(("rolled", high)); }
             // Supports and later quest gems no longer drop here: they come from hideout Lilly's quest reward window (next step).
             if (items.Count == 0) return;
             Save();
-            await Task.Delay(600);
+            await Task.Delay(600, _stopping);
             var (cx, cy) = Program.PlayerOf(player).Position;
             int k = 0;
             foreach (var (kind, itemId) in items)
@@ -140,7 +140,7 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
-            await Task.Delay(800);   // let the area finish entering
+            await Task.Delay(800, _stopping);   // let the area finish entering
             // Burst away from the arrival portal (it stands where the player arrives), so loot clicks never hit it.
             var (px, py) = Program.PlayerOf(player).Position;
             var (cx, cy) = (px, py);
@@ -165,7 +165,7 @@ public sealed partial class EndlessStrandMod
                 k++;
                 (int X, int Y) at = (cx + (int)Math.Round(Math.Cos(angle) * r), cy + (int)Math.Round(Math.Sin(angle) * r));
                 if (kind == "unique" ? await DropUnique(player, item, at) : await Drop(player, item, 0, at)) dropped++;
-                await Task.Delay(60);
+                await Task.Delay(60, _stopping);
             }
             _mod.Log($"endlessstrand {Name(player)}: starting chest dropped {dropped}/{drops.Count}");
         }
@@ -246,11 +246,11 @@ public sealed partial class EndlessStrandMod
         var player = drops.Player;
         bool extra;
         lock (_bossPiled) extra = !_bossPiled.Add(player.InstanceNumber);
-        int tier = StrandTier(depth), stacks = StackRolls(Name(player), depth).Count;
+        int tier = StrandTier(depth), stacks = StackRolls(CharacterKey(player), depth).Count;
         // Undo the Strand mods' map quantity/rarity on the boss (core applies area IIQ linearly): they feed the chase instead.
         drops.Quantity /= 1 + StackQuantity * stacks / 100.0;
         drops.Rarity /= 1 + StackRarity * stacks / 100.0;
-        int qtyPct = Math.Min(BossQuantityBasePct + BossQuantityPerDepthPct * depth + TreeValue(Name(player), "tidal"), BossQuantityCapPct) + bonusPct;   // Tidal Hoard (Tree)
+        int qtyPct = Math.Min(BossQuantityBasePct + BossQuantityPerDepthPct * depth + TreeValue(CharacterKey(player), "tidal"), BossQuantityCapPct) + bonusPct;   // Tidal Hoard (Tree)
         int rarPct = Math.Min(BossRarityBasePct + BossRarityPerDepthPct * depth, BossRarityCapPct);
         if (extra) { qtyPct = qtyPct * ExtraPilePct / 100; rarPct = rarPct * ExtraPilePct / 100; }
         drops.Quantity *= 1 + qtyPct / 100.0;
@@ -264,7 +264,7 @@ public sealed partial class EndlessStrandMod
         var pool = BossCurrency.Where(c => c.Tier <= tier)
             .Select(c => (c.Item, W: c.Weight * (c.Tier > 1 ? 1 + CurrencyBetterPerTier * (tier - c.Tier) : 1))).ToList();
         var got = new List<string>();
-        int rolls = CurrencyRollsBase + tier / CurrencyRollsTierStep + TreeValue(Name(player), "prospector");   // Prospector (Tree)
+        int rolls = CurrencyRollsBase + tier / CurrencyRollsTierStep + TreeValue(CharacterKey(player), "prospector");   // Prospector (Tree)
         if (extra) rolls = Math.Max(1, rolls * ExtraPileRollsPct / 100);
         for (int i = 0, n = rolls; i < n; i++)
         {
@@ -275,11 +275,11 @@ public sealed partial class EndlessStrandMod
         int curses; var rg = Of(player).Rogue; lock (rg) curses = rg.Picks.Count;
         double juice = (StackQuantity + StackRarity) * stacks + Math.Max(0, RogueTotal(player, "rarity"))
             + Math.Max(0, RogueTotal(player, "quantity")) + JuicePerCurse * curses + PactJuice(player);   // Pacts
-        int glint = TreeValue(Name(player), "glint");   // Glint (Tree): chance and cap
+        int glint = TreeValue(CharacterKey(player), "glint");   // Glint (Tree): chance and cap
         double chance = Math.Min((ChaseBasePct + ChasePerTierPct * tier) * (1 + juice / JuiceDivisor) + glint, ChaseCapPct + glint)
             + BoostHere(player, "jackpot");   // Forge Jackpot: past the cap
         string chase = extra ? "none (extra boss)" : Random.Shared.NextDouble() * 100 < chance ? ChaseDrop(drops) : "none";
-        if (!extra && depth > 0 && depth % 10 == 0 && TreeRank(Name(player), "deepcurrent") > 0)   // Deep Current (Tree): a second chase roll
+        if (!extra && depth > 0 && depth % 10 == 0 && TreeRank(CharacterKey(player), "deepcurrent") > 0)   // Deep Current (Tree): a second chase roll
             chase += "; deep current " + (Random.Shared.NextDouble() * 100 < chance ? ChaseDrop(drops) : "none");
         _mod.Log($"endlessstrand {Name(player)}: loot curve{(extra ? " (extra boss, smaller pile)" : "")} depth {depth} T{tier} from {drops.Monster.Name}: quantity +{qtyPct}%, rarity +{rarPct}%, currency "
             + string.Join(", ", got.GroupBy(g => g).Select(g => $"{g.Key} x{g.Count()}")) + $"; chase {chance:0.#}% (juice {juice:0}) -> {chase}");

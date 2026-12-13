@@ -9,7 +9,7 @@ using GameServer.Core.Protocol.Instance;
 // earned - spent. Save: ModSaves/endlessstrand.tree.txt, `name|node:rank,...`.
 public sealed partial class EndlessStrandMod
 {
-    const bool TreeEnabled = true;
+    static readonly bool TreeEnabled = true;
     const bool TreeNodesInWindow = false;   // design, Dec 8: nodes are bought on the tracker (client v14); Navali = Retire + Respec only
     // ---- tuning
     const int TreePointsPerRank = 2, TreeCapstoneNeeds = 10, TreeWindowNodes = 8, TreeReopenMs = 350;
@@ -79,8 +79,8 @@ public sealed partial class EndlessStrandMod
             await Game.SendCharacterStats(player, PlayerStatChange.Build);
         }
         catch (Exception e) { _mod.Log($"endlessstrand: tree stats push failed: {e.GetBaseException().Message}"); }
-        await Task.Delay(1000);
-        _mod.Log($"endlessstrand {Name(player)}: tree life check ({why}): vigor +{TreeValue(Name(player), "vigor")}%, max life {before} -> {player.PlayerMaxLife}");
+        await Task.Delay(1000, _stopping);
+        _mod.Log($"endlessstrand {Name(player)}: tree life check ({why}): vigor +{TreeValue(CharacterKey(player), "vigor")}%, max life {before} -> {player.PlayerMaxLife}");
     }
 
     // ---- save
@@ -96,7 +96,7 @@ public sealed partial class EndlessStrandMod
             foreach (var kv in f[1].Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
                 var p = kv.Split(':');
-                if (p.Length == 2 && int.TryParse(p[1], out int r) && TreeNodes.Any(n => n.Id == p[0])) ranks[p[0]] = r;
+                if (p.Length == 2 && int.TryParse(p[1], out int r) && TreeNodes.FirstOrDefault(n => n.Id == p[0]) is { } node) ranks[p[0]] = Math.Clamp(r, 0, node.Max);
             }
             _tree[f[0]] = ranks;
         }
@@ -105,7 +105,7 @@ public sealed partial class EndlessStrandMod
     void SaveTree()
     {
         lock (_tree)
-            File.WriteAllLines(_treeSavePath, _tree.Select(e => $"{e.Key}|{string.Join(",", e.Value.Where(kv => kv.Value > 0).Select(kv => $"{kv.Key}:{kv.Value}"))}"));
+            WriteSnapshot(_treeSavePath, _tree.Select(e => $"{e.Key}|{string.Join(",", e.Value.Where(kv => kv.Value > 0).Select(kv => $"{kv.Key}:{kv.Value}"))}"));
     }
 
     // Rank of a node for a character (the root is owned from prestige rank 1). Used by Prestige, Loot, Rogue.
@@ -217,7 +217,7 @@ public sealed partial class EndlessStrandMod
 
         GameEvents.PlayerEntered.Add(id, async player =>
         {
-            string name = Name(player);
+            string name = CharacterKey(player);
             if (TreeRank(name, "strandborn") > 0 || TreeSpent(name) > 0) _mod.Log($"endlessstrand {name}: tree applied: {TreeApplied(name)}; points left {TreeLeft(name)}; max life {player.PlayerMaxLife}");
             // Steady Footing: the Loop takes LostCost Depth when an uncleared Strand ran out of portals (on hideout entry).
             int steady = TreeValue(name, "steady");
@@ -233,7 +233,7 @@ public sealed partial class EndlessStrandMod
         // +25% there left max life at 62, Dec 8).
         GameEvents.PoolSources.Add(id, (player, sources, attributes) =>
         {
-            int life = TreeValue(Name(player), "vigor");
+            int life = TreeValue(CharacterKey(player), "vigor");
             if (life == 0) return;
             uint s = Stat.Of("maximum_life_+%");
             int had = sources.GetValueOrDefault(s);
@@ -244,7 +244,7 @@ public sealed partial class EndlessStrandMod
 
         GameEvents.Experience.Add(id, gain =>
         {
-            string name = Name(gain.Player);
+            string name = CharacterKey(gain.Player);
             int xp = TreeValue(name, "strandborn") + TreeValue(name, "wisdom");
             if (xp == 0) return;
             uint before = gain.Experience;
@@ -253,28 +253,27 @@ public sealed partial class EndlessStrandMod
                 _mod.Log($"endlessstrand {name}: tree xp in {gain.Player.InstanceNumber}: +{xp}%, {before} -> {gain.Experience}");
         });
 
-        foreach (ushort op in new[] { InstanceNpcs.BuyId, InstanceNpcs.CtrlBuyId, InstanceNpcs.BuyAndSocketId })
+        foreach (ushort op in new[] { InstanceNpcs.BuyId, InstanceNpcs.CtrlBuyId })
         {
             ushort code = op;
-            _rogueSubs.Add(GameEvents.Packet(code).Add(LeagueOwner, async (player, bytes) =>
+            GameEvents.Packet(code).Add(id, async (player, bytes) =>
             {
                 TreeOffer? o;
-                lock (_treeOffers) _treeOffers.TryGetValue(Name(player), out o);
+                lock (_treeOffers) _treeOffers.TryGetValue(CharacterKey(player), out o);
                 if (o is not { Open: true }) return false;
                 uint item = code == InstanceNpcs.BuyId ? InstanceNpcs.ReadBuy(bytes).ItemId
-                    : code == InstanceNpcs.CtrlBuyId ? InstanceNpcs.ReadCtrlBuy(bytes).ItemId
-                    : InstanceNpcs.ReadBuyAndSocket(bytes).OfferItemId;
+                    : InstanceNpcs.ReadCtrlBuy(bytes).ItemId;
                 if (!o.Items.TryGetValue(item, out string? what)) return false;
                 try { await TreeClick(player, o, what); }
                 catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: tree click failed: {e.GetBaseException().Message}"); }
                 return true;
-            }));
+            });
         }
 
         GameEvents.RewardClosing.Add(id, async player =>
         {
             TreeOffer? o;
-            lock (_treeOffers) _treeOffers.TryGetValue(Name(player), out o);
+            lock (_treeOffers) _treeOffers.TryGetValue(CharacterKey(player), out o);
             if (o is not { Open: true }) return false;
             await CloseTreeWindow(player, o, "closed");
             return true;
@@ -283,12 +282,12 @@ public sealed partial class EndlessStrandMod
 
     async Task SteadyFooting(Player player, Run run, int before, int steady)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         try
         {
             for (int i = 0; i < 60; i++)   // the Loop's check runs in the same entry; wait for it (up to 15 s)
             {
-                await Task.Delay(250);
+                await Task.Delay(250, _stopping);
                 if (player.Closed) return;
                 bool gone;
                 lock (_runs) gone = !_runs.TryGetValue(name, out var now) || !ReferenceEquals(now, run);
@@ -311,7 +310,7 @@ public sealed partial class EndlessStrandMod
     // ---- Navali's window (called from PrestigeTalk when no retirement is waiting for its second talk)
     async Task TreeTalk(Player player, PrestigeRec rec)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         string? why = PrestigeEligible(player, rec);
         int need = PrestigeLevelFor(rec.Rank + 1);
         _mod.Log($"endlessstrand {name}: prestige talk: rank {rec.Rank}, next at level {need} (level {player.Pools.Level}), {(why is null ? "eligible" : "not eligible")}, tree points left {TreeLeft(name)}");
@@ -325,7 +324,7 @@ public sealed partial class EndlessStrandMod
     // False when there is nothing to click (no buyable node, nothing to refund, not eligible to retire).
     async Task<bool> OpenTreeWindow(Player player, PrestigeRec rec)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         if (player.NpcRewardOffer is not null) return false;
         lock (_offers) if (_offers.TryGetValue(name, out var ro) && ro.Open) return false;
         if (Game.ItemsFor(player) is not ItemCatalog items) return false;
@@ -391,7 +390,7 @@ public sealed partial class EndlessStrandMod
 
     async Task TreeClick(Player player, TreeOffer o, string what)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         var rec = PrestigeRecOf(name);
         await CloseTreeWindow(player, o, what);
         if (what == RetirePick)
@@ -415,7 +414,7 @@ public sealed partial class EndlessStrandMod
         }
         else await TreeBuy(player, what, "window");
         // Reopen while something is left to click.
-        await Task.Delay(TreeReopenMs);
+        await Task.Delay(TreeReopenMs, _stopping);
         if (player.Closed || player.LeavingArea || !Game.OwnHideout(player)) return;
         await OpenTreeWindow(player, rec);
     }
@@ -424,7 +423,7 @@ public sealed partial class EndlessStrandMod
     readonly object _treeBuyLock = new();
     async Task<bool> TreeBuy(Player player, string id, string from)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         var n = TreeNodes.FirstOrDefault(x => x.Id == id);
         if (n is null) { _mod.Log($"endlessstrand {name}: tree buy '{id}' from {from}: unknown node"); return false; }
         string? why;
@@ -494,7 +493,7 @@ public sealed partial class EndlessStrandMod
     // /strand tree [points n | reset] (dev: points are memory only, never saved)
     async Task TreeDev(Player player, string[] args)
     {
-        string name = Name(player);
+        string name = CharacterKey(player);
         if (args is ["points", var v, ..] && int.TryParse(v, out int pts))
         {
             lock (_treeDevPoints) _treeDevPoints[name] = Math.Max(0, pts);

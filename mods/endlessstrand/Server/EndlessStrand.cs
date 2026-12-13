@@ -2,7 +2,7 @@ using GameServer.Modding;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 
-// Endless Strand: one script mod over the Strand map, split by feature (partial class). This file: shared state, saves, Load/Dispose, helpers.
+// Endless Strand: one project mod over the Strand map, split by feature (partial class). This file: shared state, saves, Load/Dispose, helpers.
 // Files: Loop (FROZEN), Loot, Milestones, Champions, BossStrands (on hold), Lece, State (reload keeps the open run), Dev (/strand).
 public sealed partial class EndlessStrandMod : IMod, IDisposable
 {
@@ -18,6 +18,7 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
 
     static readonly int[] RecordLevels = [70, 90, 100];
 
+    CancellationToken _stopping;
     readonly List<IDisposable> _overlays = [];
 
     IModContext _mod = null!;
@@ -28,6 +29,7 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
 
     public void Load(IModContext context)
     {
+        _stopping = context.Lifetime.Stopping;
         _mod = context;
         string dir = SaveDir();
         _savePath = Path.Combine(dir, "endlessstrand.txt");
@@ -50,8 +52,8 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
 
     }
 
-    // Beta (Dec 11): dev and test commands are off for players. true = every command works again.
-    const bool DevCommands = false;
+    // A developer build still accepts privileged commands only from the local machine.
+    static readonly bool DevCommands = false;
 
     // What players may type after each command; anything else (and /bossrare, /exile, /gearcheck) is dev only.
     static readonly Dictionary<string, string[]> PlayerArgs = new()
@@ -64,9 +66,10 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
 
     async Task<bool> DevOnly(Player player, string command, string[] args)
     {
-        if (DevCommands) return false;
-        string used = string.Join(' ', args.Select(a => a.ToLowerInvariant())).Trim();
-        if (PlayerArgs.TryGetValue(command, out var allowed) && allowed.Contains(used)) return false;
+        if (DevCommands && System.Net.IPEndPoint.TryParse(player.Connection.Remote, out var peer)
+            && System.Net.IPAddress.IsLoopback(peer.Address)) return false;
+        string used = string.Join(' ', args.Select(a => a.ToLowerInvariant()));
+        if (args.All(a => a.Length > 0 && !a.Any(char.IsWhiteSpace)) && PlayerArgs.TryGetValue(command, out var allowed) && allowed.Contains(used)) return false;
         _mod.Log($"endlessstrand {Name(player)}: dev command refused: /{command} {used}");
         await Say(player, $"/{command} {used}".Trim() + " is a dev command (off in this build).");
         return true;
@@ -85,12 +88,27 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
                 string to = Path.Combine(dir, Path.GetFileName(f));
                 if (File.Exists(to)) continue;
                 File.Copy(f, to);
-                _mod.Log($"endlessstrand: save moved {Path.GetFileName(f)} to data/mods/endlessstrand/");
+                _mod.Log($"endlessstrand: save copied {Path.GetFileName(f)} to data/mods/endlessstrand/");
             }
         return dir;
     }
 
-    static string Name(Player player) => player.Character.Name ?? "?";
+    static string Name(Player player) => player.Character.Name ?? throw new InvalidOperationException("Missing character name");
+
+    // A name can be reused after deletion. Never attach unverified name-only progress to a new character.
+    static string CharacterKey(Player player) => player.Character.Id is Guid id && id != Guid.Empty
+        ? $"{Name(player)}#{id:N}" : throw new InvalidOperationException("Missing character identity");
+
+    static void WriteSnapshot(string path, IEnumerable<string> lines)
+    {
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllLines(temp, lines);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { File.Delete(temp); }
+    }
 
     static string Span(long seconds) => $"{seconds / 3600}h {seconds % 3600 / 60:00}m";
 
@@ -106,7 +124,6 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
     public void Dispose()
     {
         SaveState();   // before the reload wipes memory
-        UnhookRogue();
         foreach (var o in _overlays) o.Dispose();
         _overlays.Clear();
     }
@@ -128,10 +145,10 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
     Progress Of(Player player)
     {
         if (EndlessProgress(player) is { } run) return run;   // an Endless run: its own Depth, picks and clears (Zones)
-        lock (_saves) return _saves.TryGetValue(Name(player), out var p) ? p : _saves[Name(player)] = new Progress();
+        lock (_saves) return _saves.TryGetValue(CharacterKey(player), out var p) ? p : _saves[CharacterKey(player)] = new Progress();
     }
 
-    // ModSaves/endlessstrand.txt: name|depth|best|kit|uniques owned|supports given|started ticks|seconds to 70,90,100|act bosses beaten
+    // endlessstrand.txt: character key|depth|best|kit|uniques owned|supports given|started ticks|seconds to 70,90,100|act bosses beaten
     void LoadSaves()
     {
         if (!File.Exists(_savePath)) return;
@@ -153,6 +170,6 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
     void Save()
     {
         lock (_saves)
-            File.WriteAllLines(_savePath, _saves.Select(e => $"{e.Key}|{e.Value.Depth}|{e.Value.Best}|{(e.Value.Kit ? 1 : 0)}|{string.Join(",", e.Value.Uniques)}|{string.Join(",", e.Value.Supports)}|{e.Value.Started}|{string.Join(",", e.Value.LevelSeconds)}|{string.Join(",", e.Value.Acts.Order())}|{RogueSave(e.Value.Rogue)}"));
+            WriteSnapshot(_savePath, _saves.Select(e => $"{e.Key}|{e.Value.Depth}|{e.Value.Best}|{(e.Value.Kit ? 1 : 0)}|{string.Join(",", e.Value.Uniques)}|{string.Join(",", e.Value.Supports)}|{e.Value.Started}|{string.Join(",", e.Value.LevelSeconds)}|{string.Join(",", e.Value.Acts.Order())}|{RogueSave(e.Value.Rogue)}"));
     }
 }

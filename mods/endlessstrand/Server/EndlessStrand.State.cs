@@ -2,7 +2,7 @@ using GameServer.Modding;
 using GameServer.Core;
 
 // Endless Strand: run state kept over a mod reload (saving any of these files reloads the mod and wipes its memory).
-// Dispose writes ModSaves/endlessstrand.state.txt stamped with the Gateway's process id and start time; Load restores it only in
+// Dispose writes data/mods/endlessstrand/endlessstrand.state.txt stamped with the Gateway's process id and start time; Load restores it only in
 // the same process, so a restart still drops the open run (no penalty) and old instance numbers never match new instances.
 public sealed partial class EndlessStrandMod
 {
@@ -38,7 +38,7 @@ public sealed partial class EndlessStrandMod
             lock (_actChested) foreach (var i in _actChested) lines.Add($"chested|{i}");
             lock (_champs) foreach (var (i, c) in _champs) lock (c.Ids) lines.Add($"champs|{i}|{string.Join(";", c.Ids)}|{string.Join(";", c.Varieties)}");
             EndlessStateLines(lines);   // Endless run (Zones)
-            File.WriteAllLines(StatePath, lines);
+            WriteSnapshot(StatePath, lines);
             _mod.Log($"endlessstrand: state kept for reload ({lines.Count - 1} lines)");
         }
         catch (Exception e) { _mod.Log($"endlessstrand: state not kept: {e.GetBaseException().Message}"); }

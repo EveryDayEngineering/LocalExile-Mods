@@ -67,13 +67,13 @@ public sealed partial class EndlessStrandMod
         if (!BossStrandsEnabled || InEndless(player)) return null;
         var p = Of(player);
         int next = p.Depth + 1;
-        bool skipped(ActBoss b) { lock (_skip) return b.Skippable && _skip.GetValueOrDefault(Name(player)) == next; }
+        bool skipped(ActBoss b) { lock (_skip) return b.Skippable && _skip.GetValueOrDefault(CharacterKey(player)) == next; }
         if (ActBosses.FirstOrDefault(b => zoneLevel >= b.Level && !p.Acts.Contains(b.Act)) is { } ladder) return skipped(ladder) ? null : ladder;
         if (zoneLevel < RepeatFromLevel || next % RepeatEvery != 0) return null;
         var pool = ActBosses.Where(b => b.Endgame && b.Level <= zoneLevel).ToArray();
         if (pool.Length == 0) return null;
         uint h = 2166136261;
-        foreach (char ch in Name(player) + "|" + next) h = (h ^ ch) * 16777619;
+        foreach (char ch in CharacterKey(player) + "|" + next) h = (h ^ ch) * 16777619;
         var pick = pool[h % (uint)pool.Length];
         return skipped(pick) ? null : pick;
     }
@@ -81,7 +81,7 @@ public sealed partial class EndlessStrandMod
     ActBoss? BossStrandHere(Player player)
     {
         if (!IsStrand(player) || InEndless(player)) return null;
-        lock (_here) if (_here.TryGetValue(Name(player), out var cached)) return cached;
+        lock (_here) if (_here.TryGetValue(CharacterKey(player), out var cached)) return cached;
         return Game.MapRunOf(player) is { Area.Level: > 0 } m ? BossStrandOf(player, m.Area.Level) : null;
     }
 }

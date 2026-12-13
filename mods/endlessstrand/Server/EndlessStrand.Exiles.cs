@@ -136,7 +136,7 @@ public sealed partial class EndlessStrandMod
         var shared = ExileRecent;
         lock (shared)
         {
-            if (!shared.TryGetValue(Name(player), out var recent)) shared[Name(player)] = recent = [];
+            if (!shared.TryGetValue(CharacterKey(player), out var recent)) shared[CharacterKey(player)] = recent = [];
             var fresh = ExileFresh(can.Select(r => r.Variety.Id).ToList(), recent, ExileNoRepeat);
             string id = fresh[Random.Shared.Next(fresh.Count)];
             recent.Add(id);
@@ -197,7 +197,7 @@ public sealed partial class EndlessStrandMod
         {
             if (player.Closed || player.LeavingArea || player.InstanceNumber != here) { lock (ids) ids.Remove(here); return 0; }
             foreach (var spot in player.LaterFormPoints.Values.ToArray()) { at = spot; break; }
-            if (at is null) await Task.Delay(250);
+            if (at is null) await Task.Delay(250, _stopping);
         }
         string where = "boss spot";
         // A plain "mapboss" point (the Strand's fort) isn't kept in LaterFormPoints: read it from the level's rooms.

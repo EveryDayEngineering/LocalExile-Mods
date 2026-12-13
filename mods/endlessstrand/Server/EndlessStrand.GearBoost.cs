@@ -40,7 +40,7 @@ public sealed partial class EndlessStrandMod
 
     // Strand loot roll (design, Dec 10, TEST): each Strand rolls its own item quantity and rarity, so maps feel different.
     // Range per Depth: 3-4% each (Depth 100: 300-400%). Seeded by character + Depth (re-entry shows the same). Normal Strands only.
-    const bool StrandLootRollEnabled = false;   // Dec 10: off (design: loot % should come from picks, not Depth)
+    static readonly bool StrandLootRollEnabled = false;   // Dec 10: off (design: loot % should come from picks, not Depth)
     const int StrandLootLoPerDepth = 3, StrandLootHiPerDepth = 4, StrandLootDepthCap = 100;
 
     void StrandLootRoll(Player player, int depth, Dictionary<uint, int> stats)
@@ -48,7 +48,7 @@ public sealed partial class EndlessStrandMod
         if (!StrandLootRollEnabled) return;
         int d = Math.Clamp(depth, 1, StrandLootDepthCap), lo = d * StrandLootLoPerDepth, hi = d * StrandLootHiPerDepth;
         int seed;
-        unchecked { seed = (int)2166136261; foreach (char c in Name(player)) seed = (seed ^ c) * 16777619; seed = (seed ^ depth) * 16777619; }
+        unchecked { seed = (int)2166136261; foreach (char c in CharacterKey(player)) seed = (seed ^ c) * 16777619; seed = (seed ^ depth) * 16777619; }
         var rng = new Random(seed);
         int q = lo + rng.Next(hi - lo + 1), r = lo + rng.Next(hi - lo + 1);
         stats[Stat.MapItemDropQuantityPlusPct] = stats.GetValueOrDefault(Stat.MapItemDropQuantityPlusPct) + q;

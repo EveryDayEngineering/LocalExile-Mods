@@ -2,8 +2,7 @@ using GameServer.Modding;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 
-// Endless Strand: the loop. FROZEN: works (Dec 7). Portals, Strand entry, clear (boss kill, Depth +1, exit portal), re-roll, lost run,
-// auto-open, act monsters by level. Change only to fix a bug in it.
+// Portals, Strand entry, boss clears, rerolls and campaign monsters by level.
 public sealed partial class EndlessStrandMod
 {
     static readonly string[] StrandBosses = ["MapBanditLeaderKraityn", "MapBanditBossHeavyStrike"];
@@ -44,7 +43,7 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
-            await Task.Delay(1200);   // after the boss chest
+            await Task.Delay(1200, _stopping);   // after the boss chest
             if (player.Closed || player.LeavingArea || !IsStrand(player)) return;
             var (px, py) = Program.PlayerOf(player).Position;
             (int X, int Y) at = (px + 25, py);   // 25 cells: outside the plugin pop-up's portal guard (~16)
@@ -61,12 +60,12 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
-            await Task.Delay(700);   // the hideout's device is created on entry
+            await Task.Delay(700, _stopping);   // the hideout's device is created on entry
             bool go;
-            lock (_goNext) go = _goNext.Remove(Name(player));
+            lock (_goNext) go = _goNext.Remove(CharacterKey(player));
             if (player.Closed || player.LeavingArea || !Game.OwnHideout(player)) return;
             Run? current;
-            lock (_runs) current = _runs.GetValueOrDefault(Name(player));
+            lock (_runs) current = _runs.GetValueOrDefault(CharacterKey(player));
             if (current is { Cleared: false }) return;   // its portals still stand
             // Dec 7: a cleared Strand keeps its portals (loot to stash); the next one opens on request: the tracker's Next Strand
             // button, Activate on the device, /strand next ("Portal to next" from the map still goes straight in).
@@ -78,9 +77,9 @@ public sealed partial class EndlessStrandMod
             }
             if (StrandArea(player, StrandMap) is not { } area || MapDevice.OpenPortalsFromDevice is not { } open) return;
             var p = Of(player);
-            var map = await open(player, area, StrandMods(area.Level), new Dictionary<string, string> { ["endlessstrand.depth"] = (p.Depth + 1).ToString() }, MapDevice.PortalCount);
+            var map = await open(player, area, StrandOpeningMods(player, StrandMods(area.Level), p.Depth + 1), new Dictionary<string, string> { ["endlessstrand.depth"] = (p.Depth + 1).ToString() }, MapDevice.PortalCount);
             if (map is null) { _mod.Log($"endlessstrand {Name(player)}: auto-open refused (no device here?)"); return; }
-            lock (_runs) _runs[Name(player)] = new Run { Boss = BossStrandOf(player, area.Level) };
+            lock (_runs) _runs[CharacterKey(player)] = new Run { Boss = BossStrandOf(player, area.Level) };
             _mod.Log($"endlessstrand {Name(player)}: auto-opened Strand depth {p.Depth + 1} level {area.Level}");
             _ = PushState(player);
             if (go) await EnterMap(player, map);
@@ -104,7 +103,7 @@ public sealed partial class EndlessStrandMod
         {
             if (p.ClearedInstance == player.InstanceNumber) return;
             p.ClearedInstance = player.InstanceNumber;
-            if (_runs.GetValueOrDefault(Name(player)) is { } run) run.Cleared = true;
+            if (_runs.GetValueOrDefault(CharacterKey(player)) is { } run) run.Cleared = true;
         }
         int oldBest = p.Best;
         p.Depth++;
@@ -182,7 +181,7 @@ public sealed partial class EndlessStrandMod
         {
             int level = AreaLevel(player);
             if (ExileZone(player) || level >= BossFullLevel || BossStrandHere(player) is not null) return;   // the real boss room is the finish
-            await Task.Delay(1500);
+            await Task.Delay(1500, _stopping);
             double fraction = BossNearFraction + (1 - BossNearFraction) * Math.Clamp((level - 1) / (double)(BossFullLevel - 1), 0, 1);
             if (RouteSpots(player, fraction) is not { } route) { _mod.Log("endlessstrand: no walkable route, boss stays at the end"); return; }
             var (w, far, target, spots) = route;
@@ -201,9 +200,9 @@ public sealed partial class EndlessStrandMod
     async Task CheckLost(Player player)
     {
         Run? run;
-        lock (_runs) run = _runs.GetValueOrDefault(Name(player));
+        lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
         if (run is not { Cleared: false } || run.Entries < MapDevice.PortalCount) return;
-        lock (_runs) _runs.Remove(Name(player));
+        lock (_runs) _runs.Remove(CharacterKey(player));
         var p = Of(player);
         p.Depth = Math.Max(0, p.Depth - LostCost);
         Save();
@@ -248,29 +247,29 @@ public sealed partial class EndlessStrandMod
         // One re-roll at a time, at most one per RerollCooldown: repeated clicks are dropped, not queued (each costs a Depth).
         lock (_lastReroll)
         {
-            if (_lastReroll.TryGetValue(Name(player), out var last) && DateTime.UtcNow - last < RerollCooldown)
+            if (_lastReroll.TryGetValue(CharacterKey(player), out var last) && DateTime.UtcNow - last < RerollCooldown)
             {
                 _mod.Log($"endlessstrand {Name(player)}: re-roll ignored ({(DateTime.UtcNow - last).TotalSeconds:0.0} s after the last)");
                 return;
             }
-            _lastReroll[Name(player)] = DateTime.UtcNow;
+            _lastReroll[CharacterKey(player)] = DateTime.UtcNow;
         }
         Run? open;
-        lock (_runs) open = _runs.GetValueOrDefault(Name(player));
+        lock (_runs) open = _runs.GetValueOrDefault(CharacterKey(player));
         if (open is { Cleared: false })
         {
             var pr = Of(player);
             pr.Depth = Math.Max(0, pr.Depth - RerollCost);
             if (open.Boss is { Skippable: true } sk)
             {
-                lock (_skip) _skip[Name(player)] = pr.Depth + 1;
+                lock (_skip) _skip[CharacterKey(player)] = pr.Depth + 1;
                 _mod.Log($"endlessstrand {Name(player)}: re-roll skips {sk.Title} for Depth {pr.Depth + 1}");
             }
             Save();
             _mod.Log($"endlessstrand {Name(player)}: re-roll, depth now {pr.Depth}");
             await Say(player, $"Strand re-rolled: Depth -{RerollCost} (now {pr.Depth}).", "Re-roll", "Warning");
         }
-        lock (_runs) _runs.Remove(Name(player));
+        lock (_runs) _runs.Remove(CharacterKey(player));
         await AutoOpen(player);
     }
 
@@ -278,9 +277,9 @@ public sealed partial class EndlessStrandMod
     async Task OpenNext(Player player)
     {
         Run? run;
-        lock (_runs) run = _runs.GetValueOrDefault(Name(player));
+        lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
         if (run is { Cleared: false }) { await Say(player, "Endless Strand: this Strand is still open (re-roll it for 1 Depth)."); return; }
-        lock (_runs) _runs.Remove(Name(player));
+        lock (_runs) _runs.Remove(CharacterKey(player));
         _mod.Log($"endlessstrand {Name(player)}: next Strand requested");
         await AutoOpen(player);
     }
@@ -289,9 +288,9 @@ public sealed partial class EndlessStrandMod
     async Task PortalNext(Player player)
     {
         Run? run;
-        lock (_runs) run = _runs.GetValueOrDefault(Name(player));
+        lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
         if (!IsStrand(player) || !ClearedHere(player, run)) { await Say(player, "Endless Strand: clear the Strand first."); return; }
-        lock (_goNext) _goNext.Add(Name(player));
+        lock (_goNext) _goNext.Add(CharacterKey(player));
         _mod.Log($"endlessstrand {Name(player)}: portal to next");
         await Game.WarpToHideout(player, "Endless Strand: next Strand");
     }
@@ -300,7 +299,7 @@ public sealed partial class EndlessStrandMod
     async Task PortalHome(Player player)
     {
         Run? run;
-        lock (_runs) run = _runs.GetValueOrDefault(Name(player));
+        lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
         if (!IsStrand(player) || !ClearedHere(player, run)) { await Say(player, "Endless Strand: clear the Strand first."); return; }
         _mod.Log($"endlessstrand {Name(player)}: portal home");
         await Game.WarpToHideout(player, "Endless Strand: home");
@@ -308,7 +307,7 @@ public sealed partial class EndlessStrandMod
 
     async Task EnterMap(Player player, MapDevice.OpenMap map)
     {
-        await Task.Delay(400);
+        await Task.Delay(400, _stopping);
         if (player.Closed || player.LeavingArea || map.Left.Count == 0) return;
         string who = map.Owner is { Length: > 0 } o ? o : Name(player);
         if (MapDevice.TakePortal(who, map.Left[0], map.Run) is not var (taken, left)) { _mod.Log($"endlessstrand {Name(player)}: next portal not taken"); return; }
@@ -355,7 +354,7 @@ public sealed partial class EndlessStrandMod
                 if (InEndless(player)) return;   // Endless mode runs its own zones (Zones), Dec 9 okay
                 var p = Of(player);
                 Run? run;
-                lock (_runs) run = _runs.GetValueOrDefault(Name(player));
+                lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
                 if (run is { Cleared: false }) run.Entries++;
                 string left = run is { Cleared: false } ? $" Portals left: {MapDevice.PortalCount - run.Entries}." : "";
                 string bossLine = BossStrandHere(player) is { } bs ? $" BOSS STRAND: {bs.Title} waits in the fort at the end." : ChampionHere(player) is not null ? " CHAMPION STRAND" : "";
@@ -389,7 +388,7 @@ public sealed partial class EndlessStrandMod
             if (StrandArea(player, StrandMap) is not { } area) return;
             var p = Of(player);
             Run? current;
-            lock (_runs) current = _runs.GetValueOrDefault(Name(player));
+            lock (_runs) current = _runs.GetValueOrDefault(CharacterKey(player));
             if (current is { Cleared: false })
             {
                 if (DateTime.UtcNow > current.ConfirmUntil)
@@ -404,7 +403,7 @@ public sealed partial class EndlessStrandMod
                 _mod.Log($"endlessstrand {Name(player)}: re-rolled, depth now {p.Depth}");
             }
             area = StrandArea(player, StrandMap)!;
-            lock (_runs) _runs[Name(player)] = new Run();
+            lock (_runs) _runs[CharacterKey(player)] = new Run();
             request.Opening = new MapDevice.Opening(area, StrandMods(area.Level)) { ContentData = new Dictionary<string, string> { ["endlessstrand.depth"] = (p.Depth + 1).ToString() } };
             request.ConsumeSlots = [];
             request.Reason = "";
@@ -428,7 +427,7 @@ public sealed partial class EndlessStrandMod
             if (BossStrandHere(player) is { } act)
             {
                 if (!InFamily(act, kill.Monster.VarietyId)) return;
-                await Task.Delay(ActCheckMs);
+                await Task.Delay(ActCheckMs, _stopping);
                 if (player.Closed || p.ClearedInstance == player.InstanceNumber) return;
                 List<string> alive;
                 lock (player.Area.Monsters) alive = Game.InstanceMonsters(player).Where(m => !m.Dead && m.Life > 0 && m.Variety is { } v && InFamily(act, v.Id)).Select(m => m.Variety!.Id.Split('/')[^1]).ToList();
@@ -450,7 +449,7 @@ public sealed partial class EndlessStrandMod
             string boss = drops.Monster.Name;
             _ = Task.Run(async () =>
             {
-                await Task.Delay(1500);
+                await Task.Delay(1500, _stopping);
                 var p = Of(player);
                 if (player.Closed || player.InstanceNumber != here || p.ClearedInstance == here || !IsStrand(player)) return;
                 _mod.Log($"endlessstrand {Name(player)}: boss {boss} died without a kill event: cleared from its drops");
@@ -471,9 +470,9 @@ public sealed partial class EndlessStrandMod
             if (area.AreaId != StrandMap || !IsStrand(player)) return area;
             int level = Game.MapRunOf(player)?.Area.Level ?? 0;
             var picked = BossStrandOf(player, level);
-            lock (_here) _here[Name(player)] = picked;
+            lock (_here) _here[CharacterKey(player)] = picked;
             var champion = ChampionOf(player, level);
-            lock (_champHere) _champHere[Name(player)] = champion;
+            lock (_champHere) _champHere[CharacterKey(player)] = champion;
             if (champion is not null)
                 _mod.Log($"endlessstrand {Name(player)}: Champion Strand at level {level} ({(champion.Act > 0 ? $"act {champion.Act} ladder" : "repeat")})");
             if (picked is { } boss)
