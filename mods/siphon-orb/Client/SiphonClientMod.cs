@@ -353,8 +353,8 @@ public sealed class SiphonClientMod : IClientMod
         {
             _uiCreationFailed = false;
             CloseSessionLocally();
-            // Old InGameUI root was replaced or torn down; drop the cached window handle cleanly.
-            ReleaseWindow(closeNative: args.NewHud != nint.Zero);
+            // Old InGameUI was freed together with embedded windows; avoid closing into freed native memory.
+            ReleaseWindow(closeNative: args.OldHud == nint.Zero);
         });
     }
 
@@ -540,7 +540,11 @@ public sealed class SiphonClientMod : IClientMod
         IUiWindow loaded;
         try
         {
-            loaded = _context.Game.Ui.Load(SiphonProtocol.PickerUiPath, SiphonProtocol.PickerWindowId);
+            // Mount onto the live InGameUI panel so area transitions never hit a stale captured UI root.
+            if (_context.Game.Screens.GetPanelControl(GamePanel.Hud) is { Visible: true, NativeHandle: not 0 } hud)
+                loaded = _context.Game.Ui.CreateWindowInto(hud, SiphonProtocol.PickerUiPath, SiphonProtocol.PickerWindowId);
+            else
+                loaded = _context.Game.Ui.Load(SiphonProtocol.PickerUiPath, SiphonProtocol.PickerWindowId);
         }
         catch
         {
