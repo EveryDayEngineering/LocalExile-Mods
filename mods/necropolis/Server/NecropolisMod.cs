@@ -20,6 +20,9 @@ public sealed class NecropolisMod : IMod, IDisposable
         string id = mod.Manifest.Id;
         _settings = NecropolisSettings.Clamp(mod.Settings<NecropolisSettings>());
 
+        if (!Item.Supported.Contains(Item.NecropolisCorpseContentKey))
+            mod.Log($"[warn] Host Item.Supported does not include '{Item.NecropolisCorpseContentKey}'; Filled Coffin drops will be skipped.");
+
         var catalog = NecropolisCatalog.Load(msg => mod.Log(msg));
 
         if (_settings.debugLogging)
@@ -113,7 +116,7 @@ public sealed class NecropolisMod : IMod, IDisposable
             return;
 
         var itemsCatalog = global::Game.ItemsFor(roll.Player);
-        if (NecropolisCoffin.ResolveBaseType(itemsCatalog) is null)
+        if (NecropolisCoffin.ResolveBaseType(itemsCatalog) is not { Supported: true })
             return;
 
         ushort varietyHash16 = catalog.ResolveMonsterHash16(roll.Monster.VarietyId);

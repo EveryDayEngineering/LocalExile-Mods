@@ -26,13 +26,13 @@ public static class NecropolisCoffin
     public const uint FilledCoffinTypeHash = 2677579197u;
     public const int FilledCoffinBaseRow = 54;
 
-    public const string KeyCorpseLevel = "necropolis.corpse_level";
+    public const string KeyCorpseLevel = Item.NecropolisCorpseLevelKey;
     public const string KeyCorpseType = "necropolis.corpse_type";
     public const string KeyCorpseTypeRow = "necropolis.corpse_type_row";
     public const string KeyMonsterVariety = "necropolis.monster_variety";
-    public const string KeyMonsterVarietyHash16 = "necropolis.monster_variety_hash16";
-    public const string KeyCraftingModRow = "necropolis.crafting_mod_row";
-    public const string KeyCraftingModKey = "necropolis.crafting_mod_key";
+    public const string KeyMonsterVarietyHash16 = Item.NecropolisMonsterVarietyHash16Key;
+    public const string KeyCraftingModRow = Item.NecropolisCraftingModRowKey;
+    public const string KeyCraftingModKey = Item.NecropolisCraftingModKey;
     public const string KeyCraftingModId = "necropolis.crafting_mod_id";
     public const string KeyCraftingStats = "necropolis.crafting_stats";
 
