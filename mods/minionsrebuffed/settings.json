@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "settings": {
+    "enabled": {
+      "type": "bool",
+      "default": true,
+      "label": "Minions Rebuffed on",
+      "applies": "now"
+    },
+    "spectres": {
+      "type": "group",
+      "label": "Spectres",
+      "description": "Changes apply on reload. The game refreshes existing spectres when it recalculates their stats.",
+      "settings": {
+        "oldLevel": {
+          "type": "bool",
+          "default": true,
+          "label": "Spectre level as before 3.19",
+          "description": "Approximate the old level curve. Gem level 20 raises level 76 spectres and gem level 25 raises level 83 spectres.",
+          "applies": "now"
+        },
+        "extraLevels": {
+          "type": "integer",
+          "default": 0,
+          "min": -20,
+          "max": 30,
+          "label": "Extra spectre levels",
+          "description": "Added after choosing the level curve and before applying the level cap.",
+          "applies": "now"
+        },
+        "maxLevel": {
+          "type": "integer",
+          "default": 100,
+          "min": 1,
+          "max": 100,
+          "label": "Highest spectre level",
+          "applies": "now"
+        },
+        "moreDamage": {
+          "type": "integer",
+          "default": 0,
+          "min": -90,
+          "max": 1000,
+          "unit": "%",
+          "label": "Spectres deal more damage",
+          "description": "A \"more\" multiplier on top of everything else.",
+          "applies": "now"
+        },
+        "moreLife": {
+          "type": "integer",
+          "default": 0,
+          "min": -90,
+          "max": 1000,
+          "unit": "%",
+          "label": "Spectres have more life",
+          "applies": "now"
+        },
+        "anyCorpse": {
+          "type": "bool",
+          "default": true,
+          "label": "Any monster can be a spectre",
+          "description": "Allow supported corpses that normally cannot be raised. Turning this off disables /spectre and restores normal targeting rules.",
+          "applies": "now"
+        },
+        "uniques": {
+          "type": "bool",
+          "default": true,
+          "label": "Unique monsters too",
+          "description": "Include unique monsters when unrestricted raising is enabled. Turning this off also excludes unique bosses.",
+          "applies": "now"
+        },
+        "bosses": {
+          "type": "bool",
+          "default": true,
+          "label": "Map and pinnacle bosses too",
+          "description": "Include unique map, Atlas and pinnacle bosses when unique monsters are enabled. Some bosses may behave differently as spectres.",
+          "applies": "now"
+        },
+        "commandIgnoresSpellEcho": {
+          "type": "bool",
+          "default": true,
+          "label": "Suppress Spell Echo for /spectre",
+          "description": "Suppress Spell Echo for /spectre only. Manual Raise Spectre casts keep their normal repeats.",
+          "applies": "now"
+        }
+      }
+    },
+    "minions": {
+      "type": "group",
+      "label": "Other minions",
+      "description": "Changes apply on reload. The game refreshes existing minions when it recalculates their stats.",
+      "settings": {
+        "oldScaling": {
+          "type": "bool",
+          "default": true,
+          "label": "Minion damage and life as before 3.19",
+          "description": "Apply the damage and life multipliers below to other minions at every gem level.",
+          "applies": "now"
+        },
+        "moreDamage": {
+          "type": "integer",
+          "default": 25,
+          "min": 0,
+          "max": 1000,
+          "unit": "%",
+          "label": "More minion damage",
+          "description": "25% more makes up for 20% less. Animate Guardian, Animate Weapon, Blink Arrow and Mirror Arrow (including transfigured variants) are left out: 3.19 did not change their damage.",
+          "applies": "now"
+        },
+        "moreLife": {
+          "type": "integer",
+          "default": 25,
+          "min": 0,
+          "max": 1000,
+          "unit": "%",
+          "label": "More minion life",
+          "applies": "now"
+        }
+      }
+    },
+    "supports": {
+      "type": "group",
+      "label": "Support gems",
+      "settings": {
+        "oldMinionDamage": {
+          "type": "bool",
+          "default": true,
+          "label": "Minion Damage Support as before 3.15",
+          "description": "Scale regular Minion Damage Support from 25% to 49% more damage at gem levels 1 to 20. Awakened damage is unchanged.",
+          "applies": "now"
+        },
+        "noLifePenalty": {
+          "type": "bool",
+          "default": true,
+          "label": "No \"25% less maximum life\" on Minion Damage Supports",
+          "description": "3.15 added it (the Awakened one has it too).",
+          "applies": "now"
+        }
+      }
+    },
+    "kills": {
+      "type": "group",
+      "label": "Kills",
+      "settings": {
+        "minionKillsAreYours": {
+          "type": "bool",
+          "default": true,
+          "label": "Minion kills count as your kills too",
+          "description": "A kill by your minion (or your totem, trap or mine) also counts as yours: your on-kill effects, charges on kill and other \"when you kill\" bonuses happen for it. It still counts as the minion's kill.",
+          "applies": "now"
+        }
+      }
+    }
+  }
+}
