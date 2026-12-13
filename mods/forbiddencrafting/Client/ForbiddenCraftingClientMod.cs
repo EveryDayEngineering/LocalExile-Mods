@@ -24,6 +24,10 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
     int _selected = -1;
     int _loadCount;
     bool _unloading;
+    bool _langChecked;
+    bool _isZh;
+
+    string L(string en, string zh) => _isZh ? zh : en;
 
     public void Load(IClientContext context)
     {
@@ -100,6 +104,7 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
     void HandleOpenPicker(FcOpenPicker picker)
     {
         if (_unloading || _context is null) return;
+        EnsureLanguage();
         _active = picker;
         _selected = picker.Options.FirstOrDefault(o => o.Selectable)?.Index ?? -1;
         Log($"picker {picker.SessionToken} ({picker.Mode}, {picker.Options.Count} implicit(s))");
@@ -115,19 +120,35 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
         bool unique = picker.Mode is FcPickerMode.UniqueSiphon or FcPickerMode.UniqueReplace;
         bool standard = picker.Mode is FcPickerMode.StandardSiphon or FcPickerMode.StandardReplace;
         string what = unique ? "UNIQUE MODIFIER" : standard ? "MODIFIER" : "IMPLICIT";
+        string whatZh = unique ? "传奇词缀" : standard ? "词缀" : "固定词缀";
         bool magic = string.Equals(picker.TargetRarity, "Magic", StringComparison.OrdinalIgnoreCase);
         _window.Visible = true;
 
-        SetLabel("title_label", (replace ? "Charged " : "") + (unique ? "Orb of Unique Siphoning" : standard ? SiphonIdentity.EmptyName : "Orb of Implicit Siphoning"));
-        SetLabel("steal_mode_header", $"CLICK {(unique || standard ? "A" : "AN")} {what} ON THE ITEM CARD TO SIPHON");
-        SetLabel("subtitle_label", picker.PromptText);
+        string title = (replace, unique, standard) switch
+        {
+            (false, true, _) => L("Orb of Unique Siphoning", "传奇汲取石"),
+            (true, true, _) => L("Charged Orb of Unique Siphoning", "充能传奇汲取石"),
+            (false, _, true) => L(SiphonIdentity.EmptyName, "禁忌汲取石"),
+            (true, _, true) => L("Charged " + SiphonIdentity.EmptyName, "充能禁忌汲取石"),
+            (false, false, false) => L("Orb of Implicit Siphoning", "固定词缀汲取石"),
+            (true, false, false) => L("Charged Orb of Implicit Siphoning", "充能固定词缀汲取石"),
+        };
+        SetLabel("title_label", title);
+        SetLabel("steal_mode_header", L(
+            $"CLICK {(unique || standard ? "A" : "AN")} {what} ON THE ITEM CARD TO SIPHON",
+            $"点击下方物品卡片上的{whatZh}进行汲取"));
+        SetLabel("subtitle_label", _isZh ? LocalizedPrompt(picker.Mode, picker.PromptText) : picker.PromptText);
         SetVisible("steal_orb_box", !replace);
         SetVisible("stored_mod_box", replace && picker.StoredText is not null);
         if (replace && picker.StoredText is { } stored)
         {
-            SetLabel("stored_mod_title", standard ? "IMBUE, REPLACING A MODIFIER" : $"THE ITEM IS AT ITS LIMIT — IMPLANT, REPLACING AN {what}");
+            SetLabel("stored_mod_title", standard
+                ? L("IMBUE, REPLACING A MODIFIER", "灌注：替换一条词缀")
+                : L($"THE ITEM IS AT ITS LIMIT — IMPLANT, REPLACING AN {what}", $"物品已达上限 — 植入并替换一条{whatZh}"));
             SetLabel("stored_mod_label", stored);
-            SetLabel("stored_mod_hint", $"Click the {what.ToLowerInvariant()} on the item card below that the stored modifier replaces.");
+            SetLabel("stored_mod_hint", L(
+                $"Click the {what.ToLowerInvariant()} on the item card below that the stored modifier replaces.",
+                $"点击下方物品卡片上要被已存词缀替换的{whatZh}。"));
         }
 
         SetVisible("item_header_rare", !magic);
@@ -141,7 +162,10 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
             SetLabel("item_rare_name_label", name);
             SetLabel("item_rare_base_label", string.IsNullOrWhiteSpace(picker.TargetBaseType) ? name : picker.TargetBaseType);
         }
-        if (_window.Find<IButton>("confirm_button") is { } confirm) confirm.Text = (replace ? "Replace " : "Siphon ") + (unique || standard ? "Modifier" : "Implicit");
+        if (_window.Find<IButton>("confirm_button") is { } confirm)
+            confirm.Text = L((replace ? "Replace " : "Siphon ") + (unique || standard ? "Modifier" : "Implicit"), (replace ? "替换" : "汲取") + (unique || standard ? "词缀" : "固定词缀"));
+        if (_window.Find<IButton>("cancel_button") is { } cancel)
+            cancel.Text = L("Cancel", "取消");
         RefreshRows();
     }
 
@@ -185,7 +209,7 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
     {
         if (_active is null || row < 0 || row >= _active.Options.Count) return false;
         var option = _active.Options[row];
-        if (!option.Selectable) { SetLabel("status_label", option.DisabledReason ?? "That modifier cannot be chosen."); return false; }
+        if (!option.Selectable) { SetLabel("status_label", option.DisabledReason ?? L("That modifier cannot be chosen.", "该词缀无法选择。")); return false; }
         _selected = option.Index;
         RefreshRows();
         return true;
@@ -196,10 +220,12 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
         if (_context is null || _active is null) return false;
         if (_active.Options.FirstOrDefault(o => o.Index == _selected) is not { Selectable: true } chosen)
         {
-            SetLabel("status_label", "Click a modifier first.");
+            SetLabel("status_label", L("Click a modifier first.", "请先点击选择一条词缀。"));
             return false;
         }
-        SetLabel("status_label", !IsReplace(_active.Mode) ? $"Siphoning {chosen.Text}..." : $"Replacing {chosen.Text}...");
+        SetLabel("status_label", L(
+            !IsReplace(_active.Mode) ? $"Siphoning {chosen.Text}..." : $"Replacing {chosen.Text}...",
+            !IsReplace(_active.Mode) ? $"正在汲取 {chosen.Text}..." : $"正在替换 {chosen.Text}..."));
         _context.Net.Send(new FcSelectRequest(_active.SessionToken, _selected));
         return true;
     }
@@ -244,31 +270,88 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
             }
             var option = options[i];
             bool selected = option.Selectable && option.Index == _selected;
-            if (button is not null) button.Text = !option.Selectable ? "Locked" : selected ? "[SELECTED]" : "Select";
+            if (button is not null) button.Text = !option.Selectable ? L("Locked", "已锁定") : selected ? L("[SELECTED]", "[已选]") : L("Select", "选择");
             SetVisible($"affix_sel_bg_{i}", selected);
             SetVisible($"affix_sel_border_{i}", selected);
             SetVisible($"affix_lock_bg_{i}", !option.Selectable);
             // Orb of Siphoning's rows start with their slot ("[Prefix] ", "[Suffix] "), shown in the tag.
             var (tag, text) = SlotOf(option.Text, _active.Mode);
-            SetLabel($"affix_tag_{i}", option.Selectable ? tag : "LOCKED");
-            if (label is not null) label.Text = option.Selectable ? text : $"{text}  ({option.DisabledReason ?? "locked"})";
-            SetLabel($"affix_state_{i}", !option.Selectable ? "LOCKED" : selected ? (replace ? "REPLACE" : "SELECTED") : string.Empty);
+            SetLabel($"affix_tag_{i}", option.Selectable ? tag : L("LOCKED", "已锁定"));
+            if (label is not null) label.Text = option.Selectable ? text : $"{text}  ({option.DisabledReason ?? L("locked", "已锁定")})";
+            SetLabel($"affix_state_{i}", !option.Selectable ? L("LOCKED", "已锁定") : selected ? (replace ? L("REPLACE", "替换") : L("SELECTED", "已选")) : string.Empty);
         }
         var chosen = options.FirstOrDefault(o => o.Index == _selected);
         SetLabel("status_label", chosen is null
-            ? "Click a modifier on the item card, then confirm."
-            : replace ? $"Replace {Short(chosen.Text, 36)}  ->  {Short(_active.StoredText ?? "stored modifier", 36)}"
-            : $"Siphon {Short(chosen.Text, 54)}  ->  Charged Orb");
+            ? L("Click a modifier on the item card, then confirm.", "请在物品卡片上点击一条词缀，然后点击确认。")
+            : replace ? L($"Replace {Short(chosen.Text, 36)}  ->  {Short(_active.StoredText ?? "stored modifier", 36)}", $"将替换 {Short(chosen.Text, 36)}  ->  {Short(_active.StoredText ?? "已存词缀", 36)}")
+            : L($"Siphon {Short(chosen.Text, 54)}  ->  Charged Orb", $"将汲取 {Short(chosen.Text, 54)}  ->  充能石"));
     }
 
     static bool IsReplace(FcPickerMode mode) => mode is FcPickerMode.Replace or FcPickerMode.UniqueReplace or FcPickerMode.StandardReplace;
 
-    static (string Tag, string Text) SlotOf(string text, FcPickerMode mode)
+    (string Tag, string Text) SlotOf(string text, FcPickerMode mode)
     {
-        if (text.StartsWith("[Prefix] ", StringComparison.Ordinal)) return ("PREFIX", text[9..]);
-        if (text.StartsWith("[Suffix] ", StringComparison.Ordinal)) return ("SUFFIX", text[9..]);
-        return (mode is FcPickerMode.Siphon or FcPickerMode.Replace ? "IMPLICIT" : "MODIFIER", text);
+        if (text.StartsWith("[Prefix] ", StringComparison.Ordinal)) return (L("PREFIX", "前缀"), text[9..]);
+        if (text.StartsWith("[Suffix] ", StringComparison.Ordinal)) return (L("SUFFIX", "后缀"), text[9..]);
+        return (mode is FcPickerMode.Siphon or FcPickerMode.Replace ? L("IMPLICIT", "固定") : L("MODIFIER", "词缀"), text);
     }
+
+    void EnsureLanguage()
+    {
+        if (_langChecked || _context is null) return;
+        try
+        {
+            IDatTableService tables = _context.Game.DatTables;
+            if (!string.IsNullOrEmpty(tables.ActiveLanguage)
+                && (tables.ActiveLanguage.Contains("Chinese", StringComparison.OrdinalIgnoreCase)
+                    || tables.ActiveLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)))
+            {
+                _isZh = true;
+                _langChecked = true;
+                return;
+            }
+
+            IDatTable? baseTypes = tables.GetTable("BaseItemTypes");
+            if (baseTypes is null) return;
+            _langChecked = true;
+            foreach (IDatRow row in baseTypes.Rows)
+            {
+                string? id = row.GetString("Id");
+                if (id is null || !id.StartsWith("Metadata/Items/Currency/", StringComparison.OrdinalIgnoreCase)) continue;
+                string? name = row.GetString("Name");
+                if (ContainsCjk(name))
+                {
+                    _isZh = true;
+                    break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _context?.Logger.Warn($"[forbiddencrafting] language detection failed: {ex.Message}");
+        }
+    }
+
+    static bool ContainsCjk(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return false;
+        foreach (char ch in s)
+        {
+            if (ch >= '\u4e00' && ch <= '\u9fff') return true;
+        }
+        return false;
+    }
+
+    static string LocalizedPrompt(FcPickerMode mode, string fallback) => mode switch
+    {
+        FcPickerMode.Siphon => "提取选中的额外固定词缀至充能固定词缀汲取石。",
+        FcPickerMode.Replace => "额外固定词缀已达上限，请选择要替换的固定词缀。",
+        FcPickerMode.UniqueSiphon => "提取传奇外延词缀至充能传奇汲取石（原词缀将移除）。",
+        FcPickerMode.UniqueReplace => "额外传奇词缀已达上限，请选择要替换的词缀。",
+        FcPickerMode.StandardSiphon => "提取选中的外延词缀至充能禁忌汲取石。",
+        FcPickerMode.StandardReplace => "请选择魔法或稀有物品上要被替换的词缀。",
+        _ => fallback,
+    };
 
     void HideWindow()
     {
