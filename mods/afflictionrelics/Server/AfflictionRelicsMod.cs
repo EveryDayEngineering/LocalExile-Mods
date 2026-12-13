@@ -46,12 +46,14 @@ public sealed class AfflictionRelicsMod : IMod
             var stock = GameDataCatalog.Uniques.FirstOrDefault(d =>
                 d.Name.Equals(TwwtName, StringComparison.Ordinal) && d.BaseTypeId.Equals(TwwtBase, StringComparison.Ordinal));
             if (stock is null) mod.Log($"{TwwtName} is not in world.db: the mod's own definition is used");
-            UniqueCatalog.RegisterOverlay(id, Twwt(stock, choices), choices.TwwtDropWeight, choices.TwwtDropWeight);
+            var definition = Twwt(stock, choices);
+            int floor = definition.MinDropLevel ?? TwwtGameDataFloor;
+            UniqueCatalog.RegisterOverlay(id, definition, choices.TwwtDropWeight, choices.TwwtDropWeight);
             lines.Add($"{TwwtName}: drops with weight {choices.TwwtDropWeight:0.#####}, " +
-                      (choices.TwwtMinAreaLevel > 0 ? $"from area level {choices.TwwtMinAreaLevel}" : "from the game's own drop level") +
+                      $"from area level {floor}" +
                       ", limited to 1" +
                       (choices.TwwtDropChance > 0 ? $", and {choices.TwwtDropChance:0.####%} a kill, chest or strongbox" : ""));
-            if (choices.TwwtDropChance > 0) DropPoolOverlays.Register(id, TwwtEntry(choices));
+            if (choices.TwwtDropChance > 0) DropPoolOverlays.Register(id, TwwtEntry(choices with { TwwtMinAreaLevel = floor }));
         }
 
         if (!choices.EnableCharms)
@@ -84,7 +86,8 @@ public sealed class AfflictionRelicsMod : IMod
                 string here = "";
                 if (choices.EnableTWWT && Game.UniquesFor(player).All.FirstOrDefault(d => d.Name == TwwtName) is { } def)
                 {
-                    int level = ServerLevels.AreaLevel(player.Layout.Id);
+                    int level = Game.MapRunOf(player) is { Area.Level: > 0 } map
+                        ? map.Area.Level : ServerLevels.AreaLevel(player.Layout.Id);
                     here = $"\nHere: weight {drops.UniqueWeight(TwwtName):0.#####}, can drop at area level {level}: " +
                            (drops.IsDropEligibleUnique(def, level) ? "yes" : "no");
                 }
@@ -94,10 +97,13 @@ public sealed class AfflictionRelicsMod : IMod
         GameEvents.Command(id, "wildwood", "/wildwood [remove] (Affliction Relics: become a Wildwood Primalist, whose tree has the three Charm Sockets; remove: leave it)",
             async (player, args) =>
             {
-                if (args.Length > 0 && args[0].Equals("remove", StringComparison.OrdinalIgnoreCase))
+                if (player.Closed || player.LeavingArea || Game.HardcoreProgressBlocked(player)) return;
+                if (args.Length == 0)
+                    await OfferWildwood(player);
+                else if (args.Length == 1 && args[0].Equals("remove", StringComparison.OrdinalIgnoreCase))
                     await LeaveWildwood(player);
                 else
-                    await OfferWildwood(player);
+                    await player.Commands!.Reply("Usage: /wildwood [remove]");
             });
     }
 
@@ -125,7 +131,7 @@ public sealed class AfflictionRelicsMod : IMod
                 "(ascendancy view), then place charms in them. /wildwood remove leaves it.");
             return;
         }
-        if (player.Character.DescendancyRow != 0 && player.Character.DescendancyNodes.Count > 0)
+        if (player.Character.DescendancyNodes.Count > 0)
         {
             string current = Game.Descendancies.Rows.FirstOrDefault(r => r.Index == player.Character.DescendancyRow)?.Name ?? "another class";
             await player.Commands!.Reply($"Your second ascendancy layer is {current} with allocated passives: refund them first, " +
@@ -141,6 +147,8 @@ public sealed class AfflictionRelicsMod : IMod
         // Only the Primalist's own flags: closing the selector, or /wildwood remove, leaves the character as it was apart
         // from the Primalist.
         await Game.SetQuestFlags(player, PrimalistFlags);
+        if (player.Closed || player.LeavingArea || Game.HardcoreProgressBlocked(player)
+            || !PrimalistFlags.All(player.Character.HasQuestFlag)) return;
         await Game.OpenDescendancySelector(player, row);
         await player.Commands!.Reply("Choose the Wildwood Primalist in the window that opened. The area reloads with its tree: " +
             "eight points of its own; the path to all three Charm Sockets takes all eight.");
@@ -150,15 +158,34 @@ public sealed class AfflictionRelicsMod : IMod
     /// the inventory as the game does with unallocated sockets), the Primalist flags off, and the area reloads.</summary>
     static async Task LeaveWildwood(Player player)
     {
-        if (player.Character.DescendancyRow != PrimalistRow())
+        byte row = PrimalistRow();
+        if (player.Character.DescendancyRow != row)
         {
-            await player.Commands!.Reply("You are not a Wildwood Primalist.");
+            // Closing the selector leaves the saved unlock in place. Revoke that offer without
+            // touching the current layer, its passives, or any other selector.
+            if (!PrimalistFlags.All(player.Character.HasQuestFlag))
+            {
+                await player.Commands!.Reply("You are not a Wildwood Primalist.");
+                return;
+            }
+            if (player.Character.OfferedDescendancyRow == row)
+            {
+                player.Character.OfferedDescendancyRow = 0;
+                player.Character.OfferedDescendancyArea = 0;
+            }
+            await Game.SetQuestFlags(player, PrimalistFlags, on: false);
+            await player.Commands!.Reply("Removed the Wildwood Primalist unlock. Your current class is unchanged.");
             return;
         }
         // Row 0 (no second layer): Game.SelectDescendancy takes only an offered row, so clearing the layer goes through
         // SelectDescendancyForDevelopment, as gm-commands' /descendancy none does. Stopped after this line, the character
         // has no layer and keeps the Primalist flags: /wildwood offers it again.
-        Game.SelectDescendancyForDevelopment(player, 0);
+        try { Game.SelectDescendancyForDevelopment(player, 0); }
+        catch (PassiveProgressConflictException)
+        {
+            await player.Commands!.Reply("Your passive tree changed in another connection. Reconnect before trying again.");
+            return;
+        }
         await Game.SetQuestFlags(player, PrimalistFlags, on: false);
         await player.Commands!.Reply("You left the Wildwood Primalist. Reloading the area.");
         await Game.ChangeArea(player, Game.AscendancyReload(player), "afflictionrelics: Wildwood Primalist left");
@@ -171,7 +198,7 @@ public sealed class AfflictionRelicsMod : IMod
         {
             EncounterOnly = false,
             JewelLimit = 1,
-            MinDropLevel = choices.TwwtMinAreaLevel > 0 ? choices.TwwtMinAreaLevel : stock is null ? TwwtGameDataFloor : stock.MinDropLevel,
+            MinDropLevel = Math.Max(TwwtGameDataFloor, Math.Max(choices.TwwtMinAreaLevel, stock?.MinDropLevel ?? 0)),
         };
 
     /// <summary>Charm modifiers (Mods.dat domain 35) are the pool of both charms and That Which Was Taken.</summary>
@@ -208,7 +235,7 @@ public sealed class AfflictionRelicsMod : IMod
     public static DropPoolEntry TwwtEntry(Choices choices) => new(DropPoolCategory.General, TwwtName, 0)
     {
         Chance = choices.TwwtDropChance,
-        MinAreaLevel = choices.TwwtMinAreaLevel > 0 ? choices.TwwtMinAreaLevel : TwwtGameDataFloor,
+        MinAreaLevel = Math.Max(TwwtGameDataFloor, choices.TwwtMinAreaLevel),
         Sources = DropSourceMask.MonsterKill | DropSourceMask.Container | DropSourceMask.Strongbox,
     };
 
@@ -230,7 +257,8 @@ public sealed class AfflictionRelicsMod : IMod
         for (int i = 0; i < drops.Count; i++)
         {
             var d = drops[i];
-            if (d.Type.Class != CharmClass || d.Item.Mods.Any(m => m.Section == ModSection.Explicit)) continue;
+            if (d.Type.Class != CharmClass || d.Item.Rarity != ItemRarity.Normal || d.Item.Mirrored
+                || d.Item.Corrupted || d.Item.Vestigial || d.Item.Mods.Any(m => m.Section == ModSection.Explicit)) continue;
             drops[i] = d with { Item = MagicCharm(d.Item, rolls, rng, twoModifiers) };
         }
     }

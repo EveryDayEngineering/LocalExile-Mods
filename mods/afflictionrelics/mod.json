@@ -3,7 +3,7 @@
   "name": "Affliction Relics",
   "description": "Brings back Affliction's That Which Was Taken and Wildwood charms as natural drops (charm sockets come with the Wildwood Primalist).",
   "author": "Gerden",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "compatibleClientVersions": [
     "0.7.3-beta"
   ],

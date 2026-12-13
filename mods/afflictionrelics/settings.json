@@ -15,7 +15,7 @@
     "twwtMinAreaLevel": {
       "type": "integer", "default": 0, "min": 0, "max": 100, "step": 1,
       "label": "That Which Was Taken minimum area level",
-      "description": "0 keeps the game data's own floor (level 20). 68 limits it to maps. Its modifiers' tiers still follow the item level.",
+      "description": "0 keeps the game data's own floor (level 20). 68 requires area level 68 or higher. Its modifiers' tiers still follow the item level.",
       "when": { "enableTWWT": true }
     },
     "twwtDropChance": {
@@ -32,13 +32,13 @@
     "charmDropRate": {
       "type": "number", "default": 0.002, "min": 0.00001, "max": 1, "format": "percent",
       "label": "Charm drop chance",
-      "description": "The chance of a charm from one kill (times its item quantity, so Item Quantity raises it), chest or strongbox. 0.2% is about one charm in 500 kills; 100% for testing.",
+      "description": "The chance of a charm from one kill (times its item quantity, so Item Quantity raises it), chest or strongbox. 0.2% is about one charm in 500 kills. Each base rolls independently at one third of the rate.",
       "when": { "enableCharms": true }
     },
     "charmMinAreaLevel": {
       "type": "integer", "default": 0, "min": 0, "max": 100, "step": 1,
       "label": "Charm minimum area level",
-      "description": "0: charms drop everywhere. 68 limits them to maps. A charm's modifier tiers follow its item level.",
+      "description": "0: charms drop everywhere. 68 requires area level 68 or higher. A charm's modifier tiers follow its item level.",
       "when": { "enableCharms": true }
     },
     "charmTwoModifiers": {
