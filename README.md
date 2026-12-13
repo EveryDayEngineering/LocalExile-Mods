@@ -47,7 +47,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [autoidentify](mods/autoidentify/) | Magic, rare and unique items drop already identified; pick which rarities in the settings. |
 | [backpack](mods/backpack/) | An optional native 20-slot extra backpack for every character class. |
 | [cosmeticdrops](mods/cosmeticdrops/) | Locks microtransactions and hideouts until you earn them from kills and strongboxes across bosses, league encounters, and map tilesets (with configurable copies per unlock and /cosmetics tracking). |
-| [crucible](mods/crucible/) | Restore the Crucible league with weapon and shield passive trees, Geodes, Remnants, the Forge of the Titans combining bench and furnaces, and an optional LECE plugin for the native Forge interface (a league's mod) |
+| [crucible](mods/crucible/) | Restore the Crucible league with weapon and shield passive trees, league drops, Geodes, Remnants, the Forge of the Titans combining bench and furnaces, and an optional LECE plugin for the native Forge interface (a league's mod) |
 | [currencyaura](mods/currencyaura/) | Auto-loots currency, and optionally divination cards, scarabs and fragments, near you like gold, with an optional delay so you still see the drops land. |
 | [currencyloot](mods/currencyloot/) | Adds configurable bonus rolls for specific currencies on monster kills. |
 | [deathrecap](mods/deathrecap/) | A Path of Exile 2 style Death Summary for PoE1: after you die, see how much damage you took and how fast, each damage type taken and mitigated with paired DoTs, numbered scrollable attackers, active ailments and debuffs, and the killing blow. Alt+D toggles the panel (LECE); /recap prints it in chat. Lightweight and tested on a live client for performance checks. |
