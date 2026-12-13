@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Spectre Manager (README.md). Everything else is in mods/Directory.Build.props, which also compiles the shared
+       SpectreManagerContract.cs from the mod root. The LECE client half lives under Client/. -->
+  <ItemGroup>
+    <Using Include="Program" Static="true" />
+    <Using Include="Game" Static="true" />
+  </ItemGroup>
+
+</Project>
