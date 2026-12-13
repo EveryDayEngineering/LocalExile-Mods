@@ -49,6 +49,7 @@ public sealed partial class LootToolsClientMod : IClientMod
         context.TrackDisposable(context.Net.OnGameThread<LootToolsState>(state => _incoming = state));
         context.TrackDisposable(context.Net.OnGameThread<LootToolsFilterPass>(pass => _pass = pass));
         context.TrackDisposable(context.Net.OnGameThread<LootToolsToastNotification>(notice => _notification = notice));
+        context.TrackDisposable(game.Input.OnKey(OnKey));
         game.ItemFilter.FilterReloaded += OnFilterLoaded;
         game.Lifecycle.AreaEntered += OnAreaEntered;
         game.Lifecycle.AreaLeft += OnAreaLeft;
@@ -77,6 +78,13 @@ public sealed partial class LootToolsClientMod : IClientMod
     string Caption(Tool tool) =>
         _context?.Game.Input.Keybinds.GetBinding(tool.Binding) is { IsEmpty: false } chord
             ? $"{tool.Caption} · {chord}" : tool.Caption;
+
+    void OnKey(KeyEventArgs e)
+    {
+        if (!e.IsDown || e.Handled || e.VirtualKey != 0x1B || _panel is not { IsOpen: true }) return;
+        e.Handled = true;
+        ClosePanel();
+    }
 
     void OnHudChanged(HudChangedEventArgs args)
     {

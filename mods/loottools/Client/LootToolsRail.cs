@@ -36,10 +36,10 @@ public sealed partial class LootToolsClientMod
         if (_railFailed || now < _nextLayout) return;
         _nextLayout = now + 160;
         var camera = game.Camera.GetState();
-        if (!(camera.ViewportWidth > 0 && camera.ViewportHeight > 0)) return;
+        if (camera.ViewportWidth < 320 || camera.ViewportHeight < 200) return;
         float scale = 1600f / camera.ViewportHeight;
-        float side = Math.Clamp(MathF.Round(40 + camera.ViewportHeight / 180), 44, 48) * scale;
-        float gap = 6 * scale, inset = 12 * scale;
+        float side = MathF.Round(Math.Clamp(MathF.Round(40 + camera.ViewportHeight / 180), 44, 48) * scale);
+        float gap = MathF.Round(6 * scale), inset = MathF.Round(12 * scale);
         float pitch = side + gap, height = 5 * pitch - gap;
 
         try
@@ -81,7 +81,9 @@ public sealed partial class LootToolsClientMod
 
             if (collapsed && game.Screens.GetPanelControl(GamePanel.RightSide) is { Rect.X: > 0 } panel)
                 right = Math.Min(right, panel.Rect.X - inset);
-            right = Math.Clamp(right, inset + side, width - inset);
+            float minRight = inset + side, maxRight = width - inset;
+            if (maxRight <= minRight) return;
+            right = Math.Clamp(right, minRight, maxRight);
             if (quests is { Visible: true, Rect: { Width: > 0, Height: > 0 } q }
                 && q.X < right && q.X + q.Width > right - side && q.Y < top + height && q.Y + q.Height > top)
                 collapsed = true;
@@ -91,7 +93,7 @@ public sealed partial class LootToolsClientMod
                 _flyoutUntil = now + 650;
             bool flyout = collapsed && now < _flyoutUntil && right >= height + inset;
             float railWidth = flyout ? height : side;
-            var target = new UiRect(right - railWidth, top, railWidth, collapsed ? side : height);
+            var target = new UiRect(MathF.Round(right - railWidth), MathF.Round(top), MathF.Round(railWidth), MathF.Round(collapsed ? side : height));
             if (!Place(rail, target))
             {
                 rail.Visible = false;
@@ -106,8 +108,8 @@ public sealed partial class LootToolsClientMod
                     if (icon.Visible) icon.Visible = false;
                     continue;
                 }
-                float x = rect.X + (flyout ? pitch * i : 0);
-                float y = rect.Y + (collapsed ? 0 : pitch * i);
+                float x = MathF.Round(rect.X + (flyout ? pitch * i : 0));
+                float y = MathF.Round(rect.Y + (collapsed ? 0 : pitch * i));
                 if (!Place(icon, new(x, y, side, side))) icon.Visible = false;
             }
         }
@@ -123,14 +125,14 @@ public sealed partial class LootToolsClientMod
     {
         if (!control.Visible) control.Visible = true;
         UiRect rect = control.Rect;
-        if (Math.Abs(rect.Width - target.Width) >= .5f || Math.Abs(rect.Height - target.Height) >= .5f)
+        if (Math.Abs(rect.Width - target.Width) >= 1f || Math.Abs(rect.Height - target.Height) >= 1f)
         {
             control.SetSize(target.Width, target.Height);
             control.UpdateLayout();
             rect = control.Rect;
         }
         if (rect.Width <= 0 || rect.Height <= 0) return false;
-        return (Math.Abs(rect.X - target.X) < .5f && Math.Abs(rect.Y - target.Y) < .5f)
+        return (Math.Abs(rect.X - target.X) <= 1f && Math.Abs(rect.Y - target.Y) <= 1f)
             || control.MoveTo(target.X, target.Y);
     }
 }
