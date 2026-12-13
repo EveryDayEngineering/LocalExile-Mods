@@ -28,35 +28,90 @@ public sealed partial class StashQolClientMod
         if (dialog is { IsOpen: true }) dialog.Visible = false;
     }
 
-    // The drawer isn't a GamePanel. Inspect live stock children, including the tab bar's flyout,
-    // never an item-grid subtree or a cached native handle from a previous frame.
-    private static float ExteriorEdge(IUiControl panel, UiRect stash)
+    // The drawer isn't a GamePanel. Inspect live stock children inside StashPanel and sibling/HUD
+    // popups geometrically adjoining Stash's right edge, never item grids or our own controls.
+    private static bool IsModOrIgnored(IUiControl control, HashSet<nint> ignored)
+    {
+        if (control.NativeHandle == 0 || ignored.Contains(control.NativeHandle)) return true;
+        string id = control.Id;
+        return id.Length > 0 && (
+            id.StartsWith("stashqol_", StringComparison.OrdinalIgnoreCase) ||
+            id.StartsWith("loottools_", StringComparison.OrdinalIgnoreCase) ||
+            id.StartsWith("idols_", StringComparison.OrdinalIgnoreCase) ||
+            id.StartsWith("__slot_", StringComparison.OrdinalIgnoreCase) ||
+            id.Contains("toast", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private float ExteriorEdge(IUiControl panel, IUiControl hud, UiRect stash)
     {
         float edge = stash.X + stash.Width, right = edge;
         var children = panel.GetChildren();
         if (children.Count == 0) return float.NaN;
-        void Measure(IUiControl child, int depth)
+
+        var ignored = new HashSet<nint>();
+        if (rail is { NativeHandle: not 0 }) ignored.Add(rail.NativeHandle);
+        if (dialog is { NativeHandle: not 0 }) ignored.Add(dialog.NativeHandle);
+        foreach (var other in new[] { GamePanel.Inventory, GamePanel.RightSide, GamePanel.Minimap })
+            if (Game.Screens.GetPanelControl(other) is { NativeHandle: not 0 } ctrl && ctrl.NativeHandle != panel.NativeHandle)
+                ignored.Add(ctrl.NativeHandle);
+
+        var visited = new HashSet<nint> { panel.NativeHandle };
+        int budget = 800;
+
+        void WalkInside(IUiControl child, int depth)
         {
-            if (child.NativeHandle == 0 || !child.Visible) return;
+            if (budget <= 0 || IsModOrIgnored(child, ignored) || !visited.Add(child.NativeHandle) || !child.Visible) return;
+            budget--;
             var r = child.Rect;
-            bool tabs = child.Id.Contains("tab", StringComparison.OrdinalIgnoreCase) ||
-                child.Id.Contains("flyout", StringComparison.OrdinalIgnoreCase);
             float end = r.X + r.Width;
-            if (r.Height > 0 && r.Width > 0 && r.Y < stash.Y + stash.Height && r.Y + r.Height > stash.Y &&
-                r.X <= edge + 128 && end > edge && (tabs || end <= edge + 640)) right = Math.Max(right, end);
-            if (depth > 0 && (tabs || end >= edge - 100 && r.Y <= stash.Y + 150 && r.Height > 0))
-                foreach (var part in child.GetChildren()) Measure(part, depth - 1);
+            bool overlapsVertically = r.Height >= 150 && r.Y < stash.Y + stash.Height && r.Y + r.Height > stash.Y;
+            bool rightAttached = r.Width is >= 80 and <= 640 && r.X >= edge - 64 && r.X <= edge + 96 && end > edge + 24 && end <= edge + 640;
+            bool extendedWrapper = r.X >= stash.X - 8 && r.Width <= stash.Width + 640 && r.Height <= stash.Height + 64 && end > edge + 24 && end <= edge + 640;
+            if (overlapsVertically && (rightAttached || extendedWrapper))
+                right = Math.Max(right, end);
+
+            if (depth <= 0 || child.Tag == 0xc004u) return;
+            string id = child.Id;
+            if (id.Contains("inventory", StringComparison.OrdinalIgnoreCase) || id.Contains("grid", StringComparison.OrdinalIgnoreCase))
+                return;
+            foreach (var part in child.GetChildren())
+                WalkInside(part, depth - 1);
         }
-        foreach (var child in children) Measure(child, 2);
-        // Some stock layouts mount a flyout beside the panel so it can escape its parent's clip.
-        if (panel.Parent is { } parent)
-            foreach (var sibling in parent.GetChildren())
-                if (sibling.NativeHandle != panel.NativeHandle &&
-                    (sibling.Id.Contains("tab_list", StringComparison.OrdinalIgnoreCase) ||
-                     sibling.Id.Contains("tablist", StringComparison.OrdinalIgnoreCase) ||
-                     sibling.Id.Contains("stash", StringComparison.OrdinalIgnoreCase) &&
-                     sibling.Id.Contains("flyout", StringComparison.OrdinalIgnoreCase)))
-                    Measure(sibling, 1);
+
+        foreach (var child in children) WalkInside(child, 8);
+
+        // Some stock layouts mount the expanded tab list drawer as a sibling of StashPanel or on InGameUI / UI root.
+        int extBudget = 600;
+        void WalkExternal(IUiControl node, int depth)
+        {
+            if (extBudget <= 0 || IsModOrIgnored(node, ignored) || !visited.Add(node.NativeHandle) || !node.Visible) return;
+            extBudget--;
+            var r = node.Rect;
+            float end = r.X + r.Width;
+            if (r.Width is >= 80 and <= 560 && r.Height >= 150 &&
+                r.Y >= stash.Y - 24 && r.Y < stash.Y + stash.Height &&
+                r.X >= edge - 48 && r.X <= edge + 64 &&
+                end > edge + 24 && end <= edge + 600)
+            {
+                right = Math.Max(right, end);
+            }
+            if (depth <= 0 || node.Tag == 0xc004u) return;
+            string id = node.Id;
+            if (id.Contains("inventory", StringComparison.OrdinalIgnoreCase) || id.Contains("grid", StringComparison.OrdinalIgnoreCase) ||
+                id.Contains("chat", StringComparison.OrdinalIgnoreCase))
+                return;
+            foreach (var part in node.GetChildren())
+                WalkExternal(part, depth - 1);
+        }
+
+        var roots = new List<IUiControl>(3);
+        if (panel.Parent is { NativeHandle: not 0 } parent) roots.Add(parent);
+        if (hud.NativeHandle != 0 && roots.All(x => x.NativeHandle != hud.NativeHandle)) roots.Add(hud);
+        if (hud.Parent is { NativeHandle: not 0 } hudParent && roots.All(x => x.NativeHandle != hudParent.NativeHandle)) roots.Add(hudParent);
+        foreach (var root in roots)
+            foreach (var sibling in root.GetChildren())
+                WalkExternal(sibling, 4);
+
         return right;
     }
 
@@ -71,7 +126,7 @@ public sealed partial class StashQolClientMod
         var stash = panel.Rect;
         if (!(scale > 0 && stash.Width > 0 && stash.Height > 0 &&
             stash.X >= -1 && stash.Y >= -1)) return null;
-        float left = ExteriorEdge(panel, stash), right = viewport.ViewportWidth / scale;
+        float left = ExteriorEdge(panel, hud, stash), right = viewport.ViewportWidth / scale;
         if (screens.IsPanelOpen(GamePanel.Inventory))
         {
             if (screens.GetPanelControl(GamePanel.Inventory) is not { Visible: true, Rect: var inventory } ||
