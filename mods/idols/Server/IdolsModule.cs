@@ -42,9 +42,18 @@ public sealed class IdolsModule : IModule, IDisposable
             slot.Row == IdolRules.Row ? slot with { Kind = IdolRules.PanelKind } : null);
 
         GameEvents.InventoryPlacementRefusal.Add(id, p =>
-            !IdolRules.IsIdolRow(p.Row) ? null
-            : !IdolRules.IsIdol(ItemsFor(p.Player).ByHash(p.Item.TypeHash)) ? "only Idols go in the Idol inventory"
-            : IdolRules.LimitRefusal(ItemsOf(p.Player), p.Item, p.Replaced));
+        {
+            if (!IdolRules.IsIdolRow(p.Row)) return null;
+            if (ItemsFor(p.Player).ByHash(p.Item.TypeHash) is not { } type || !IdolRules.IsIdol(type))
+                return "Only Idols go in the Idol inventory.";
+            if (p.Row == IdolRules.BoardRow)
+            {
+                if (IdolBoardService.MutationRefusal(p.Player) is { } busy) return busy;
+                // Native placement has already resolved overlaps and the possible swap.
+                if (!IdolBoardGeometry.CanPlace(p.X, p.Y, type.Width, type.Height, [], out var reason)) return reason;
+            }
+            return IdolRules.LimitRefusal(ItemsOf(p.Player), p.Item, p.Replaced);
+        });
 
         GameEvents.MapOpening.Add(id, request =>
         {
@@ -80,10 +89,23 @@ public sealed class IdolsModule : IModule, IDisposable
         // Optional LECE 32-cell Idol Board bridge (0x02CA HostRuleset 0xA0) and /idols command.
         GameEvents.Packet(InstanceRulesets.ActionId).Add(id, HandleRulesetAction);
         GameEvents.PlayerLeaving.Add(id, OnPlayerLeaving);
+        // AreaTick binds again for existing connections when the mod reloads. Replay only
+        // a cached handshake for this league, without broadcasting another ServerHandshake.
+        GameEvents.AreaTick.Add(id, player =>
+        {
+            if (!_bridge.IsPluginReady(player)) return null;
+            bool sent = false;
+            return (p, _) =>
+            {
+                if (sent) return Task.CompletedTask;
+                sent = true;
+                return OnPluginHandshakeAsync(p);
+            };
+        });
         GameEvents.Command(
             id,
             "idols",
-            "/idols [status | migrate | unmigrate] (open the 32-cell Idol Board or inspect/migrate placed Idols)",
+            "/idols [status | migrate | unmigrate | clear] (open the 32-cell Idol Board or inspect/migrate placed Idols)",
             HandleIdolsCommand);
     }
 
@@ -96,10 +118,7 @@ public sealed class IdolsModule : IModule, IDisposable
 
     Task OnPlayerLeaving(Player player, string _)
     {
-        if (player.Closed)
-        {
-            _bridge.Remove(player);
-        }
+        _bridge.Remove(player);
 
         return Task.CompletedTask;
     }
@@ -109,7 +128,7 @@ public sealed class IdolsModule : IModule, IDisposable
 
     async Task OnPluginHandshakeAsync(Player player)
     {
-        var sync = IdolBoardService.BuildSync(player, "Idol Board synced.", succeeded: true, openPanel: false);
+        var sync = IdolBoardService.BuildSync(player, string.Empty, succeeded: true, openPanel: false);
         await _bridge.SendBoardSyncAsync(player, sync).ConfigureAwait(false);
     }
 
@@ -119,7 +138,7 @@ public sealed class IdolsModule : IModule, IDisposable
         {
             case IdolBoardProtocol.SyncRequestType:
             {
-                var sync = IdolBoardService.BuildSync(player, "Idol Board synced.", succeeded: true, openPanel: false);
+                var sync = IdolBoardService.BuildSync(player, string.Empty, succeeded: true, openPanel: false);
                 await _bridge.SendBoardSyncAsync(player, sync).ConfigureAwait(false);
                 break;
             }
@@ -138,6 +157,20 @@ public sealed class IdolsModule : IModule, IDisposable
                 {
                     await _bridge.SendToastAsync(player, toast).ConfigureAwait(false);
                 }
+                break;
+            }
+
+            case IdolBoardProtocol.RepositionRequestType:
+            {
+                if (!NativeBridgeProtocol.TryParseRepositionRequest(payloadJson, out var req))
+                {
+                    await _bridge.SendToastAsync(player, new IdolBoardToast("Idol Board", "Invalid move request.", "Warning")).ConfigureAwait(false);
+                    return;
+                }
+
+                var (sync, toast) = await IdolBoardService.RepositionIdolAsync(player, req).ConfigureAwait(false);
+                await _bridge.SendBoardSyncAsync(player, sync).ConfigureAwait(false);
+                if (toast is not null) await _bridge.SendToastAsync(player, toast).ConfigureAwait(false);
                 break;
             }
 
@@ -184,9 +217,10 @@ public sealed class IdolsModule : IModule, IDisposable
             return;
         }
 
-        if (string.Equals(sub, "unmigrate", StringComparison.OrdinalIgnoreCase))
+        bool toLegacy = string.Equals(sub, "unmigrate", StringComparison.OrdinalIgnoreCase);
+        if (toLegacy || string.Equals(sub, "clear", StringComparison.OrdinalIgnoreCase))
         {
-            var (_, _, sync) = await IdolBoardService.UnmigrateBoardToLegacyAsync(player).ConfigureAwait(false);
+            var sync = await IdolBoardService.ClearBoardAsync(player, toLegacy).ConfigureAwait(false);
             if (_bridge.IsPluginReady(player))
             {
                 await _bridge.SendBoardSyncAsync(player, sync).ConfigureAwait(false);
@@ -197,7 +231,7 @@ public sealed class IdolsModule : IModule, IDisposable
 
         if (string.IsNullOrEmpty(sub) && _bridge.IsPluginReady(player))
         {
-            var sync = IdolBoardService.BuildSync(player, "Idol Board opened.", succeeded: true, openPanel: true);
+            var sync = IdolBoardService.BuildSync(player, string.Empty, succeeded: true, openPanel: true);
             await _bridge.SendBoardSyncAsync(player, sync).ConfigureAwait(false);
             return;
         }

@@ -3,12 +3,10 @@
   "name": "Idols",
   "description": "Legacy of Phrecia's Idols: items with map modifiers that affect every map you open while they lie in the Idol inventory, with an optional LECE 32-cell Idol Board.",
   "author": "mrnamwen",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "compatibleClientVersions": [
-    "0.7.0-beta",
-    "0.7.1-beta",
-    "0.7.2-beta",
-    "0.7.3-beta"
+    "0.7.3-beta",
+    "0.7.4-beta"
   ],
   "kind": "feature",
   "leagues": "listed",
@@ -17,7 +15,7 @@
   ],
   "nativeClient": {
     "required": false,
-    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "sdkVersionRange": ">=1.7.0 <2.0.0",
     "supportedBuilds": [
       "3.29.3d",
       "3.29.3c"
@@ -25,15 +23,66 @@
     "assembly": "idols.Client.dll",
     "payloadDir": "client-assets",
     "overlays": [
-      "Metadata/UI/Mods/Idols/IdolsBoardPanel.ui"
+      "Metadata/UI/Mods/Idols/IdolsBoardPanel.ui",
+      "Metadata/UI/Mods/Idols/IdolsDrag.ui"
     ],
     "replaces": [],
     "rawAccess": false,
     "serverHalf": {
       "id": "idols",
-      "minVersion": "1.1.0",
+      "minVersion": "1.3.0",
       "supportsGracefulFallback": true,
       "channelName": "idols"
-    }
+    },
+    "spritePatches": [
+      {
+        "name": "Art/2DArt/UIImages/InGame/IdolBoardNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Idols/IdolBoard.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/IdolBoardNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Idols/IdolBoard.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/IdolBoardHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Idols/IdolBoard.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/IdolBoardHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Idols/IdolBoard.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/IdolBoardDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Idols/IdolBoard.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/IdolBoardDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Idols/IdolBoard.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      }
+    ]
   }
 }

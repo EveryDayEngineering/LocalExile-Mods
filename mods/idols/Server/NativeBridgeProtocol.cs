@@ -1,6 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -17,86 +15,93 @@ namespace GameServer.Modules.Idols;
 internal sealed class NativeBridgeProtocol
 {
     public const byte HostRulesetId = 0xA0;
-    public const uint EnvelopeMagic = 0x4E4D4F44; // "NMOD"
-    public const ushort ProtocolVersion = 1;
-    public const string SystemChannel = "__host";
-    public const string ModChannel = IdolBoardProtocol.ChannelName;
-    public const string ClientHandshakeType = "ClientHandshake";
-    public const string ServerHandshakeType = "ServerHandshake";
-    const string GatewayBusDomainKey = "LocalExile.NativeMods.GatewayBus.v1";
+    public const ushort ProtocolVersion = BridgeFrames.Version;
+    const string SystemChannel = "__host";
+    const string ModChannel = IdolBoardProtocol.ChannelName;
+    const string ServerHandshakeType = "ServerHandshake";
 
     public sealed class ClientStatus
     {
         public bool HasNativeHost;
         public bool HasIdolsPlugin;
+        public BridgeFrames.Receiver Chunks { get; } = new();
     }
 
     readonly ConditionalWeakTable<Player, ClientStatus> _clients = new();
-    long _sequence;
 
-    public ClientStatus? StatusOf(Player player) =>
-        _clients.TryGetValue(player, out var status) ? status : null;
+    public ClientStatus? StatusOf(Player player)
+    {
+        if (_clients.TryGetValue(player, out var status) && status.HasNativeHost) return status;
+        if (GatewayBridgeBus.TryReplay(Client.For(player).ConnectionId, out var envelope)
+            && TryReadHandshake(envelope, out bool installed))
+        {
+            status = _clients.GetOrCreateValue(player);
+            status.HasNativeHost = true;
+            status.HasIdolsPlugin = installed;
+        }
+        return status;
+    }
 
-    public bool IsPluginReady(Player player) =>
-        _clients.TryGetValue(player, out var status) && status.HasIdolsPlugin;
+    public bool IsPluginReady(Player player) => StatusOf(player)?.HasIdolsPlugin == true;
 
-    public void Remove(Player player) => _clients.Remove(player);
+    public void Remove(Player player)
+    {
+        _clients.Remove(player);
+        GatewayBridgeBus.Forget(Client.For(player).ConnectionId);
+    }
 
-    public void Clear() => _clients.Clear();
+    public void Clear()
+    {
+        // Leave the shared handshake intact for reloading mods. Only a departing connection evicts it.
+        foreach (var (player, status) in _clients)
+            if (status.HasIdolsPlugin && !player.Closed && !player.LeavingArea)
+                _ = SendBoardSyncAsync(player, new([], [], IdolBoardGeometry.ActiveCellCount, 0, 0, [], "", Available: false));
+        _clients.Clear();
+    }
 
-    /// <summary>
-    /// Handles incoming <c>C→S 0x02CA</c> packets for ruleset <c>0xA0</c>:
-    /// returns <c>false</c> for <c>ClientHandshake</c> (so all dual mods and any external bus also see it),
-    /// and returns <c>true</c> for messages addressed to the <c>"idols"</c> channel.
-    /// </summary>
     public async Task<bool> TryHandleRulesetActionAsync(
         Player player,
         byte[] message,
         Func<Player, Task> onPluginHandshake,
         Func<Player, string, string, Task> onChannelMessage)
     {
+        if (player.Closed || player.LeavingArea) return false;
         byte row;
         byte[] payload;
         try { (row, payload) = InstanceRulesets.ReadAction(message); }
         catch (InvalidDataException) { return false; }
 
         if (row != HostRulesetId) return false;
-        if (!TryDecodeEnvelope(payload, out string channel, out string messageType, out string payloadJson))
-            return false;
-
-        if (string.Equals(channel, SystemChannel, StringComparison.Ordinal)
-            && string.Equals(messageType, ClientHandshakeType, StringComparison.Ordinal))
+        if (BridgeFrames.IsChunk(payload))
         {
-            bool hasPlugin = ParseHasIdolsPlugin(payloadJson);
+            if (_clients.GetOrCreateValue(player).Chunks.Feed(payload) is not { } complete) return false;
+            payload = complete;
+        }
+
+        if (!BridgeFrames.TryDecode(payload, out var envelope)) return false;
+        if (TryReadHandshake(envelope, out bool installed))
+        {
             var status = _clients.GetOrCreateValue(player);
             status.HasNativeHost = true;
-            status.HasIdolsPlugin = hasPlugin;
-
-            if (!HasExternalGatewayBus())
-            {
-                string handshakeJson = SerializeServerHandshakeJson();
-                await SendEnvelopeAsync(player, SystemChannel, ServerHandshakeType, handshakeJson,
-                    "0x02c9 NativeMods ServerHandshake (0xA0 idols)").ConfigureAwait(false);
-            }
-
-            if (hasPlugin)
-            {
-                await onPluginHandshake(player).ConfigureAwait(false);
-            }
-
+            status.HasIdolsPlugin = installed;
+            if (GatewayBridgeBus.Remember(Client.For(player).ConnectionId, payload, envelope.Sequence))
+                await SendEnvelopeAsync(player, SystemChannel, ServerHandshakeType, SerializeServerHandshakeJson(),
+                    "0x02c9 LECE ServerHandshake").ConfigureAwait(false);
+            if (installed) await onPluginHandshake(player).ConfigureAwait(false);
             return false;
         }
 
-        if (string.Equals(channel, ModChannel, StringComparison.Ordinal))
+        if (envelope.Channel != ModChannel) return false;
+        // An explicit sync also handles a client half loaded after the original handshake.
+        if (envelope.Type == IdolBoardProtocol.SyncRequestType)
         {
             var status = _clients.GetOrCreateValue(player);
             status.HasNativeHost = true;
             status.HasIdolsPlugin = true;
-            await onChannelMessage(player, messageType, payloadJson).ConfigureAwait(false);
-            return true;
         }
-
-        return false;
+        if (IsPluginReady(player))
+            await onChannelMessage(player, envelope.Type, envelope.Json).ConfigureAwait(false);
+        return true;
     }
 
     public Task SendBoardSyncAsync(Player player, IdolBoardStateSync sync)
@@ -135,71 +140,88 @@ internal sealed class NativeBridgeProtocol
         }
     }
 
-    public static bool TryParseRemoveRequest(string json, out RemoveIdolRequest request)
+    public static bool TryParseRepositionRequest(string json, out RepositionIdolRequest request)
     {
-        request = new RemoveIdolRequest(0);
+        request = new(0, -1, -1);
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-            if (!TryGetUInt32(doc.RootElement, "itemId", out uint itemId)) return false;
-            request = new RemoveIdolRequest(itemId);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !TryGetUInt32(root, "itemId", out uint itemId)
+                || !TryGetInt32(root, "col", out int col) || !TryGetInt32(root, "row", out int row)) return false;
+            request = new(itemId, col, row);
             return true;
         }
-        catch (JsonException)
-        {
-            return false;
-        }
+        catch (JsonException) { return false; }
     }
 
-    async Task SendEnvelopeAsync(Player player, string channel, string messageType, string payloadJson, string log)
+    public static bool TryParseRemoveRequest(string json, out RemoveIdolRequest request)
     {
-        if (player.Closed || player.LeavingArea) return;
-        long seq = Interlocked.Increment(ref _sequence);
-        byte[] frame = EncodeEnvelope(channel, messageType, payloadJson, seq);
-        byte[] packet = InstanceRulesets.Data(HostRulesetId, frame);
-        try
-        {
-            await Program.Send(player, packet, log).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Ignore transient send errors during disconnect or unload.
-        }
-    }
-
-    static bool HasExternalGatewayBus()
-    {
-        if (AppDomain.CurrentDomain.GetData(GatewayBusDomainKey) is not ConcurrentDictionary<string, object> state)
-            return false;
-        if (!state.TryGetValue("participants", out object? raw)
-            || raw is not ConcurrentDictionary<string, object[]> participants)
-            return false;
-        return !participants.IsEmpty;
-    }
-
-    static bool ParseHasIdolsPlugin(string json)
-    {
+        request = new(0);
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object
-                || !TryGetPropertyIgnoreCase(doc.RootElement, "installedMods", out var mods)
-                || mods.ValueKind != JsonValueKind.Array)
-                return false;
-            foreach (var entry in mods.EnumerateArray())
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !TryGetUInt32(root, "itemId", out uint itemId)) return false;
+            bool Specified(string name) => TryGetPropertyIgnoreCase(root, name, out var prop) && prop.ValueKind != JsonValueKind.Null;
+            if (!Specified("targetCol") && !Specified("targetRow") && !Specified("targetInventoryId"))
+                request = new(itemId);
+            else
             {
-                if (entry.ValueKind == JsonValueKind.Object
-                    && TryGetPropertyIgnoreCase(entry, "id", out var idProp)
-                    && idProp.ValueKind == JsonValueKind.String
-                    && string.Equals(idProp.GetString(), IdolBoardProtocol.ModId, StringComparison.OrdinalIgnoreCase))
-                    return true;
+                if (!TryGetInt32(root, "targetCol", out int col) || !TryGetInt32(root, "targetRow", out int row)) return false;
+                uint? target = null;
+                if (Specified("targetInventoryId"))
+                {
+                    if (!TryGetUInt32(root, "targetInventoryId", out uint id)) return false;
+                    target = id;
+                }
+                request = new(itemId, col, row, target);
+            }
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    static async Task SendEnvelopeAsync(Player player, string channel, string messageType, string json, string log)
+    {
+        long sequence = GatewayBridgeBus.NextSequence();
+        var bytes = BridgeFrames.Encode(channel, messageType, json, sequence);
+        uint transferId = (uint)sequence;
+        if (transferId == 0) transferId = (uint)GatewayBridgeBus.NextSequence();
+        try
+        {
+            foreach (var frame in BridgeFrames.Split(bytes, transferId))
+            {
+                if (player.Closed || player.LeavingArea) return;
+                await Program.Send(player, InstanceRulesets.Data(HostRulesetId, frame), log).ConfigureAwait(false);
             }
         }
-        catch (JsonException)
+        catch (Exception) when (player.Closed || player.LeavingArea) { }
+    }
+
+    static bool TryReadHandshake(BridgeFrames.Envelope envelope, out bool installed)
+    {
+        installed = false;
+        if (envelope.Channel != SystemChannel || envelope.Type != "ClientHandshake") return false;
+        try
         {
+            using var doc = JsonDocument.Parse(envelope.Json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !TryGetInt32(doc.RootElement, "protocolVersion", out int version) || version != ProtocolVersion
+                || !TryGetPropertyIgnoreCase(doc.RootElement, "installedMods", out var mods)
+                || mods.ValueKind != JsonValueKind.Array) return false;
+            foreach (var entry in mods.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.Object && TryGetPropertyIgnoreCase(entry, "id", out var id)
+                    && id.ValueKind == JsonValueKind.String && string.Equals(id.GetString(), IdolBoardProtocol.ModId, StringComparison.OrdinalIgnoreCase))
+                {
+                    installed = true;
+                    break;
+                }
+            }
+            return true;
         }
-        return false;
+        catch (JsonException) { return false; }
     }
 
     static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
@@ -240,7 +262,7 @@ internal sealed class NativeBridgeProtocol
         {
             w.WriteStartObject();
             w.WriteString("serverVersion", "LocalExile-3.29.3d");
-            w.WriteString("bridgeVersion", "1.2.3");
+            w.WriteString("bridgeVersion", "1.7.0");
             w.WriteNumber("protocolVersion", ProtocolVersion);
             w.WriteNumber("hostRulesetId", HostRulesetId);
             w.WriteNumber("preferredTransport", 1); // NetTransportKind.HostRuleset
@@ -298,6 +320,7 @@ internal sealed class NativeBridgeProtocol
                 w.WriteNumber("rarity", inv.Rarity);
                 w.WriteBoolean("identified", inv.Identified);
                 w.WriteString("iconPath", inv.IconPath);
+                w.WriteString("placementRefusal", inv.PlacementRefusal);
                 w.WriteStartArray("modLines");
                 foreach (string line in inv.ModLines) w.WriteStringValue(line);
                 w.WriteEndArray();
@@ -314,6 +337,8 @@ internal sealed class NativeBridgeProtocol
             w.WriteString("statusMessage", sync.StatusMessage);
             w.WriteBoolean("succeeded", sync.Succeeded);
             w.WriteBoolean("openPanel", sync.OpenPanel);
+            w.WriteNumber("mainInventoryId", sync.MainInventoryId);
+            w.WriteBoolean("available", sync.Available);
             w.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
@@ -331,71 +356,5 @@ internal sealed class NativeBridgeProtocol
             w.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
-
-    public static byte[] EncodeEnvelope(string channel, string messageType, string payloadJson, long sequence)
-    {
-        byte[] channelBytes = Encoding.UTF8.GetBytes(channel);
-        byte[] typeBytes = Encoding.UTF8.GetBytes(messageType);
-        byte[] payloadBytes = Encoding.UTF8.GetBytes(payloadJson);
-
-        int totalLength = 4 + 2 + 2 + channelBytes.Length + 2 + typeBytes.Length + 4 + payloadBytes.Length + 8;
-        byte[] buffer = new byte[totalLength];
-        Span<byte> span = buffer;
-        int offset = 0;
-
-        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(offset, 4), EnvelopeMagic);
-        offset += 4;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), ProtocolVersion);
-        offset += 2;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), (ushort)channelBytes.Length);
-        offset += 2;
-        channelBytes.CopyTo(span.Slice(offset, channelBytes.Length));
-        offset += channelBytes.Length;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), (ushort)typeBytes.Length);
-        offset += 2;
-        typeBytes.CopyTo(span.Slice(offset, typeBytes.Length));
-        offset += typeBytes.Length;
-        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(offset, 4), (uint)payloadBytes.Length);
-        offset += 4;
-        payloadBytes.CopyTo(span.Slice(offset, payloadBytes.Length));
-        offset += payloadBytes.Length;
-        BinaryPrimitives.WriteInt64BigEndian(span.Slice(offset, 8), sequence);
-
-        return buffer;
-    }
-
-    public static bool TryDecodeEnvelope(ReadOnlySpan<byte> frame, out string channel, out string messageType, out string payloadJson)
-    {
-        channel = string.Empty;
-        messageType = string.Empty;
-        payloadJson = string.Empty;
-
-        if (frame.Length < 22) return false;
-        int offset = 0;
-        if (BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4)) != EnvelopeMagic)
-            return false;
-        offset += 4;
-
-        // protocolVersion (u16 BE)
-        offset += 2;
-
-        ushort channelLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
-        offset += 2;
-        if (offset + channelLen + 2 > frame.Length) return false;
-        channel = Encoding.UTF8.GetString(frame.Slice(offset, channelLen));
-        offset += channelLen;
-
-        ushort typeLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
-        offset += 2;
-        if (offset + typeLen + 4 > frame.Length) return false;
-        messageType = Encoding.UTF8.GetString(frame.Slice(offset, typeLen));
-        offset += typeLen;
-
-        uint payloadLen = BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4));
-        offset += 4;
-        if (offset + (long)payloadLen + 8 > frame.Length) return false;
-        payloadJson = Encoding.UTF8.GetString(frame.Slice(offset, (int)payloadLen));
-        return true;
     }
 }
