@@ -106,18 +106,61 @@ public sealed class IdolsClientMod : IClientMod
         _menu = null;
     }
 
-    void EnsureHud(float height)
+    void EnsureHud(CameraState camera)
     {
-        if (height <= 0 || (_hud is not null && height == _hudHeight)) return;
-        ReleaseHud();
-        _hudHeight = height;
+        float height = camera.ViewportHeight;
+        if (camera.ViewportWidth < 320 || height < 200) return;
         float units = CameraState.VirtualUiHeight / height;
-        float size = Math.Clamp(MathF.Round(40 + height / 180), 44, 48) * units;
-        _hud = Game.Screens.RegisterSlot(ScreenSlot.HudTopRight, IdolBoardProtocol.SlotOpenPanelId,
-            "Metadata/UI/Mods/Idols/IdolsHud.ui", new(Order: 60, Width: size, Height: size, Spacing: 6 * units));
-        _hud.Mounted += BindLauncher;
-        _hud.Unmounted += UnbindLauncher;
-        if (_hud.Control is { } control) BindLauncher(control);
+        float size = MathF.Round(Math.Clamp(MathF.Round(40 + height / 180), 44, 48) * units);
+        float gap = MathF.Round(6 * units);
+        float inset = MathF.Round(12 * units);
+        if (_hud is null || height != _hudHeight)
+        {
+            ReleaseHud();
+            _hudHeight = height;
+            // Register ahead of LECE's transient toast slot (order -100) and immediately after Loot Tools (-110)
+            // so appearing toasts never displace the Idol Board button.
+            _hud = Game.Screens.RegisterSlot(ScreenSlot.HudTopRight, IdolBoardProtocol.SlotOpenPanelId,
+                "Metadata/UI/Mods/Idols/IdolsHud.ui", new(Order: -105, Width: size, Height: size, Spacing: gap));
+            _hud.Mounted += BindLauncher;
+            _hud.Unmounted += UnbindLauncher;
+            if (_hud.Control is { } control) BindLauncher(control);
+        }
+
+        if (_hud.Control is not { NativeHandle: not 0 } hudRoot) return;
+        float viewWidth = camera.ViewportWidth * units;
+        float right = viewWidth - inset;
+        float top = inset;
+        if (Game.Screens.GetPanelControl(GamePanel.Minimap) is { Visible: true, Rect: { X: > 0, Width: > 0 } mapRect } && mapRect.X < viewWidth)
+            right = Math.Min(right, mapRect.X - inset);
+        bool rightOpen = Game.Screens.IsPanelOpen(GamePanel.Inventory) || Game.Screens.IsPanelOpen(GamePanel.RightSide);
+        if (rightOpen && Game.Screens.GetPanelControl(GamePanel.RightSide) is { Visible: true, Rect.X: > 0 } rightPanel)
+            right = Math.Min(right, rightPanel.Rect.X - inset);
+
+        // If another HUD toolbar sits directly above us at the same right edge (e.g. Loot Tools), stack below it.
+        if (Game.Screens.GetPanelControl(GamePanel.Hud) is { Visible: true } hudPanel
+            && hudPanel.Find("loottools_rail") is { Visible: true, Rect: { Width: > 0, Height: > 0 } railRect }
+            && Math.Abs((railRect.X + railRect.Width) - right) < size)
+        {
+            top = railRect.Y + railRect.Height + gap;
+        }
+
+        float minRight = inset + size;
+        float maxRight = viewWidth - inset;
+        if (maxRight <= minRight) return;
+        right = Math.Clamp(right, minRight, maxRight);
+        float targetX = MathF.Round(right - size);
+        float targetY = MathF.Round(top);
+        var cur = hudRoot.Rect;
+        if (Math.Abs(cur.Width - size) > 1f || Math.Abs(cur.Height - size) > 1f)
+        {
+            hudRoot.SetSize(size, size);
+            hudRoot.UpdateLayout();
+        }
+        if (Math.Abs(hudRoot.Rect.X - targetX) > 1f || Math.Abs(hudRoot.Rect.Y - targetY) > 1f)
+            hudRoot.MoveTo(targetX, targetY);
+        if (_launcher is not null && (Math.Abs(_launcher.Rect.Width - size) > 1f || Math.Abs(_launcher.Rect.Height - size) > 1f))
+            _launcher.SetSize(size, size);
     }
 
     void BindLauncher(IUiControl root)
@@ -169,7 +212,7 @@ public sealed class IdolsClientMod : IClientMod
             _toggle = Game.Input.Keybinds.Register(IdolBoardProtocol.TogglePanelKeybindId, "Toggle Phrecia Idol Board",
                 KeyChord.FromKey('I', KeyModifiers.Alt), Toggle, allowWhenTextInputFocused: false, suppressGameInput: true);
             ReserveMenu();
-            EnsureHud(Game.Camera.GetState().ViewportHeight);
+            EnsureHud(Game.Camera.GetState());
         }
         if (sync.StatusMessage.Length != 0 || _pendingSeconds >= 4) _pending = false;
         if (sync.OpenPanel && _input is null) Open(refresh: false);
@@ -330,7 +373,7 @@ public sealed class IdolsClientMod : IClientMod
             }
         }
         var camera = Game.Camera.GetState();
-        EnsureHud(camera.ViewportHeight);
+        EnsureHud(camera);
         if (_input is null || _state is null) return;
         var panels = Game.Screens.ActivePanels;
         bool hasBag = (panels & GamePanel.Inventory) != 0;

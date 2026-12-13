@@ -42,9 +42,9 @@ internal sealed class BoardView : IDisposable
             Require<IButton>(_panel, "close_button").Clicked += close;
             _migrate.Clicked += migrate;
             _drag = game.Ui.Load("Metadata/UI/Mods/Idols/IdolsDrag.ui", "idols_drag");
-            _source = Require<IUiControl>(_drag, "source");
-            _valid = Require<IUiControl>(_drag, "valid");
-            _invalid = Require<IUiControl>(_drag, "invalid");
+            _source = Require<IUiControl>(_drag, "drag_source");
+            _valid = Require<IUiControl>(_drag, "drag_valid");
+            _invalid = Require<IUiControl>(_drag, "drag_invalid");
         }
         catch
         {
@@ -172,15 +172,16 @@ internal sealed class BoardView : IDisposable
 
     static void Position(IUiControl control, float x, float y)
     {
+        float rx = MathF.Round(x), ry = MathF.Round(y);
         if (!control.Visible) control.Visible = true;
         var r = control.Rect;
-        if (Math.Abs(r.X - x) < 0.5f && Math.Abs(r.Y - y) < 0.5f) return;
+        if (Math.Abs(r.X - rx) <= 1f && Math.Abs(r.Y - ry) <= 1f) return;
         control.UpdateLayout();
-        if (!control.MoveTo(x, y))
+        if (!control.MoveTo(rx, ry))
         {
             var actual = control.Rect;
-            if (actual.Width <= 0 || Math.Abs(actual.X - x) > 2 || Math.Abs(actual.Y - y) > 2)
-                throw new InvalidOperationException($"Could not position {control.Id} at ({x}, {y}).");
+            if (actual.Width <= 0 || Math.Abs(actual.X - rx) > 2 || Math.Abs(actual.Y - ry) > 2)
+                throw new InvalidOperationException($"Could not position {control.Id} at ({rx}, {ry}).");
         }
     }
 
@@ -188,10 +189,10 @@ internal sealed class BoardView : IDisposable
     {
         Hover(null);
         _drag.Visible = true;
-        _drag.SetSize(_screenWidth, CameraState.VirtualUiHeight);
+        _drag.SetSize(MathF.Round(_screenWidth), CameraState.VirtualUiHeight);
         _drag.UpdateLayout();
         Position(_drag, 0, 0);
-        _source.SetSize(from.Width, from.Height);
+        _source.SetSize(MathF.Round(from.Width), MathF.Round(from.Height));
         Position(_source, from.X, from.Y);
         _ghost = Picture(item, -1);
     }
