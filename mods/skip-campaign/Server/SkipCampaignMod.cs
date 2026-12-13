@@ -35,6 +35,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
     readonly NativeBridgeProtocol _bridge;
     SkipCampaignHandler? _handler;
     bool _disposed;
+    CancellationToken _stopping;
 
     public SkipCampaignMod()
     {
@@ -43,6 +44,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
 
     public void Load(IModContext mod)
     {
+        _stopping = mod.Lifetime.Stopping;
         SkipCampaignSettings settings = LoadSettings(mod);
         _handler = new SkipCampaignHandler(
             settings,
@@ -86,7 +88,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
 
     Task OnCharacterCreated(CharacterCreatedContext ctx)
     {
-        if (_handler is not { } handler) return Task.CompletedTask;
+        if (_stopping.IsCancellationRequested || _handler is not { } handler) return Task.CompletedTask;
 
         SkipCampaignCharacterCreatedEffect effect = handler.OnCharacterCreated(
             new SkipCampaignCharacterCreatedInput(
@@ -110,7 +112,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
 
     async Task OnPlayerEntered(Player player)
     {
-        if (_handler is not { } handler) return;
+        if (_stopping.IsCancellationRequested || _handler is not { } handler) return;
 
         if (player.Character.Id is { } id && handler.TakeDenial(id) is { } denial)
         {
@@ -120,9 +122,18 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         }
 
         var adapter = new LocalExilePlayerWorldAdapter(player, Program.WorldOf(player));
-        SkipCampaignFirstEnterResult result = await handler.OnFirstEnterAsync(adapter).ConfigureAwait(false);
+        SkipCampaignFirstEnterResult result = await handler.OnFirstEnterAsync(adapter, _stopping).ConfigureAwait(false);
+        if (_stopping.IsCancellationRequested) return;
         if (result.Applied && result.Notice is { } notice)
         {
+            if (result.TravelFailure is { } retry)
+            {
+                _bridge.QueueNotice(player.Character.Id, player.Character.Name, notice, deferChatSummary: true);
+                await Client.For(player).SendChat($"[Skip Campaign] {retry}").ConfigureAwait(false);
+                await _bridge.EnsureConfigSyncedAsync(player).ConfigureAwait(false);
+                return;
+            }
+
             if (_bridge.IsPluginReady(player) && !player.LeavingArea)
             {
                 await _bridge.SendAppliedNoticeAsync(player, notice).ConfigureAwait(false);
@@ -136,6 +147,8 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         }
         else
         {
+            if (result.DenialReason is { } reason)
+                await Client.For(player).SendChat($"[Skip Campaign] {reason}").ConfigureAwait(false);
             if (_bridge.TakeDeferredChatSummary(player) is { } deferredNotice)
             {
                 await Client.For(player).SendChat(FormatChatSummary(deferredNotice)).ConfigureAwait(false);
@@ -149,23 +162,24 @@ public sealed class SkipCampaignMod : IMod, IDisposable
 
     Task OnPlayerLeaving(Player player, string _)
     {
-        _bridge.Remove(player, clearBus: player.Closed);
+        _bridge.Remove(player);
         return Task.CompletedTask;
     }
 
     Task<bool> HandleRulesetAction(Player player, byte[] message) =>
-        _bridge.TryHandleRulesetActionAsync(player, message);
+        _stopping.IsCancellationRequested ? Task.FromResult(false) : _bridge.TryHandleRulesetActionAsync(player, message);
 
     async Task HandleCommand(Player player, string[] args)
     {
-        if (_handler is not { } handler) return;
+        if (_stopping.IsCancellationRequested || _handler is not { } handler) return;
 
         string sub = args.Length > 0 ? args[0].Trim() : string.Empty;
         if (string.Equals(sub, "apply", StringComparison.OrdinalIgnoreCase))
         {
             var adapter = new LocalExilePlayerWorldAdapter(player, Program.WorldOf(player));
-            SkipCampaignFirstEnterResult result = await handler.ApplyDirectAsync(adapter).ConfigureAwait(false);
+            SkipCampaignFirstEnterResult result = await handler.ApplyDirectAsync(adapter, _stopping).ConfigureAwait(false);
 
+            if (_stopping.IsCancellationRequested) return;
             if (result.TravelRetried)
             {
                 string destName = ResolveAreaDisplayName(result.TravelTargetAreaId ?? handler.Settings.StartingAreaId);
@@ -184,9 +198,9 @@ public sealed class SkipCampaignMod : IMod, IDisposable
 
             if (result.Notice is { } notice)
             {
-                if (result.TravelInitiated || player.LeavingArea)
+                if (result.TravelTargetAreaId is not null || player.LeavingArea)
                 {
-                    // Destination travel is already in flight (LeavingArea == true): queue both the LECE
+                    // Travel may still need a retry. Queue both the LECE
                     // toast and chat summary keyed by character GUID so they deliver cleanly after arrival.
                     _bridge.QueueNotice(player.Character.Id, player.Character.Name, notice, deferChatSummary: true);
                 }
@@ -224,7 +238,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         string? pendingTravel = SkipCampaignHandler.GetPendingTravelArea(world);
         string charState = SkipCampaignHandler.IsPersistedFinalized(world)
             ? (pendingTravel is not null ? $"applied (travel pending to {ResolveAreaDisplayName(pendingTravel)})" : "applied")
-            : "not applied";
+            : world.GetCharacterData(SkipCampaignProtocol.PendingCharacterDataKey) is not null ? "pending" : "not applied";
 
         await Client.For(player).SendChat(string.Create(
             CultureInfo.InvariantCulture,
@@ -232,12 +246,22 @@ public sealed class SkipCampaignMod : IMod, IDisposable
             .ConfigureAwait(false);
     }
 
-    static void PersistPendingRecord(SkipCampaignPendingGrant grant)
-    {
-        if (!Saves.IsOpen || string.IsNullOrWhiteSpace(grant.CharacterName)) return;
-        string encoded = SkipCampaignHandler.EncodePendingRecord(grant);
-        CharacterSaves.ChangeModuleData(grant.CharacterName.Trim(), SkipCampaignProtocol.PendingCharacterDataKey, _ => encoded);
-    }
+    static bool PersistPendingRecord(SkipCampaignPendingGrant grant) =>
+        Saves.IsOpen && SavePending(grant.CharacterName, grant.Account, grant.League,
+            grant.CharacterId, SkipCampaignHandler.EncodePendingRecord(grant));
+
+    internal static bool SavePending(string name, string account, string league, Guid id, string encoded) =>
+        Saves.Atomically(() =>
+        {
+            // Save keys are names. Revalidate the authoritative identity before a name can be reused.
+            if (!CharacterSaves.GetLeagueCharacters(account, league).Any(c => c.Id == id && c.Name == name)
+                || CharacterSaves.ModuleData(name, Game.HardcoreDeathMark) is { Length: > 0 }
+                || CharacterSaves.ModuleData(name, SkipCampaignProtocol.FinalizedCharacterDataKey) is not null
+                || !CharacterSaves.ChangeModuleData(name, SkipCampaignProtocol.PendingCharacterDataKey,
+                    current => current is null ? encoded : null)) return false;
+            Saves.FlushSession(name, account, league);
+            return true;
+        });
 
     static SkipCampaignSettings LoadSettings(IModContext mod)
     {
@@ -258,8 +282,8 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         }
         catch (Exception ex)
         {
-            mod.Log($"Using default settings ({ex.Message}).");
-            return SkipCampaignSettings.Default;
+            mod.Log($"Skip Campaign disabled because settings could not be loaded ({ex.Message}).");
+            return SkipCampaignSettings.Default with { Enabled = false };
         }
     }
 
@@ -268,6 +292,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
     {
         if (string.IsNullOrWhiteSpace(areaId)) return SkipCampaignProtocol.DefaultStartingAreaId;
         string trimmed = areaId.Trim();
+        if (trimmed == SkipCampaignProtocol.DefaultStartingAreaId) return trimmed;
         var town = WorldAreaTowns.Load(ClientTables.TableOrNull("WorldAreas"))
             .FirstOrDefault(t => string.Equals(t.Id, trimmed, StringComparison.OrdinalIgnoreCase));
         if (town.Id is { } id) return id;
@@ -319,10 +344,54 @@ public sealed class SkipCampaignMod : IMod, IDisposable
                     League: c.League,
                     AreaId: c.AreaId,
                     LastTown: c.LastTown,
-                    HardcoreDead: c.HardcoreDead,
+                    HardcoreDead: c.HardcoreDead || CharacterSaves.ModuleData(c.Name, Game.HardcoreDeathMark) is { Length: > 0 },
                     PermanentlyDead: c.PermanentlyDead))];
         }
     }
+
+    internal static SkipCampaignCommit? CommitRewards(string name, string account, string league, Guid id,
+        string expectedPending, SkipCampaignSettings settings, string? pendingTravel, Func<AccountStash> getStash) =>
+        Saves.Atomically<SkipCampaignCommit?>(() =>
+        {
+            const string pendingKey = SkipCampaignProtocol.PendingCharacterDataKey;
+            const string appliedKey = SkipCampaignProtocol.FinalizedCharacterDataKey;
+            const string receiptKey = SkipCampaignProtocol.GoldReceiptCharacterDataKey;
+            if (CharacterSaves.ModuleData(name, pendingKey) != expectedPending
+                || CharacterSaves.ModuleData(name, appliedKey) is not null
+                || CharacterSaves.ModuleData(name, Game.HardcoreDeathMark) is { Length: > 0 }) return null;
+
+            var stash = getStash();
+            uint total = stash.Gold;
+            long added = 0;
+            if (settings.StartingGold > 0)
+            {
+                // A character-only restore must not replay a deposit that the league stash retained.
+                string stashKey = $"{receiptKey}:{id:N}";
+                string? receipt = stash.ModuleData(stashKey) ?? CharacterSaves.ModuleData(name, receiptKey);
+                if (receipt is null)
+                {
+                    uint before = total;
+                    total = stash.AddGold(settings.StartingGold);
+                    added = Math.Max(0L, (long)total - before);
+                    receipt = SkipCampaignHandler.EncodeGoldReceipt(id, added, DateTimeOffset.UtcNow);
+                }
+                stash.ChangeModuleData(stashKey, _ => receipt);
+                CharacterSaves.ChangeModuleData(name, receiptKey, _ => receipt);
+            }
+
+            ushort refunds = CharacterSaves.Load(name)?.RefundPoints ?? 0;
+            if (refunds < settings.RefundPoints)
+            {
+                refunds = settings.RefundPoints;
+                CharacterSaves.SetRefundPoints(name, refunds);
+            }
+            if (pendingTravel is not null)
+                CharacterSaves.ChangeModuleData(name, SkipCampaignProtocol.PendingTravelCharacterDataKey, _ => pendingTravel);
+            CharacterSaves.ChangeModuleData(name, appliedKey, _ => "1");
+            CharacterSaves.RemoveModuleData(name, pendingKey);
+            Saves.FlushSession(name, account, league);
+            return new(added, total, refunds);
+        });
 
     sealed class LocalExilePlayerWorldAdapter(Player player, IPlayerWorld world) : ISkipCampaignPlayerWorld
     {
@@ -332,12 +401,10 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         public string League => player.Character.League ?? string.Empty;
         public string CurrentAreaId => player.Layout.Id ?? string.Empty;
         public int Level => player.Pools.Level;
-        public uint Gold => world.Gold;
-        public ushort RefundPoints => world.RefundPoints;
         public int AscendancyPointsEarned => player.Character.MainAscendancy.EarnedPoints;
 
-        public bool HasQuestFlag(string flag, bool earnedOnly = false) =>
-            world.HasQuestFlag(flag, earnedOnly);
+        public bool IsTown(string areaId) =>
+            areaId == SkipCampaignProtocol.DefaultStartingAreaId || WorldAreaTowns.Load(ClientTables.TableOrNull("WorldAreas")).Any(t => t.Id == areaId);
 
         public bool CanApplyProgression(out string? refusalReason)
         {
@@ -377,29 +444,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
 
         public bool CanTravelTo(string areaId, out string? refusalReason)
         {
-            if (player.Closed)
-            {
-                refusalReason = "connection is closed";
-                return false;
-            }
-
-            if (Game.HardcoreProgressBlocked(player))
-            {
-                refusalReason = "character has a recorded Hardcore death";
-                return false;
-            }
-
-            if (player.PlayerLife == 0)
-            {
-                refusalReason = "cannot change area while dead";
-                return false;
-            }
-
-            if (player.LeavingArea || player.PendingTransfer is not null)
-            {
-                refusalReason = "area change is already in progress";
-                return false;
-            }
+            if (!CanApplyProgression(out refusalReason)) return false;
 
             if (AreaTransitionCatalog.HashOf(areaId) is not { } hash)
             {
@@ -434,22 +479,37 @@ public sealed class SkipCampaignMod : IMod, IDisposable
             {
                 bool shouldReconcile = reconcileImportedPoints && player.Character.ExtraPassivePoints > 0;
                 ushort extra = player.Character.ExtraPassivePoints;
-                Game.QuestFlagCommit? change = shouldReconcile
-                    ? Saves.Atomically(() =>
+                Game.QuestFlagCommit? change = Saves.Atomically(() =>
+                {
+                    // CommitQuestFlags updates the live player before writing the save. Restore the
+                    // reward state on rollback so an immediate retry sees the same passive delta.
+                    var character = player.Character;
+                    var flagsBefore = character.QuestFlagsSnapshot();
+                    HashSet<string> unearned = [.. character.UnearnedQuestFlags];
+                    var progress = character.SavedPassiveProgress;
+                    var refunds = character.RefundPoints;
+                    var pools = player.Pools;
+                    Saves.Db.OnRollback(() =>
                     {
-                        int before = Game.QuestPassivePoints(player);
-                        var committed = Game.CommitQuestFlags(player, flags);
-                        if (committed is null) return null;
+                        character.QuestFlags = flagsBefore;
+                        character.UnearnedQuestFlags = unearned;
+                        character.RefundPoints = refunds;
+                        character.SavedPassiveProgress = progress;
+                        player.Pools = pools;
+                    });
 
-                        int added = Game.QuestPassivePoints(player) - before;
-                        if (added > 0)
-                        {
-                            extra = (ushort)Math.Max(0, extra - added);
-                            CharacterSaves.SetExtraPassivePoints(CharacterName, extra);
-                        }
-                        return committed;
-                    })
-                    : Game.CommitQuestFlags(player, flags);
+                    int before = shouldReconcile ? Game.QuestPassivePoints(player) : 0;
+                    var committed = Game.CommitQuestFlags(player, flags);
+                    if (committed is null || !shouldReconcile) return committed;
+
+                    int added = Game.QuestPassivePoints(player) - before;
+                    if (added > 0)
+                    {
+                        extra = (ushort)Math.Max(0, extra - added);
+                        CharacterSaves.SetExtraPassivePoints(CharacterName, extra);
+                    }
+                    return committed;
+                });
 
                 if (change is null) return 0;
 
@@ -472,56 +532,35 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         public Task<int> GrantWaypointsAsync(IEnumerable<string> areaIds, string? reason = null, CancellationToken cancellationToken = default) =>
             world.GrantWaypointsAsync(areaIds, reason);
 
-        public Task<ushort> SetRefundPointsAsync(ushort points, CancellationToken cancellationToken = default) =>
-            world.SetRefundPointsAsync(points);
-
         public Task<int> AwardAscendancyAsync(IEnumerable<string> awardKeys, CancellationToken cancellationToken = default) =>
             world.AwardAscendancyAsync(awardKeys);
 
-        public async Task<(long GoldGranted, uint TotalGold, bool ReceiptConfirmed)> GrantGoldIdempotentlyAsync(
-            long delta,
-            Guid characterId,
-            string receiptKey,
-            string? reason = null,
-            CancellationToken cancellationToken = default)
+        public bool TrySavePending(string encoded) =>
+            SavePending(CharacterName, Account, League, CharacterId, encoded);
+
+        public async Task<SkipCampaignCommit?> CommitGrantAsync(
+            string expectedPending, SkipCampaignSettings settings, string? pendingTravel)
         {
-            if (delta <= 0)
+            if (!CanApplyProgression(out _)) return null;
+            var commit = CommitRewards(CharacterName, Account, League, CharacterId, expectedPending, settings,
+                pendingTravel, () => Game.PersonalStashOf(player));
+            if (commit is null) return null;
+
+            // Publish only after the transaction succeeds. A disconnect here cannot repeat rewards.
+            bool changed = player.Character.RefundPoints != commit.RefundPoints;
+            if (changed)
             {
-                return (0L, world.Gold, true);
+                player.Character.RefundPoints = commit.RefundPoints;
+                player.Character.SavedPassiveProgress = new(player.Character.MainAscendancy,
+                    player.Character.Passives, player.Character.MasteryEffects, commit.RefundPoints);
             }
-
-            if (Game.HardcoreProgressBlocked(player) || !Saves.IsOpen || string.IsNullOrWhiteSpace(CharacterName))
+            if (!player.Closed && player.Connection.PlayerSent)
             {
-                return (0L, world.Gold, false);
+                if (changed) await Game.SendPassives(player).ConfigureAwait(false);
+                if (commit.GoldGranted > 0)
+                    await Program.Send(player, InstanceEntities.Gold(commit.TotalGold), "0x02aa gold (skip-campaign)").ConfigureAwait(false);
             }
-
-            var (granted, total) = Saves.Atomically(() =>
-            {
-                if (CharacterSaves.ModuleData(CharacterName, receiptKey) is { Length: > 0 })
-                {
-                    return (0L, Game.PersonalStashOf(player).Gold);
-                }
-
-                var stash = Game.PersonalStashOf(player);
-                uint before = stash.Gold;
-                uint after = stash.AddGold(delta);
-                long actualAdded = Math.Max(0L, (long)after - before);
-                string receipt = SkipCampaignHandler.EncodeGoldReceipt(characterId, actualAdded, DateTimeOffset.UtcNow);
-                if (!CharacterSaves.ChangeModuleData(CharacterName, receiptKey, existing =>
-                    string.IsNullOrEmpty(existing) ? receipt : null))
-                {
-                    throw new InvalidOperationException($"Failed to persist gold receipt '{receiptKey}' for '{CharacterName}'.");
-                }
-
-                return (actualAdded, after);
-            });
-
-            if (granted > 0 && !player.Closed && player.Connection.PlayerSent)
-            {
-                await Program.Send(player, InstanceEntities.Gold(total), $"0x02aa gold: {total} ({reason ?? "skip-campaign"})").ConfigureAwait(false);
-            }
-
-            return (granted, total, true);
+            return commit;
         }
 
         public async Task<bool> TravelToAsync(string areaId, string reason, CancellationToken cancellationToken = default)
@@ -549,9 +588,6 @@ public sealed class SkipCampaignMod : IMod, IDisposable
 
         public string? GetCharacterData(string key) =>
             world.CharacterData.Get(key);
-
-        public bool ChangeCharacterData(string key, Func<string?, string?> change) =>
-            world.CharacterData.Change(key, change);
 
         public bool RemoveCharacterData(string key) =>
             world.CharacterData.Remove(key);

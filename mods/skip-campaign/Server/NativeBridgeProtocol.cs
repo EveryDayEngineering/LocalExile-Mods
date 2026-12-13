@@ -25,7 +25,7 @@ internal sealed class NativeBridgeProtocol
     public const int ChunkHeaderBytes = 22;
     public const int MaxRulesetPayloadBytes = 0xFFFF;
     public const int DefaultHostRulesetChunkPayloadBytes = 60_000;
-    public const int DefaultMaxReassembledBytes = 16 * 1024 * 1024;
+    public const int DefaultMaxReassembledBytes = 256 * 1024;
     public const string SystemChannel = "__host";
     public const string ModChannel = SkipCampaignProtocol.ChannelName;
     public const string ClientHandshakeType = "ClientHandshake";
@@ -72,7 +72,7 @@ internal sealed class NativeBridgeProtocol
             public long LastTicks = nowTicks;
         }
 
-        private const int MaxPendingTransfers = 32;
+        private const int MaxPendingTransfers = 4;
         private static readonly long TimeoutTicks = TimeSpan.FromSeconds(30).Ticks;
         private readonly Dictionary<uint, Transfer> _transfers = [];
         private readonly Lock _gate = new();
@@ -120,7 +120,9 @@ internal sealed class NativeBridgeProtocol
                 transfer.LastTicks = now;
                 if (transfer.Chunks[chunkIndex] is { } dup)
                 {
-                    return dup.Length == data.Length;
+                    if (data.Span.SequenceEqual(dup)) return true;
+                    _transfers.Remove(transferId);
+                    return false;
                 }
 
                 if (transfer.ReceivedBytes + data.Length > transfer.TotalBytes)
@@ -197,6 +199,7 @@ internal sealed class NativeBridgeProtocol
         }
 
         PruneExpiredNoticesIfNeeded();
+        if (_pendingNotices.Count >= MaxPendingNotices && !_pendingNotices.ContainsKey(key)) return;
         _pendingNotices[key] = new PendingArrivalEntry(notice, deferChatSummary, requireDestinationMatch, DateTimeOffset.UtcNow);
     }
 
@@ -308,7 +311,7 @@ internal sealed class NativeBridgeProtocol
         }
     }
 
-    public void Remove(Player player, bool clearBus)
+    public void Remove(Player player)
     {
         if (_clients.TryGetValue(player, out ClientStatus? status))
         {
@@ -316,7 +319,7 @@ internal sealed class NativeBridgeProtocol
             _clients.Remove(player);
         }
 
-        if (clearBus)
+        if (status is { HasNativeHost: true })
         {
             ClearClientFromBus(ResolveConnectionKey(player));
         }
@@ -327,6 +330,7 @@ internal sealed class NativeBridgeProtocol
         foreach (KeyValuePair<Player, ClientStatus> kv in _clients)
         {
             kv.Value.Reassembler.Clear();
+            if (kv.Value.HasNativeHost) ClearClientFromBus(ResolveConnectionKey(kv.Key));
         }
 
         _clients.Clear();
@@ -340,6 +344,8 @@ internal sealed class NativeBridgeProtocol
     /// </summary>
     public async Task<bool> TryHandleRulesetActionAsync(Player player, byte[] message)
     {
+        if (player.Closed || player.LeavingArea || InstanceRulesets.ActionLength(message) != message.Length)
+            return false;
         byte row;
         byte[] payload;
         try { (row, payload) = InstanceRulesets.ReadAction(message); }
@@ -370,7 +376,7 @@ internal sealed class NativeBridgeProtocol
             return false;
         }
 
-        bool hasPlugin = ParseHasSkipCampaignPlugin(payloadJson);
+        if (!TryParseHandshake(payloadJson, out bool hasPlugin)) return false;
         status.HasNativeHost = true;
         status.HasSkipCampaignPlugin = hasPlugin;
         status.ConfigSynced = false;
@@ -450,11 +456,12 @@ internal sealed class NativeBridgeProtocol
         if (TryGetCachedHandshakeFromBus(connKey, out byte[] rawBytes) &&
             TryDecodeEnvelope(rawBytes, out string channel, out string messageType, out string payloadJson, out _) &&
             string.Equals(channel, SystemChannel, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(messageType, ClientHandshakeType, StringComparison.Ordinal))
+            string.Equals(messageType, ClientHandshakeType, StringComparison.Ordinal) &&
+            TryParseHandshake(payloadJson, out bool hasPlugin))
         {
             ClientStatus hydrated = _clients.GetOrCreateValue(player);
             hydrated.HasNativeHost = true;
-            hydrated.HasSkipCampaignPlugin = ParseHasSkipCampaignPlugin(payloadJson);
+            hydrated.HasSkipCampaignPlugin = hasPlugin;
             return hydrated;
         }
 
@@ -572,6 +579,7 @@ internal sealed class NativeBridgeProtocol
                     return true;
                 }
             }
+            else if (replies.Count >= MaxBusEntries) return false;
             else if (replies.TryAdd(dedupeKey, nowTicks))
             {
                 return true;
@@ -603,6 +611,8 @@ internal sealed class NativeBridgeProtocol
             }
         }
 
+        if (handshakes.Count >= MaxBusEntries && !handshakes.ContainsKey(connectionKey)) return;
+
         // Exact 4-slot BCL layout shared with GatewayBridgeBus and ServerBridgeLite:
         // [rulesetId, envelopeBytes, isChatFallback, utcTicks]
         handshakes[connectionKey] = [HostRulesetId, rawEnvelopeBytes, isChatFallback, DateTime.UtcNow.Ticks];
@@ -621,9 +631,8 @@ internal sealed class NativeBridgeProtocol
             return false;
         }
 
-        byte cachedRuleset = (byte)entry[0];
-        bool cachedChat = (bool)entry[2];
-        if (!cachedChat && cachedRuleset != HostRulesetId)
+        if (entry[0] is not byte cachedRuleset || entry[2] is not bool cachedChat
+            || (!cachedChat && cachedRuleset != HostRulesetId))
         {
             return false;
         }
@@ -645,6 +654,10 @@ internal sealed class NativeBridgeProtocol
             return;
         }
 
+        // A full bridge owns the shared handshake while it is registered.
+        if (state.TryGetValue(BusParticipantsKey, out object? participants)
+            && participants is ConcurrentDictionary<string, object[]> { IsEmpty: false }) return;
+
         if (state.TryGetValue(BusHandshakesKey, out object? rawHandshakes) &&
             rawHandshakes is ConcurrentDictionary<string, object[]> handshakes)
         {
@@ -665,39 +678,35 @@ internal sealed class NativeBridgeProtocol
         }
     }
 
-    private static bool ParseHasSkipCampaignPlugin(string json)
+    // A handshake advertises presentation capabilities only. It never authorizes a grant.
+    internal static bool TryParseHandshake(string json, out bool hasPlugin)
     {
+        hasPlugin = false;
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("protocolVersion", out var version)
+                || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int protocol)
+                || protocol != ProtocolVersion
+                || !root.TryGetProperty("installedMods", out var mods) || mods.ValueKind != JsonValueKind.Array)
                 return false;
-            }
 
-            if ((!doc.RootElement.TryGetProperty("installedMods", out JsonElement mods) &&
-                 !doc.RootElement.TryGetProperty("mods", out mods)) ||
-                mods.ValueKind != JsonValueKind.Array)
-            {
-                return false;
-            }
-
+            bool found = false;
             foreach (JsonElement entry in mods.EnumerateArray())
             {
-                if (entry.ValueKind == JsonValueKind.Object
-                    && entry.TryGetProperty("id", out JsonElement idProp)
-                    && idProp.ValueKind == JsonValueKind.String
-                    && string.Equals(idProp.GetString(), SkipCampaignProtocol.ModId, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
+                if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("id", out var id)
+                    || id.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(id.GetString())) return false;
+                found |= string.Equals(id.GetString(), SkipCampaignProtocol.ModId, StringComparison.OrdinalIgnoreCase);
             }
+            hasPlugin = found;
+            return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
+            return false;
         }
-
-        return false;
     }
 
     private static string SerializeServerHandshakeJson()
@@ -819,7 +828,7 @@ internal sealed class NativeBridgeProtocol
         payloadJson = string.Empty;
         sequence = 0;
 
-        if (frame.Length < 22) return false;
+        if (frame.Length is < 22 or > DefaultMaxReassembledBytes) return false;
         int offset = 0;
         if (BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4)) != EnvelopeMagic)
             return false;
@@ -832,19 +841,22 @@ internal sealed class NativeBridgeProtocol
         ushort channelLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
         offset += 2;
         if (offset + channelLen + 2 > frame.Length) return false;
+        if (!System.Text.Unicode.Utf8.IsValid(frame.Slice(offset, channelLen))) return false;
         channel = Encoding.UTF8.GetString(frame.Slice(offset, channelLen));
         offset += channelLen;
 
         ushort typeLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
         offset += 2;
         if (offset + typeLen + 4 > frame.Length) return false;
+        if (!System.Text.Unicode.Utf8.IsValid(frame.Slice(offset, typeLen))) return false;
         messageType = Encoding.UTF8.GetString(frame.Slice(offset, typeLen));
         offset += typeLen;
 
         uint payloadLen = BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4));
         offset += 4;
         // Compared as long: offset + payloadLen + 8 overflows an int for a huge length.
-        if (payloadLen > int.MaxValue || offset + (long)payloadLen + 8 > frame.Length) return false;
+        if (payloadLen > int.MaxValue || offset + (long)payloadLen + 8 != frame.Length) return false;
+        if (!System.Text.Unicode.Utf8.IsValid(frame.Slice(offset, (int)payloadLen))) return false;
         payloadJson = Encoding.UTF8.GetString(frame.Slice(offset, (int)payloadLen));
         offset += (int)payloadLen;
 
@@ -907,13 +919,13 @@ internal sealed class NativeBridgeProtocol
         uint chunkLen = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(18, 4));
 
         if (transferId == 0 ||
-            totalChunks == 0 ||
+            totalChunks is 0 or > 256 || totalChunks > totalBytes ||
             chunkIndex >= totalChunks ||
             totalBytes == 0 ||
             totalBytes > (uint)maxReassembledBytes ||
             chunkLen == 0 ||
             chunkLen > totalBytes ||
-            ChunkHeaderBytes + (long)chunkLen > frame.Length)
+            ChunkHeaderBytes + (long)chunkLen != frame.Length)
         {
             return false;
         }

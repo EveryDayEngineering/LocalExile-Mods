@@ -3,8 +3,9 @@
   "name": "Skip Campaign",
   "description": "Adds an opt-in Skip Campaign toggle to character creation (with LECE) and /skipcampaign fallback so eligible characters start directly in Karui Shores with campaign quest flags, Pantheon gods, Lilly Roth unlocks, passive and refund books, Kitava penalties, waypoints, refund points, and ascendancy trials applied.",
   "author": "mrnamwen",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "compatibleClientVersions": [
+    "0.7.3-beta",
     "0.7.4-beta"
   ],
   "kind": "feature",

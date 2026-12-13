@@ -1,8 +1,8 @@
 <Project>
   <!-- LECE (LocalExile Client Extender) client plugin for skip-campaign: builds skip-campaign.Client.dll.
        Resolves LocalExile.Client.Sdk from:
-         1. NativeModsRoot (a LocalExile-ClientExtender or legacy NativeMods checkout)
-         2. ClientSdkFeed (a folder holding LocalExile.Client.Sdk.1.6.11.nupkg)
+         1. ClientSdkFeed (a folder holding LocalExile.Client.Sdk.1.5.0.nupkg)
+         2. NativeModsRoot (a LocalExile-ClientExtender or legacy NativeMods checkout)
          3. LocalExile's Client/nativemods-host/LocalExile.Client.Sdk.dll (when present in this workspace)
        With none present, restore and build do nothing, so building every project under Mods/Source does not fail.
        Output: ModClientOutput, else <LocalExileRoot>/Client/Mods/skip-campaign/ when LocalExileRoot is given, else bin/. -->
@@ -25,8 +25,8 @@
     <_SdkProjectPath Condition="'$(NativeModsDir)' != ''">$(NativeModsDir)src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj</_SdkProjectPath>
     <_LocalHostSdkPath>$(MSBuildThisFileDirectory)..\..\..\..\Client\nativemods-host\LocalExile.Client.Sdk.dll</_LocalHostSdkPath>
 
-    <_ClientSdk Condition="'$(_SdkProjectPath)' != '' and Exists('$(_SdkProjectPath)')">project</_ClientSdk>
     <_ClientSdk Condition="'$(_ClientSdk)' == '' and '$(ClientSdkFeed)' != ''">package</_ClientSdk>
+    <_ClientSdk Condition="'$(_ClientSdk)' == '' and Exists('$(_SdkProjectPath)')">project</_ClientSdk>
     <_ClientSdk Condition="'$(_ClientSdk)' == '' and Exists('$(_LocalHostSdkPath)')">hostdll</_ClientSdk>
 
     <EnableDefaultItems Condition="'$(_ClientSdk)' == ''">false</EnableDefaultItems>
@@ -43,7 +43,7 @@
 
     <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
     <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_ClientSdk)' == 'project'" Private="false" />
-    <PackageReference Include="LocalExile.Client.Sdk" Version="1.6.11" Condition="'$(_ClientSdk)' == 'package'" ExcludeAssets="runtime" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.5.0" Condition="'$(_ClientSdk)' == 'package'" ExcludeAssets="runtime" />
     <Reference Include="LocalExile.Client.Sdk" Condition="'$(_ClientSdk)' == 'hostdll'">
       <HintPath>$(_LocalHostSdkPath)</HintPath>
       <Private>false</Private>

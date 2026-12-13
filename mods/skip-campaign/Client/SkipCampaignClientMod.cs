@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using LocalExile.Client.Sdk;
 using LocalExile.Client.Sdk.Engine;
 
@@ -24,7 +23,6 @@ public sealed class SkipCampaignClientMod : IClientMod
     private const float ArrivalToastDurationSeconds = 7.0f;
 
     private const uint WarmGoldRgba = 0xE3C292FFu;
-    private const uint MutedLabelRgba = 0xB7AB98FFu;
     private const uint WarningAmberRgba = 0xF0B866FFu;
     private const uint CreamBodyRgba = 0xE8E0D0FFu;
 
@@ -38,48 +36,48 @@ public sealed class SkipCampaignClientMod : IClientMod
         <DEFINITIONS>
 
         begin Frame
-        	id = skip_campaign_bar;
-        	size = 760, 76;
-        	visible = true;
-        	mouse_enabled = true;
-        	propagate_properties = false;
-        	border = normal,
-        		"Art/2DArt/UIImages/Common/OrnateTopLeft", "Art/2DArt/UIImages/Common/OrnateTop", "Art/2DArt/UIImages/Common/OrnateTopRight",
-        		"Art/2DArt/UIImages/Common/OrnateLeft", "Art/2DArt/UIImages/Common/OrnateRight",
-        		"Art/2DArt/UIImages/Common/OrnateBottomLeft", "Art/2DArt/UIImages/Common/OrnateBottom", "Art/2DArt/UIImages/Common/OrnateBottomRight";
-        	border_position = outside;
-        	background = "Art/2DArt/UIImages/Common/Background1", tile;
+            id = skip_campaign_bar;
+            size = 760, 76;
+            visible = true;
+            mouse_enabled = true;
+            propagate_properties = false;
+            border = normal,
+                "Art/2DArt/UIImages/Common/OrnateTopLeft", "Art/2DArt/UIImages/Common/OrnateTop", "Art/2DArt/UIImages/Common/OrnateTopRight",
+                "Art/2DArt/UIImages/Common/OrnateLeft", "Art/2DArt/UIImages/Common/OrnateRight",
+                "Art/2DArt/UIImages/Common/OrnateBottomLeft", "Art/2DArt/UIImages/Common/OrnateBottom", "Art/2DArt/UIImages/Common/OrnateBottomRight";
+            border_position = outside;
+            background = "Art/2DArt/UIImages/Common/Background1", tile;
 
-        	begin CheckBox
-        		id = skip_campaign_checkbox;
-        		location = 18, 12;
-        		size = 310, 52;
-        		font = Fonts.NormalSC;
-        		foreground_colour = rgb( 227, 194, 146 );
-        		text_side = right;
-        		text = "Skip Campaign";
-        		visible = true;
-        	end
+            begin CheckBox
+                id = skip_campaign_checkbox;
+                location = 18, 12;
+                size = 310, 52;
+                font = Fonts.NormalSC;
+                foreground_colour = rgb( 227, 194, 146 );
+                text_side = right;
+                text = "Skip Campaign";
+                visible = true;
+            end
 
-        	begin Label
-        		id = skip_campaign_status;
-        		location = 340, 10;
-        		size = 402, 30;
-        		auto_size = false;
-        		font = Fonts.NormalSC;
-        		foreground_colour = rgb( 183, 171, 152 );
-        		text = "Normal Start · Act 1";
-        	end
+            begin Label
+                id = skip_campaign_status;
+                location = 340, 10;
+                size = 402, 30;
+                auto_size = false;
+                font = Fonts.NormalSC;
+                foreground_colour = rgb( 183, 171, 152 );
+                text = "Normal Start · Act 1";
+            end
 
-        	begin Label
-        		id = skip_campaign_warning;
-        		location = 340, 42;
-        		size = 402, 26;
-        		auto_size = false;
-        		font = Fonts.Normal;
-        		foreground_colour = rgb( 183, 171, 152 );
-        		text = "Applies to next character";
-        	end
+            begin Label
+                id = skip_campaign_warning;
+                location = 340, 42;
+                size = 402, 26;
+                auto_size = false;
+                font = Fonts.Normal;
+                foreground_colour = rgb( 183, 171, 152 );
+                text = "Applies to next character";
+            end
         end
         """;
 
@@ -98,13 +96,14 @@ public sealed class SkipCampaignClientMod : IClientMod
     private IDisposable? _barTooltipBinding;
     private ulong? _activeToastId;
 
-    private string _settingsAreaId = SkipCampaignProtocol.DefaultStartingAreaId;
-    private int _settingsLevel = SkipCampaignProtocol.DefaultStartingLevel;
     private SkipCampaignConfigSync? _serverConfig;
 
     private bool _optIn;
     private bool _syncingUi;
     private bool _unloading;
+    private int _session;
+    private string? _submittedName;
+    private string? _submittedLeague;
 
     public ILeagueModeRegistration? LeagueModeRegistration => _leagueModeReg;
     public ISlotAttachment? CreateCharacterBarAttachment => _barAttachment;
@@ -121,8 +120,6 @@ public sealed class SkipCampaignClientMod : IClientMod
         _unloading = false;
         _context = context;
         IGameServices game = context.Game;
-
-        RefreshConfiguredTargetFromSettings();
 
         if (!game.Files.Exists(SkipCampaignProtocol.CreateCharacterBarUiPath))
         {
@@ -153,19 +150,15 @@ public sealed class SkipCampaignClientMod : IClientMod
                 Height: CreateCharacterBarHeight,
                 Spacing: CreateCharacterBarGapAboveParent,
                 Tooltip: null));
-        _barAttachment.Mounted += OnBarMounted;
-        _barAttachment.Unmounted += OnBarUnmounted;
         context.TrackDisposable(_barAttachment);
 
         game.Screens.PreGameScreenChanged += OnPreGameScreenChanged;
         game.Screens.LeagueOverlayFilled += OnLeagueOverlayFilled;
-        game.Screens.HudChanged += OnHudChanged;
         game.PreGame.CharacterCreating += OnCharacterCreating;
         game.PreGame.CharacterCreated += OnCharacterCreated;
         game.Lifecycle.Frame += OnFrame;
         game.Lifecycle.AreaLeft += OnAreaLeft;
         game.Lifecycle.Disconnected += OnDisconnected;
-        context.Settings.Changed += OnSettingsChanged;
 
         context.TrackDisposable(context.Net.On<SkipCampaignAppliedNotice>(
             notice => DispatchOnGameThread(() => HandleAppliedNotice(notice))));
@@ -181,25 +174,18 @@ public sealed class SkipCampaignClientMod : IClientMod
     public void Unload()
     {
         _unloading = true;
+        Interlocked.Increment(ref _session);
 
         if (_context is not null)
         {
             IGameServices game = _context.Game;
             game.Screens.PreGameScreenChanged -= OnPreGameScreenChanged;
             game.Screens.LeagueOverlayFilled -= OnLeagueOverlayFilled;
-            game.Screens.HudChanged -= OnHudChanged;
             game.PreGame.CharacterCreating -= OnCharacterCreating;
             game.PreGame.CharacterCreated -= OnCharacterCreated;
             game.Lifecycle.Frame -= OnFrame;
             game.Lifecycle.AreaLeft -= OnAreaLeft;
             game.Lifecycle.Disconnected -= OnDisconnected;
-            _context.Settings.Changed -= OnSettingsChanged;
-        }
-
-        if (_barAttachment is not null)
-        {
-            _barAttachment.Mounted -= OnBarMounted;
-            _barAttachment.Unmounted -= OnBarUnmounted;
         }
 
         UnbindMirrorControl();
@@ -221,53 +207,18 @@ public sealed class SkipCampaignClientMod : IClientMod
         _leagueIds.Clear();
         _deliveredNoticeKeys.Clear();
         _serverConfig = null;
+        _submittedName = _submittedLeague = null;
+        LastAppliedNotice = null;
+        LastToastId = null;
         _optIn = false;
         _syncingUi = false;
         _context = null;
     }
 
-    private void OnSettingsChanged() => DispatchOnGameThread(() =>
-    {
-        if (_unloading)
-        {
-            return;
-        }
-
-        RefreshConfiguredTargetFromSettings();
-        _serverConfig = null;
-        SyncMirrorControlState();
-    });
-
-    private void OnBarMounted(IUiControl _)
-    {
-        if (_unloading)
-        {
-            return;
-        }
-
-        if (_context?.Game.Screens.CurrentPreGameScreen == PreGameScreen.CreateCharacter)
-        {
-            BindAndSyncMirrorControl();
-        }
-        else
-        {
-            UnbindMirrorControl();
-        }
-    }
-
-    private void OnBarUnmounted()
-    {
-        if (_unloading)
-        {
-            return;
-        }
-
-        UnbindMirrorControl();
-    }
-
     private void OnLeagueCardModeChanged(string leagueId, bool isChecked)
     {
-        if (_unloading || _syncingUi || string.IsNullOrWhiteSpace(leagueId))
+        if (_unloading || _syncingUi || string.IsNullOrWhiteSpace(leagueId)
+            || _context?.Game.Screens.CurrentPreGameScreen != PreGameScreen.LeagueOverlay)
         {
             return;
         }
@@ -346,11 +297,6 @@ public sealed class SkipCampaignClientMod : IClientMod
                 }
             }
 
-            if (target is null && searchStart < children.Count)
-            {
-                target = children[searchStart];
-            }
-
             if (target is null)
             {
                 return;
@@ -375,6 +321,8 @@ public sealed class SkipCampaignClientMod : IClientMod
         if (args.Current != PreGameScreen.LeagueOverlay)
         {
             DisposeLeagueCardTooltips();
+            // The overlay owns these controls and can destroy them before the next screen event.
+            _leagueIds.Clear();
         }
 
         if (args.Current == PreGameScreen.CreateCharacter)
@@ -429,34 +377,32 @@ public sealed class SkipCampaignClientMod : IClientMod
             return;
         }
 
-        if (_context?.Game.Screens.CurrentPreGameScreen == PreGameScreen.CreateCharacter)
-        {
-            IUiControl? currentControl = _barAttachment is { IsAttached: true } ? _barAttachment.Control : null;
-            if (!ReferenceEquals(currentControl, _boundBarControl))
-            {
-                BindAndSyncMirrorControl();
-            }
-        }
+        // A stale option must never survive cancellation, a delayed callback or a full option list.
+        ctx.RemoveOption(SkipCampaignProtocol.OptionKey);
+        if (_context?.Game.Screens.CurrentPreGameScreen != PreGameScreen.CreateCharacter) return;
+        _submittedName = ctx.Name;
+        _submittedLeague = ctx.League;
+        if (!_optIn) return;
 
-        if (_optIn)
+        try
         {
             ctx.SetOption(SkipCampaignProtocol.OptionKey, SkipCampaignProtocol.OptionEnabledValue);
-            _context?.Logger.Info($"CharacterCreating: attached skip_campaign=1 for '{ctx.Name}' in '{ctx.League}'.");
         }
-        else
+        catch (InvalidOperationException ex)
         {
-            ctx.RemoveOption(SkipCampaignProtocol.OptionKey);
-            _context?.Logger.Info($"CharacterCreating: normal start for '{ctx.Name}' in '{ctx.League}'.");
+            _context.Logger.Warn($"Cannot add Skip Campaign to this creation request: {ex.Message}");
+            SetOptIn(false);
         }
     }
 
     private void OnCharacterCreated(CharacterCreatedEventArgs args)
     {
-        if (_unloading || args is null)
-        {
+        if (_unloading || args is null || _submittedName is null
+            || (!string.IsNullOrEmpty(args.Name) && !string.Equals(args.Name, _submittedName, StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrEmpty(args.League) && !string.Equals(args.League, _submittedLeague, StringComparison.OrdinalIgnoreCase)))
             return;
-        }
 
+        _submittedName = _submittedLeague = null;
         if (!args.Succeeded)
         {
             PreservedOnFailureCount++;
@@ -476,47 +422,44 @@ public sealed class SkipCampaignClientMod : IClientMod
         DismissActiveToast();
     }
 
-    private void OnHudChanged(HudChangedEventArgs args)
+    private void OnDisconnected(string? _)
     {
-        if (_unloading)
+        Interlocked.Increment(ref _session);
+        DispatchOnGameThread(() =>
         {
-            return;
-        }
-
-        if (args.NewHud == nint.Zero || args.OldHud != nint.Zero)
-        {
+            _serverConfig = null;
+            _deliveredNoticeKeys.Clear();
+            LastAppliedNotice = null;
+            LastToastId = null;
+            UnbindMirrorControl();
+            DisposeLeagueCardTooltips();
             DismissActiveToast();
-        }
+            _leagueIds.Clear();
+            ResetCreationSelection();
+        });
     }
 
-    private void OnDisconnected(string? _) => DispatchOnGameThread(() =>
-    {
-        if (_unloading)
-        {
-            return;
-        }
-
-        _serverConfig = null;
-        UnbindMirrorControl();
-        DisposeLeagueCardTooltips();
-        DismissActiveToast();
-        ResetCreationSelection();
-    });
+    private static bool ValidText(string? value) =>
+        value is { Length: > 0 and <= 128 } && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
 
     private void HandleConfigSync(SkipCampaignConfigSync config)
     {
-        if (_unloading || config is null)
+        if (_unloading || config is null || config.StartingLevel is < 1 or > 100
+            || !ValidText(config.StartingAreaId) || !ValidText(config.StartingAreaName))
         {
             return;
         }
 
         _serverConfig = config;
-        SyncMirrorControlState();
+        SetOptIn(_optIn);
     }
 
     private void HandleAppliedNotice(SkipCampaignAppliedNotice notice)
     {
-        if (_unloading || _context is null || notice is null)
+        if (_unloading || _context is null || notice is null || notice.StartingLevel is < 1 or > 100
+            || !ValidText(notice.CharacterName) || !ValidText(notice.League) || !ValidText(notice.StartingAreaId)
+            || (notice.StartingAreaName is not null && !ValidText(notice.StartingAreaName))
+            || (notice.CharacterId is not null && (!Guid.TryParseExact(notice.CharacterId, "D", out var id) || id == Guid.Empty)))
         {
             return;
         }
@@ -572,6 +515,7 @@ public sealed class SkipCampaignClientMod : IClientMod
 
     private void ResetCreationSelection()
     {
+        _submittedName = _submittedLeague = null;
         SetOptIn(false);
         _leagueIds.Clear();
     }
@@ -652,7 +596,12 @@ public sealed class SkipCampaignClientMod : IClientMod
         if (Math.Abs(rect.X - targetX) > PositionToleranceVu ||
             Math.Abs(rect.Y - targetY) > PositionToleranceVu)
         {
-            control.MoveTo(targetX, targetY);
+            // SetPosition is relative to the native anchor. Measure it after sizing.
+            control.SetPosition(0, 0);
+            control.UpdateLayout();
+            UiRect origin = control.Rect;
+            control.SetPosition(MathF.Round(targetX - origin.X), MathF.Round(targetY - origin.Y));
+            control.UpdateLayout();
         }
     }
 
@@ -700,7 +649,7 @@ public sealed class SkipCampaignClientMod : IClientMod
 
     private void OnMirrorCheckBoxChanged(bool isChecked)
     {
-        if (_unloading || _syncingUi)
+        if (_unloading || _syncingUi || _context?.Game.Screens.CurrentPreGameScreen != PreGameScreen.CreateCharacter)
         {
             return;
         }
@@ -710,6 +659,7 @@ public sealed class SkipCampaignClientMod : IClientMod
 
     private void SetOptIn(bool isChecked)
     {
+        isChecked &= _serverConfig is not { Enabled: false };
         _optIn = isChecked;
         _syncingUi = true;
         try
@@ -753,13 +703,11 @@ public sealed class SkipCampaignClientMod : IClientMod
                     CultureInfo.InvariantCulture,
                     $"{GetEffectiveAreaName()} · Lv {GetEffectiveLevel()}");
                 _mirrorStatusLabel.ForegroundColor = WarmGoldColorExpr;
-                _mirrorStatusLabel.SetForegroundColorRgba(WarmGoldRgba);
             }
             else
             {
-                _mirrorStatusLabel.Text = "Normal Start · Act 1";
+                _mirrorStatusLabel.Text = _serverConfig is { Enabled: false } ? "Skip disabled by server" : "Normal Start · Act 1";
                 _mirrorStatusLabel.ForegroundColor = MutedLabelColorExpr;
-                _mirrorStatusLabel.SetForegroundColorRgba(MutedLabelRgba);
             }
         }
 
@@ -769,139 +717,41 @@ public sealed class SkipCampaignClientMod : IClientMod
             {
                 _mirrorWarningLabel.Text = "Starts without equipment";
                 _mirrorWarningLabel.ForegroundColor = WarningAmberColorExpr;
-                _mirrorWarningLabel.SetForegroundColorRgba(WarningAmberRgba);
             }
             else
             {
                 _mirrorWarningLabel.Text = "Applies to next character";
                 _mirrorWarningLabel.ForegroundColor = MutedLabelColorExpr;
-                _mirrorWarningLabel.SetForegroundColorRgba(MutedLabelRgba);
             }
         }
     }
 
     private TooltipContent BuildCreationTooltip()
     {
-        string dest = string.Create(
-            CultureInfo.InvariantCulture,
-            $"Destination: {GetEffectiveAreaName()} · Level {GetEffectiveLevel()}");
+        string dest = _serverConfig switch
+        {
+            { Enabled: false } => "Skip disabled by server.",
+            null => "Default: Karui Shores · Level 68. Server settings may differ.",
+            _ => $"Destination: {GetEffectiveAreaName()} · Level {GetEffectiveLevel()}",
+        };
         return TooltipContent.FromLines(
             "Skip Campaign",
             [
-                new TooltipLine("Applies to your next created character across all leagues.", RgbaColor: CreamBodyRgba),
+                new TooltipLine(_serverConfig is { RequireLeagueCompletion: true }
+                    ? "Requires a completed character in this league."
+                    : "Applies to your next created character across all leagues.", RgbaColor: CreamBodyRgba),
                 new TooltipLine(dest, Color: WarmGoldColorExpr, RgbaColor: WarmGoldRgba),
                 new TooltipLine("Starts without equipment (no weapon, gem, flasks, or scrolls).", Color: WarningAmberColorExpr, RgbaColor: WarningAmberRgba),
             ],
             titleColor: WarmGoldColorExpr);
     }
 
-    private string FormatStaticTooltipSummary() =>
-        string.Create(
-            CultureInfo.InvariantCulture,
-            $"Applies to your next created character across all leagues. Destination: {GetEffectiveAreaName()} · Level {GetEffectiveLevel()}. Starts without equipment.");
+    private static string FormatStaticTooltipSummary() =>
+        "Applies to your next character. Destination and eligibility depend on server settings. Starts without equipment.";
 
-    private string GetEffectiveAreaName()
-    {
-        if (_serverConfig is { StartingAreaName.Length: > 0 } synced)
-        {
-            return synced.StartingAreaName;
-        }
+    private string GetEffectiveAreaName() => _serverConfig?.StartingAreaName ?? "Default: Karui Shores";
 
-        if (_serverConfig is { StartingAreaId.Length: > 0 } syncedId)
-        {
-            return SkipCampaignProtocol.FormatAreaDisplayName(syncedId.StartingAreaId);
-        }
-
-        return SkipCampaignProtocol.FormatAreaDisplayName(_settingsAreaId);
-    }
-
-    private int GetEffectiveLevel()
-    {
-        int level = _serverConfig?.StartingLevel ?? _settingsLevel;
-        return Math.Clamp(level, 1, 100);
-    }
-
-    private void RefreshConfiguredTargetFromSettings()
-    {
-        if (_context is null)
-        {
-            return;
-        }
-
-        try
-        {
-            IReadOnlyDictionary<string, object?> values = _context.Settings.GetRawValues();
-            if (TryReadStringSetting(values, "startingAreaId", out string? areaId) &&
-                !string.IsNullOrWhiteSpace(areaId))
-            {
-                _settingsAreaId = areaId.Trim();
-            }
-
-            if (TryReadIntSetting(values, "startingLevel", out int level))
-            {
-                _settingsLevel = Math.Clamp(level, 1, 100);
-            }
-        }
-        catch
-        {
-        }
-    }
-
-    private static bool TryReadStringSetting(IReadOnlyDictionary<string, object?> values, string key, out string? result)
-    {
-        result = null;
-        foreach (KeyValuePair<string, object?> kv in values)
-        {
-            if (!string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (kv.Value is string s)
-            {
-                result = s;
-                return true;
-            }
-
-            if (kv.Value is JsonElement el && el.ValueKind == JsonValueKind.String)
-            {
-                result = el.GetString();
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool TryReadIntSetting(IReadOnlyDictionary<string, object?> values, string key, out int result)
-    {
-        result = 0;
-        foreach (KeyValuePair<string, object?> kv in values)
-        {
-            if (!string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            switch (kv.Value)
-            {
-                case int i:
-                    result = i;
-                    return true;
-                case long l:
-                    result = (int)Math.Clamp(l, int.MinValue, int.MaxValue);
-                    return true;
-                case double d:
-                    result = (int)Math.Round(d);
-                    return true;
-                case JsonElement el when el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int jv):
-                    result = jv;
-                    return true;
-            }
-        }
-
-        return false;
-    }
+    private int GetEffectiveLevel() => _serverConfig?.StartingLevel ?? SkipCampaignProtocol.DefaultStartingLevel;
 
     private static bool IsSkipCampaignCheckBox(IUiControl control)
     {
@@ -929,13 +779,13 @@ public sealed class SkipCampaignClientMod : IClientMod
             if (child is ILabel label)
             {
                 label.ForegroundColor = WarmGoldColorExpr;
-                label.SetForegroundColorRgba(WarmGoldRgba);
             }
         }
     }
 
     private void DispatchOnGameThread(Action action)
     {
+        int session = Volatile.Read(ref _session);
         IClientContext? context = _context;
         if (_unloading || context is null)
         {
@@ -950,11 +800,7 @@ public sealed class SkipCampaignClientMod : IClientMod
 
         context.Scheduler.RunOnGameThread(() =>
         {
-            if (_unloading || _context is null)
-            {
-                return;
-            }
-
+            if (_unloading || !ReferenceEquals(_context, context) || session != Volatile.Read(ref _session)) return;
             action();
         });
     }
