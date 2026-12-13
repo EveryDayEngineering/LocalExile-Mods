@@ -208,7 +208,8 @@ internal sealed record StoredAffix(
     ushort ModHash16,
     string DisplayName,
     int Tier,
-    bool IsCrafted)
+    bool IsCrafted,
+    string? SourceClass = null)
 {
     public string SlotTag => IsPrefix ? "Prefix" : IsSuffix ? "Suffix" : "Mod";
 
@@ -235,13 +236,32 @@ internal sealed record ImbueCommitResult(
     AffixSnapshot? ReplacedAffix = null,
     StoredAffix? AppliedAffix = null);
 
+internal enum PurgeContainerKind : byte
+{
+    Inventory = 0,
+    PersonalStash = 1,
+    TradeStash = 2,
+    GuildStash = 3,
+}
+
+internal sealed record PurgePinnedOrb(
+    PurgeContainerKind Container,
+    byte Row,
+    int Tab,
+    uint ItemId,
+    uint TypeHash,
+    ushort StackSize,
+    string ContentFingerprint);
+
 internal sealed record PurgeScanSummary(
     int EmptyCount,
     int ChargedCount,
     int InventoryCount,
     int PersonalStashCount,
     int GuildStashCount,
-    int TradeStashCount)
+    int TradeStashCount,
+    bool IncludedGuildStash,
+    IReadOnlyList<PurgePinnedOrb> PinnedOrbs)
 {
     public int TotalCount => EmptyCount + ChargedCount;
 }
@@ -263,6 +283,7 @@ internal sealed class SiphonAffixService
     private const byte AtlasRelicBoard1Row = 89;
     private const byte AtlasRelicBoard2Row = 90;
     private const byte AtlasRelicBoard3Row = 91;
+    private const string SourceClassContentKey = "siphon.source_class";
 
     private static readonly Regex PlaceholderRegex = new(@"\{(\d+)(?::([^}]+))?\}", RegexOptions.Compiled);
     private static readonly ConditionalWeakTable<ItemRolls, WordLookup> WordLookupCache = new();
@@ -745,6 +766,14 @@ internal sealed class SiphonAffixService
         (string modId, string displayName, string statText, bool isPrefix, bool isSuffix, string group, IReadOnlyList<int> families, bool isCrafted) =
             DescribeMod(catalog.Mods, chosen.Hash, values);
 
+        string? sourceClass = null;
+        if (chargedOrb.ContentData is { } contentData
+            && contentData.TryGetValue(SourceClassContentKey, out string? savedClass)
+            && !string.IsNullOrWhiteSpace(savedClass))
+        {
+            sourceClass = savedClass;
+        }
+
         // Tier depends on item base type (not stored on the Charged Orb), so omit tier rather than showing a fake digit.
         return new StoredAffix(
             ModId: modId,
@@ -757,7 +786,8 @@ internal sealed class SiphonAffixService
             ModHash16: chosen.Hash,
             DisplayName: displayName,
             Tier: 0,
-            IsCrafted: isCrafted);
+            IsCrafted: isCrafted,
+            SourceClass: sourceClass);
     }
 
     public static string? ValidateStealTarget(ItemAffixView view)
@@ -830,10 +860,14 @@ internal sealed class SiphonAffixService
                 }
             }
 
-            if (targetBase.ModDomain is not (1 or 2))
-                return $"Crafted modifier cannot be applied to {targetBase.Class} items (enable allowCrossClassImbue to override).";
+            // Fail closed for unmapped crafted modifiers unless source class matches target class.
+            if (!string.IsNullOrWhiteSpace(stored.SourceClass)
+                && string.Equals(stored.SourceClass, targetBase.Class, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
 
-            return null;
+            return $"Unmapped crafted modifier cannot be verified for {targetBase.Class} items (enable allowCrossClassImbue to override).";
         }
 
         // 2. Domain check (prevents e.g. Flask/Map/Jewel/AbyssJewel/Equipment cross-domain imbuing).
@@ -881,7 +915,16 @@ internal sealed class SiphonAffixService
         }
 
         if (!hasPositiveSpawnWeight)
-            return null; // Drop-only mod with same domain (e.g. Incursion/special); domain match already enforced above.
+        {
+            // Fail closed for zero-weight special/drop-only modifiers unless source item class matches target class.
+            if (!string.IsNullOrWhiteSpace(stored.SourceClass)
+                && string.Equals(stored.SourceClass, targetBase.Class, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return $"Special modifier cannot be verified for {targetBase.Class} items (enable allowCrossClassImbue to override).";
+        }
 
         IReadOnlySet<string> targetTags = BuildTargetItemTags(targetBase, targetItem, catalog.Mods, itemRolls, targetItem.Influences);
         if (mod.WeightFor(targetTags) > 0)
@@ -1115,6 +1158,9 @@ internal sealed class SiphonAffixService
                     RequiredLevel = 0,
                     StackSize = 1,
                     Mods = [new ItemMod(ModSection.Enchant, stolenHash, stolenValues)],
+                    ContentData = !string.IsNullOrWhiteSpace(view.ItemClass)
+                        ? new Dictionary<string, string>(StringComparer.Ordinal) { [SourceClassContentKey] = view.ItemClass }
+                        : null,
                 };
 
                 Item expectedLiveTargetItem = targetLoc.Item;
@@ -1304,10 +1350,35 @@ internal sealed class SiphonAffixService
         return new ImbueCommitResult(true, null, replacedSnapshot, appliedAffix);
     }
 
+    private static string BuildPurgeOrbFingerprint(Item item)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (ItemMod m in item.Mods)
+        {
+            sb.Append((int)m.Section).Append(':').Append(m.Hash).Append(':');
+            for (int i = 0; i < m.Values.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(m.Values[i]);
+            }
+            sb.Append(';');
+        }
+        if (item.ContentData is { Count: > 0 } data)
+        {
+            foreach (KeyValuePair<string, string> kv in data.OrderBy(k => k.Key, StringComparer.Ordinal))
+            {
+                sb.Append('|').Append(kv.Key).Append('=').Append(kv.Value);
+            }
+        }
+        return sb.ToString();
+    }
+
     public static PurgeScanSummary ScanSiphonOrbs(Player player)
     {
         int empty = 0, charged = 0;
         int invCount = 0, personalCount = 0, guildCount = 0, tradeCount = 0;
+        var pinned = new List<PurgePinnedOrb>();
+        bool includeGuild = !player.Character.Ssf && GameEvents.CanManageGuildStash(player);
 
         PlayerInventories inventories = Game.ItemsOf(player);
         for (int row = 0; row < InstanceInventories.PlayerDefaults.Length; row++)
@@ -1316,29 +1387,33 @@ internal sealed class SiphonAffixService
             {
                 if (item.Item.TypeHash == SiphonProtocol.EmptyOrbTypeHash)
                 {
-                    empty += Math.Max(1, (int)item.Item.StackSize);
-                    invCount += Math.Max(1, (int)item.Item.StackSize);
+                    int qty = Math.Max(1, (int)item.Item.StackSize);
+                    empty += qty;
+                    invCount += qty;
+                    pinned.Add(new PurgePinnedOrb(PurgeContainerKind.Inventory, (byte)row, -1, item.Id, item.Item.TypeHash, item.Item.StackSize, BuildPurgeOrbFingerprint(item.Item)));
                 }
                 else if (item.Item.TypeHash == SiphonProtocol.ChargedOrbTypeHash)
                 {
-                    charged += Math.Max(1, (int)item.Item.StackSize);
-                    invCount += Math.Max(1, (int)item.Item.StackSize);
+                    int qty = Math.Max(1, (int)item.Item.StackSize);
+                    charged += qty;
+                    invCount += qty;
+                    pinned.Add(new PurgePinnedOrb(PurgeContainerKind.Inventory, (byte)row, -1, item.Id, item.Item.TypeHash, item.Item.StackSize, BuildPurgeOrbFingerprint(item.Item)));
                 }
             }
         }
 
-        CountStash(Game.PersonalStashOf(player), ref empty, ref charged, ref personalCount);
+        CountStash(Game.PersonalStashOf(player), PurgeContainerKind.PersonalStash, pinned, ref empty, ref charged, ref personalCount);
 
         if (!player.Character.Ssf)
         {
-            CountStash(Game.TradeStashOf(player), ref empty, ref charged, ref tradeCount);
-            if (GameEvents.CanManageGuildStash(player))
-                CountStash(Game.GuildStashOf(player), ref empty, ref charged, ref guildCount);
+            CountStash(Game.TradeStashOf(player), PurgeContainerKind.TradeStash, pinned, ref empty, ref charged, ref tradeCount);
+            if (includeGuild)
+                CountStash(Game.GuildStashOf(player), PurgeContainerKind.GuildStash, pinned, ref empty, ref charged, ref guildCount);
         }
 
-        return new PurgeScanSummary(empty, charged, invCount, personalCount, guildCount, tradeCount);
+        return new PurgeScanSummary(empty, charged, invCount, personalCount, guildCount, tradeCount, includeGuild, pinned);
 
-        static void CountStash(AccountStash stash, ref int emptyTotal, ref int chargedTotal, ref int bucketTotal)
+        static void CountStash(AccountStash stash, PurgeContainerKind kind, List<PurgePinnedOrb> outPinned, ref int emptyTotal, ref int chargedTotal, ref int bucketTotal)
         {
             int count = stash.Count;
             for (int tab = 0; tab < count; tab++)
@@ -1350,19 +1425,21 @@ internal sealed class SiphonAffixService
                         int qty = Math.Max(1, (int)item.Item.StackSize);
                         emptyTotal += qty;
                         bucketTotal += qty;
+                        outPinned.Add(new PurgePinnedOrb(kind, 0, tab, item.Id, item.Item.TypeHash, item.Item.StackSize, BuildPurgeOrbFingerprint(item.Item)));
                     }
                     else if (item.Item.TypeHash == SiphonProtocol.ChargedOrbTypeHash)
                     {
                         int qty = Math.Max(1, (int)item.Item.StackSize);
                         chargedTotal += qty;
                         bucketTotal += qty;
+                        outPinned.Add(new PurgePinnedOrb(kind, 0, tab, item.Id, item.Item.TypeHash, item.Item.StackSize, BuildPurgeOrbFingerprint(item.Item)));
                     }
                 }
             }
         }
     }
 
-    public static async Task<PurgeCommitResult> PurgeSiphonOrbsAsync(Player player)
+    public static async Task<PurgeCommitResult> PurgeSiphonOrbsAsync(Player player, PurgeScanSummary expectedScan)
     {
         if (player.Closed || player.LeavingArea)
             return new PurgeCommitResult(false, "Connection is closing.");
@@ -1381,6 +1458,17 @@ internal sealed class SiphonAffixService
             {
                 if (player.Trade is not null || player.Sale is not null)
                     throw new AbortTransactionException("Close any active trade or vendor sell window before purging.");
+
+                // Re-scan every accessible container inside Saves.Atomically and verify exact equality against
+                // the reviewed scan snapshot (including guild stash permissions, item IDs, quantities, and stored rolls).
+                PurgeScanSummary liveScan = ScanSiphonOrbs(player);
+                if (liveScan.IncludedGuildStash != expectedScan.IncludedGuildStash
+                    || liveScan.PinnedOrbs.Count != expectedScan.PinnedOrbs.Count
+                    || !new HashSet<PurgePinnedOrb>(liveScan.PinnedOrbs).SetEquals(expectedScan.PinnedOrbs))
+                {
+                    throw new AbortTransactionException(
+                        "Siphon Orbs in your inventory or accessible stashes (including Guild Stash) changed since '/siphon purge' scan. Run '/siphon purge' again to review before confirming.");
+                }
 
                 PlayerInventories inventories = Game.ItemsOf(player);
                 for (int rowIdx = 0; rowIdx < InstanceInventories.PlayerDefaults.Length; rowIdx++)
@@ -1423,7 +1511,7 @@ internal sealed class SiphonAffixService
                 if (!player.Character.Ssf)
                 {
                     PurgeStash(Game.TradeStashOf(player), stashRemovals, ref removedEmpty, ref removedCharged);
-                    if (GameEvents.CanManageGuildStash(player))
+                    if (expectedScan.IncludedGuildStash)
                         PurgeStash(Game.GuildStashOf(player), stashRemovals, ref removedEmpty, ref removedCharged);
                 }
 
@@ -1524,7 +1612,7 @@ internal sealed class SiphonAffixService
     {
         (string modId, string displayName, string statText, bool isPrefix, bool isSuffix, string group, IReadOnlyList<int> families, bool isCrafted) =
             DescribeMod(mods, original.ModHash16, values);
-        return new StoredAffix(modId, values, statText, isPrefix, isSuffix, group, families, original.ModHash16, displayName, 0, isCrafted);
+        return new StoredAffix(modId, values, statText, isPrefix, isSuffix, group, families, original.ModHash16, displayName, 0, isCrafted, original.SourceClass);
     }
 
     private static bool HasFamilyConflict(StoredAffix stored, AffixSnapshot remaining)

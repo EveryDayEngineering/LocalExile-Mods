@@ -36,8 +36,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
     private sealed record PendingPurge(
         DateTimeOffset ExpiresAtUtc,
-        int ExpectedEmpty,
-        int ExpectedCharged);
+        PurgeScanSummary Scan);
 
     private sealed class PlayerSessionSlot
     {
@@ -51,7 +50,6 @@ public sealed class SiphonOrbMod : IMod, IDisposable
     private NativeBridgeProtocol? _bridge;
     private SiphonAffixService? _affixService;
     private SiphonSettings _settings = SiphonSettings.Default;
-    private long _sessionCounter;
     private bool _disposed;
 
     public void Load(IModContext mod)
@@ -114,6 +112,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         _handles.Add(GameEvents.Packet(InstanceItems.UseItemTypeOnId).Add(owner, HandleUseItemTypeOnAsync));
         _handles.Add(GameEvents.InventoryChanged.Add(owner, OnInventoryChangedAsync));
         _handles.Add(GameEvents.PlayerLeaving.Add(owner, OnPlayerLeavingAsync));
+        _handles.Add(GameEvents.TransferResolved.Add(owner, OnTransferResolvedAsync));
         _handles.Add(GameEvents.Command(
             owner,
             "siphon",
@@ -241,10 +240,19 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
     private Task OnPlayerLeavingAsync(Player player, string reason)
     {
-        // Always invalidate pending picker/purge state and connection bridge state on BOTH area changes and disconnects.
+        // Always invalidate pending picker/purge state immediately, but retain shared GatewayBus handshake
+        // readiness across failed transfers (Travel.cs resumes the same connection on refusal).
         ClearPending(player);
         ClearPendingPurge(player);
-        _bridge?.Remove(player);
+        if (player.Closed || player.TransferAccepted)
+            _bridge?.Remove(player);
+        return Task.CompletedTask;
+    }
+
+    private Task OnTransferResolvedAsync(Player player, PendingTransfer transfer, ControlResponse response)
+    {
+        if (response.Ok || player.TransferAccepted)
+            _bridge?.Remove(player);
         return Task.CompletedTask;
     }
 
@@ -745,8 +753,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
                     SetPendingPurge(player, new PendingPurge(
                         DateTimeOffset.UtcNow + PurgeConfirmWindow,
-                        scan.EmptyCount,
-                        scan.ChargedCount));
+                        scan));
 
                     var where = new List<string>(4);
                     if (scan.InventoryCount > 0) where.Add($"Inventory: {scan.InventoryCount}");
@@ -785,7 +792,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                         closePicker: true).ConfigureAwait(false);
                 }
 
-                PurgeCommitResult purged = await SiphonAffixService.PurgeSiphonOrbsAsync(player).ConfigureAwait(false);
+                PurgeCommitResult purged = await SiphonAffixService.PurgeSiphonOrbsAsync(player, armed.Scan).ConfigureAwait(false);
                 await TellPlayerAsync(player, purged.Message).ConfigureAwait(false);
                 return;
             }
@@ -910,7 +917,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
     }
 
     private string NextSessionToken() =>
-        $"siphon-{Interlocked.Increment(ref _sessionCounter).ToString(CultureInfo.InvariantCulture)}";
+        $"siphon-{Guid.NewGuid():N}";
 
     private static StatDescriptions? TryLoadStatDescriptions(Action<string> log)
     {

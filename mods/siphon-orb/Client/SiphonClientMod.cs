@@ -610,6 +610,7 @@ public sealed class SiphonClientMod : IClientMod
             return;
 
         _page = next;
+        _selectedAffixIndex = -1;
         RefreshRowStates();
     }
 
