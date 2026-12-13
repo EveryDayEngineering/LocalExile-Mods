@@ -46,6 +46,7 @@ public sealed partial class LootToolsClientMod : IClientMod
         _menu = game.Screens.RegisterHudMenuEntry("settings", Caption(_tools[4]), art + "Normal",
             TogglePanel, art + "Hover", art + "Down");
         context.TrackDisposable(_menu);
+        EnsureRail(game);
         context.TrackDisposable(context.Net.OnGameThread<LootToolsState>(state => _incoming = state));
         context.TrackDisposable(context.Net.OnGameThread<LootToolsFilterPass>(pass => _pass = pass));
         context.TrackDisposable(context.Net.OnGameThread<LootToolsToastNotification>(notice => _notification = notice));
@@ -91,7 +92,6 @@ public sealed partial class LootToolsClientMod : IClientMod
         // LECE releases embedded windows before reporting a freed HUD. Do not call into its old controls.
         if (args.OldHud != 0) DetachPanel();
         _hudHandle = 0;
-        _nextLayout = 0;
         _stableAfter = (_context?.Game.Lifecycle.FrameCount ?? 0) + 2;
     }
 
@@ -115,7 +115,7 @@ public sealed partial class LootToolsClientMod : IClientMod
         _filterProblem = _character = null;
         _enteredArea = null;
         _stableAfter = (_context?.Game.Lifecycle.FrameCount ?? 0) + 2;
-        _nextLayout = _nextRefresh = _nextSnapshotRequest = 0;
+        _nextRefresh = _nextSnapshotRequest = 0;
     }
 
     // This event can fire while the host is still constructing the HUD, including during a synchronous Reload.
@@ -136,7 +136,7 @@ public sealed partial class LootToolsClientMod : IClientMod
         }
 
         long now = Environment.TickCount64;
-        UpdateRail(game, hud, now);
+        EnsureRail(game);
         if (_incoming is { } incoming)
         {
             _incoming = null;

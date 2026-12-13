@@ -32,7 +32,7 @@ internal sealed class NativeBridgeProtocol
     const string ModChannel = LootToolsProtocol.ChannelName;
     const string GatewayBusDomainKey = "LocalExile.NativeMods.GatewayBus.v1";
     const string ServerHandshake = """
-        {"serverVersion":"LocalExile-0.7.4-beta","bridgeVersion":"1.6.11","protocolVersion":1,"hostRulesetId":160,
+        {"serverVersion":"LocalExile-0.7.4-beta","bridgeVersion":"1.7.0","protocolVersion":1,"hostRulesetId":160,
          "preferredTransport":1,"requiredMods":[],"serverCapabilities":["ruleset.0x2c9","transport.chunking","loottools"]}
         """;
 

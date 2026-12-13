@@ -18,9 +18,6 @@ public static class LootToolsProtocol
     public const string FilterReloadKeybindId = "loottools.filter_reload";
     public const string TogglePanelKeybindId = "loottools.toggle_panel";
 
-    public const string RailUiPath = "Metadata/UI/Mods/LootTools/LootToolsRail.ui";
-    public const string RailId = "loottools.rail";
-
     // Bound the filter hint independently of the number of items the server may actually act on.
     public const int MaxCandidateIds = 4096;
     public const int MagnetDeadZone = 4;
