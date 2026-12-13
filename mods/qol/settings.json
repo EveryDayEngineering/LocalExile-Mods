@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "settings": {
+    "deposit": {
+      "type": "group",
+      "label": "Deposit all",
+      "settings": {
+        "keep": {
+          "type": "list",
+          "item": {
+            "type": "text"
+          },
+          "default": [
+            "Portal Scroll",
+            "Scroll of Wisdom"
+          ],
+          "label": "Items that stay in the inventory",
+          "description": "By base type name."
+        },
+        "shownTabLast": {
+          "type": "bool",
+          "default": true,
+          "label": "The tab shown takes what no other tab does"
+        },
+        "chartLocker": {
+          "type": "bool",
+          "default": true,
+          "label": "Charts go into the Chart Locker",
+          "description": "The Allflame league's charts go into their tab of the Chart Locker before any stash tab; a full locker tab leaves them for the stash."
+        },
+        "sulphurToLocker": {
+          "type": "bool",
+          "default": true,
+          "label": "Dead Man's Sulphur goes into the Chart Locker",
+          "description": "Off: Sulphur goes to the Currency tab like other currency."
+        }
+      }
+    },
+    "loot": {
+      "type": "group",
+      "label": "Bring loot",
+      "settings": {
+        "maxItems": {
+          "type": "integer",
+          "default": 250,
+          "min": 1,
+          "max": 5000,
+          "label": "Most items brought at once"
+        },
+        "gold": {
+          "type": "bool",
+          "default": true,
+          "label": "Bring gold too"
+        },
+        "autoCollectGold": {
+          "type": "bool",
+          "default": false,
+          "label": "Auto-collect gold (no ground drops)",
+          "description": "When on, gold never drops on the ground; any gold spawned from kills, chests, strongboxes, or encounters is collected directly into your stash with the native gold popup. Can also be toggled with /qol autogold [on|off].",
+          "applies": "now"
+        },
+        "autoRemoveHidden": {
+          "type": "bool",
+          "default": false,
+          "label": "Auto-remove ground loot hidden by filter (except gold)",
+          "description": "When on, items that drop on the ground and do not match your active loot filter are automatically removed (gold, quest items, and items you dropped yourself are never removed). Does nothing if no loot filter is active. Can also be toggled with /qol autohide [on|off].",
+          "applies": "now"
+        },
+        "autoRemoveKeepUniques": {
+          "type": "bool",
+          "default": true,
+          "label": "Never auto-remove hidden Unique items",
+          "description": "When on, Unique items hidden by your loot filter are spared from auto-removal and stay on the ground.",
+          "applies": "now"
+        },
+        "autoRemoveKeepGems": {
+          "type": "bool",
+          "default": true,
+          "label": "Never auto-remove hidden Skill/Support Gems",
+          "description": "When on, Active and Support Skill Gems hidden by your loot filter are spared from auto-removal and stay on the ground.",
+          "applies": "now"
+        },
+        "autoStashCurrency": {
+          "type": "bool",
+          "default": false,
+          "label": "Auto-stash dropped currency, fragments & scarabs",
+          "description": "When on, currency-style drops (orbs, scrolls, fragments, scarabs, essences, fossils, resonators, oils, catalysts, splinters, breachstones, delirium orbs, divination cards, incubators, vault keys) are automatically picked up and deposited into matching stash tabs when they drop in your area. Items you dropped yourself are left alone, and anything that does not fit stays on the ground. Can also be toggled with /qol autostash [on|off].",
+          "applies": "now"
+        },
+        "autoStashFilterOnly": {
+          "type": "bool",
+          "default": false,
+          "label": "Auto-stash only items shown by loot filter",
+          "description": "When on, auto-stash only picks up currency-style items shown by your active loot filter (letting auto-remove delete hidden scrolls/low orbs instead of stashing them). Off: auto-stashes all currency-style drops even if hidden by your filter.",
+          "applies": "now"
+        },
+        "autoLootIntervalSeconds": {
+          "type": "number",
+          "default": 1.5,
+          "min": 0.5,
+          "max": 10,
+          "label": "Auto-loot / culling sweep interval (seconds)",
+          "description": "How often auto-stash and auto-remove sweep newly dropped ground items in a single batched pass (default 1.5s to avoid combat stutter).",
+          "applies": "now"
+        },
+        "playerDropped": {
+          "type": "bool",
+          "default": false,
+          "label": "Bring items you dropped yourself"
+        },
+        "leaveWithin": {
+          "type": "integer",
+          "default": 12,
+          "min": 0,
+          "max": 200,
+          "label": "Leave items this close alone (cells)"
+        },
+        "filterFolder": {
+          "type": "text",
+          "default": "",
+          "label": "Loot filter folder",
+          "description": "Empty: Documents\\My Games\\Path of Exile."
+        },
+        "ignoreFilter": {
+          "type": "bool",
+          "default": false,
+          "label": "Ignore the loot filter (bring everything)"
+        }
+      }
+    },
+    "prices": {
+      "type": "group",
+      "label": "Price popups",
+      "settings": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "On when you log in",
+          "description": "The Prices button or /qol prices switches them; the switch stays as you set it for each character."
+        },
+        "minimumChaos": {
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 100000,
+          "label": "Smallest worth shown as a game popup (chaos)",
+          "description": "The game's own number popup shows whole numbers only, so 1 is the least it can show."
+        },
+        "popupIcon": {
+          "type": "choice",
+          "default": "gold",
+          "label": "The popup's picture",
+          "description": "gold: the native gold coin popup icon. orbs: falls back to the native Sanctum currency icon unless custom orb icons are present.",
+          "options": [
+            "gold",
+            "orbs"
+          ]
+        },
+        "standard": {
+          "type": "bool",
+          "default": false,
+          "label": "Standard's prices instead of the current league's"
+        },
+        "remember": {
+          "type": "bool",
+          "default": true,
+          "label": "Remember the Prices switch between sessions",
+          "description": "Off: each login starts as \"On when you log in\" says (the switch still holds across areas)."
+        }
+      }
+    },
+    "maps": {
+      "type": "group",
+      "label": "Upgrade maps",
+      "settings": {
+        "rarities": {
+          "type": "choices",
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal"
+            },
+            {
+              "value": "magic",
+              "label": "Magic"
+            },
+            {
+              "value": "rare",
+              "label": "Rare"
+            }
+          ],
+          "default": [
+            "normal",
+            "magic",
+            "rare"
+          ],
+          "label": "Maps that count"
+        },
+        "corrupted": {
+          "type": "bool",
+          "default": false,
+          "label": "Corrupted maps count"
+        },
+        "top": {
+          "type": "integer",
+          "default": 16,
+          "min": 2,
+          "max": 16,
+          "label": "Highest tier made"
+        }
+      }
+    },
+    "uniqueCopies": {
+      "type": "bool",
+      "default": true,
+      "label": "The unique tab keeps copies",
+      "description": "A second copy goes to a quad tab \"Unique Copies\" and fills the unique tab's cell when you take the first out."
+    },
+    "vendorConfirm": {
+      "type": "bool",
+      "default": true,
+      "label": "Vendor tab asks for a second press"
+    },
+    "freePortalKey": {
+      "type": "bool",
+      "default": true,
+      "label": "Portal keybind requires no Portal Scroll",
+      "description": "When on, pressing PoE's own Use Portal Scroll keybind (from Options -> Input) opens a portal without needing or consuming a Portal Scroll in your inventory.",
+      "applies": "now"
+    },
+    "stashOpen": {
+      "type": "group",
+      "label": "Opening the stash",
+      "description": "Controls which tab opens first and whether the stash tab list drawer starts collapsed.",
+      "settings": {
+        "defaultLeftmost": {
+          "type": "bool",
+          "default": true,
+          "label": "Default to leftmost tab",
+          "description": "Always open your personal stash on the leftmost visible tab (accounting for folders) instead of the last visited tab.",
+          "applies": "now"
+        },
+        "shiftOpensCurrency": {
+          "type": "bool",
+          "default": true,
+          "label": "Hold Shift to open Currency tab",
+          "description": "When holding Shift while clicking your stash, open directly on your Currency tab.",
+          "applies": "now"
+        },
+        "collapseTabList": {
+          "type": "bool",
+          "default": true,
+          "label": "Start with tab list closed",
+          "description": "Collapse the top-right stash tab list drawer automatically when opening the stash (LECE client mod).",
+          "applies": "now"
+        }
+      }
+    },
+    "requirements": {
+      "type": "group",
+      "label": "Item restrictions",
+      "description": "Optional toggles for item level and attribute requirements. Items already sent keep their old level requirement until you change area.",
+      "settings": {
+        "noLevel": {
+          "type": "bool",
+          "default": false,
+          "label": "No level requirements",
+          "description": "Removes item level requirements on gear, jewels, charms and tinctures. Gems keep their own level requirements."
+        },
+        "noStrength": {
+          "type": "bool",
+          "default": false,
+          "label": "No strength requirements",
+          "description": "Gear and gems need no strength."
+        },
+        "noDexterity": {
+          "type": "bool",
+          "default": false,
+          "label": "No dexterity requirements",
+          "description": "Gear and gems need no dexterity."
+        },
+        "noIntelligence": {
+          "type": "bool",
+          "default": false,
+          "label": "No intelligence requirements",
+          "description": "Gear and gems need no intelligence."
+        }
+      }
+    }
+  }
+}
