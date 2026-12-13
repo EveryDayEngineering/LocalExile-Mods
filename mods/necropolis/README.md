@@ -21,13 +21,16 @@ With magnetic Auto-Collect enabled in the settings, Filled Coffins are automatic
 - **Reward Tray:** Persistent crafted item output supporting Fractured, Split, Mirrored, and Additional Copy outcomes.
 - **Account & League Isolation:** All Morgue graveyard layouts, Coffin Locker inventories, Reward Trays, and auto-delete filters are stored per account and league under `data/mods/necropolis/`.
 
+Preservation modifiers are consumed when crafting, even when the combined preservation chance reaches 100%. A successful unique roll grants the selected Necropolis family’s reward.
+
 ## Chat Commands
 
 - `/necro_morgue` — Opens the 2D Morgue Craft & Coffin Locker interface (or prints a chat summary when LECE is not connected).
+- `/necro_morgue claim` — Claims available crafted rewards into your inventory, including when LECE is disabled.
 
 ## Settings
 
-Editable in **Waypoint** (with live two-way sync to ImGui):
+Waypoint sets the server defaults. The in-game auto-collect and toast duration controls override those defaults for your account and league.
 
 | Setting | Default | Description |
 |---|---|---|
@@ -42,27 +45,29 @@ Editable in **Waypoint** (with live two-way sync to ImGui):
 | `coffinDropChancePct` | `3.0` | Base percentage chance for a normal monster to drop a Filled Coffin (`0–100`, step `0.5`). |
 | `debugLogging` | `false` | Log Necropolis catalog loads and coffin drops to the Gateway console. |
 
+The mod locker is separate from the game’s native locker. Move native coffins into your inventory before depositing them in the mod locker.
+
 ## Installation
 
 > **Server restart required:** Because this mod ships world database migrations in `sql/updates/world/`, **installing, enabling, or disabling `necropolis` requires a server restart** so the database updater runs cleanly at startup.
 
 ### Via Waypoint
-1. Add the mod repository URL in Waypoint's **Browse** panel (or install `necropolis-1.0.6.zip` from disk).
+1. Add the mod repository URL in Waypoint's **Browse** panel (or install `necropolis-1.0.7.zip` from disk).
 2. Enable **Necropolis Craft & Coffins** on the **Mods** page.
 3. **Restart the server** so the `sql/updates/world/` migrations are applied at startup.
 
 ### Manual Installation
-1. Extract `necropolis-1.0.6.zip` into `Mods/Binaries/necropolis/` in your LocalExile directory (so `mod.json`, `necropolis.dll`, `necropolis.Client.dll`, `settings.json`, `icon.png`, `README.md`, and `sql/` sit inside `Mods/Binaries/necropolis/`).
+1. Extract `necropolis-1.0.7.zip` into `Mods/Binaries/necropolis/` in your LocalExile directory (so `mod.json`, `necropolis.dll`, `necropolis.Client.dll`, `settings.json`, `icon.png`, `README.md`, and `sql/` sit inside `Mods/Binaries/necropolis/`).
 2. **Restart LocalExile (`LocalExile.exe`)** so the Gateway loads the mod and applies `sql/updates/world/` migrations.
 3. For the 2D in-game UI, ensure **LECE (NativeMods)** is enabled in Waypoint (`sdkVersionRange: >=1.6.0 <2.0.0`, client builds `3.29.3c` / `3.29.3d`).
 
 ### Troubleshooting Client UI (Manual Client Setup)
 Waypoint occasionally installs only the server files and skips the client folder. If the 2D Morgue/Locker interface does not open in-game:
-- **From Release / Binaries:** Copy `necropolis.Client.dll` from `LocalExile/Mods/Binaries/necropolis/` (or from `necropolis-1.0.6.zip`) into `LocalExile/Client/Mods/necropolis/` so the final path is `LocalExile/Client/Mods/necropolis/necropolis.Client.dll`.
+- **From Release / Binaries:** Copy `necropolis.Client.dll` from `LocalExile/Mods/Binaries/necropolis/` (or from `necropolis-1.0.7.zip`) into `LocalExile/Client/Mods/necropolis/` so the final path is `LocalExile/Client/Mods/necropolis/necropolis.Client.dll`.
 - **From Source:** Run `dotnet build mods/necropolis/Client/necropolis.Client.csproj -c Release -p:NativeModsRoot=<path-to-LECE> -p:LocalExileRoot=<path-to-LocalExile>` (or copy the compiled `necropolis.Client.dll` into `LocalExile/Client/Mods/necropolis/`).
 
 ## Compatibility
 
-- **LocalExile:** `0.7.0-beta` – `0.7.3-beta`
+- **LocalExile:** `0.7.4-beta` (requires native Filled Coffin serialization from [LocalExile #2236](https://github.com/LocalExile/LocalExile/pull/2236))
 - **Client Builds:** `3.29.3c`, `3.29.3d`
 - **LECE SDK:** `>=1.6.0 <2.0.0` (optional; graceful fallback when disabled)

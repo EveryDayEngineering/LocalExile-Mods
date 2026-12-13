@@ -570,11 +570,11 @@ public static class NecropolisCraftingEngine
             Item? crafted = null;
             if (summary.UniqueCraftChancePct > 0 && rng.NextDouble() * 100.0 < summary.UniqueCraftChancePct)
             {
-                crafted = TryCreateUniqueForBase(baseType, summary, uniqueCatalog, rng);
-                if (crafted is not null && !crafted.Corrupted &&
+                crafted = TryCreateFamilyUnique(summary, uniqueCatalog, rng);
+                if (crafted is not null && !crafted.Corrupted && itemCatalog.ByHash(crafted.TypeHash) is { } uniqueBase &&
                     (summary.MinLinkedSockets > 0 || summary.SocketRerolls > 0 || summary.LinkRerolls > 0))
                 {
-                    crafted = ApplySocketsAndLinks(crafted, baseType, summary, itemCatalog, rng);
+                    crafted = ApplySocketsAndLinks(crafted, uniqueBase, summary, itemCatalog, rng);
                 }
             }
 
@@ -608,6 +608,9 @@ public static class NecropolisCraftingEngine
         {
             foreach (var (slotId, coffin) in graves)
             {
+                // A full set of preservation modifiers must not fund unlimited crafts.
+                if (catalog.CraftingModByRow.GetValueOrDefault(coffin.CraftingModRow)?.CorpsesNotConsumed == true)
+                    continue;
                 if (summary.CorpseNotConsumedChancePct.TryGetValue(coffin.CorpseType, out double pct) &&
                     pct > 0 && rng.NextDouble() * 100.0 < Math.Clamp(pct, 0.0, 100.0))
                 {
@@ -1509,7 +1512,7 @@ public static class NecropolisCraftingEngine
         var nonExplicits = item.Mods.Where(m => m.Section != ModSection.Explicit).ToList();
         var explicits = item.Mods.Where(m => m.Section == ModSection.Explicit).ToList();
         if (explicits.Count < 2)
-            return (item with { Split = true }, null);
+            return (item, null);
 
         var frac = explicits.Take(item.FracturedCount).ToList();
         var rest = explicits.Skip(item.FracturedCount).ToList();
@@ -1519,6 +1522,7 @@ public static class NecropolisCraftingEngine
             (rest[i], rest[j]) = (rest[j], rest[i]);
         }
 
+        if (rest.Count == 0) return (item, null);
         int half = rest.Count / 2;
         var firstMods = new List<ItemMod>(nonExplicits);
         firstMods.AddRange(frac);
@@ -1538,23 +1542,20 @@ public static class NecropolisCraftingEngine
         return (first, second);
     }
 
-    static Item? TryCreateUniqueForBase(
-        ItemCatalog.BaseType baseType,
-        CraftSummary summary,
-        UniqueCatalog uniqueCatalog,
-        Random rng)
+    static Item? TryCreateFamilyUnique(CraftSummary summary, UniqueCatalog uniqueCatalog, Random rng)
     {
-        var matchingBase = uniqueCatalog.All
-            .Where(u => string.Equals(u.BaseTypeId, baseType.Id, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        if (matchingBase.Count > 0)
+        string? name = summary.UniqueFamily switch
         {
-            var picked = matchingBase[rng.Next(matchingBase.Count)];
-            return uniqueCatalog.Create(picked, rng);
-        }
-
-        return null;
+            "Perandus" => "The Perandus Pact",
+            "Phrecia" => "The Hand of Phrecia",
+            "Veruso" => "Veruso's Ambition",
+            "Nevalius" => "Nevalius Inheritance",
+            "Grattus" => "Grattus Signet",
+            _ => null,
+        };
+        return name is not null && uniqueCatalog.Create(name, rng) is { } item
+            ? item with { ItemLevel = (byte)summary.FinalItemLevel }
+            : null;
     }
 
     static List<(ItemCatalog.BaseType BaseType, double Weight)> BuildWeightedBasePool(
@@ -1628,12 +1629,20 @@ public static class NecropolisCraftingEngine
         // Fallback: if DropLevel filter was too strict (e.g. level 1), include lowest DropLevel bases of that type.
         if (list.Count == 0)
         {
+            int lowestLevel = int.MaxValue;
             foreach (var cb in catalog.CraftBases)
             {
                 if (cb.BaseItemRow is not int baseRow || cb.CraftItemTypeRow != summary.TargetCraftItemTypeRow)
                     continue;
-                if (itemCatalog.Row(baseRow) is { Supported: true } baseType && baseType.Components.Contains("Mods"))
-                    list.Add((baseType, 100.0));
+                if (itemCatalog.Row(baseRow) is not { Supported: true } baseType ||
+                    !baseType.Components.Contains("Mods") || baseType.DropLevel > lowestLevel)
+                    continue;
+                if (baseType.DropLevel < lowestLevel)
+                {
+                    lowestLevel = baseType.DropLevel;
+                    list.Clear();
+                }
+                list.Add((baseType, 100.0));
             }
         }
 
@@ -1704,10 +1713,10 @@ public static class NecropolisCraftingEngine
             return FindArchetype(catalog, "Amulet") ?? (6, "Amulet");
         if (specialFlags.Any(f => f.Contains("minion_wand", StringComparison.OrdinalIgnoreCase) ||
                                   f.Equals("MinionWand", StringComparison.OrdinalIgnoreCase)))
-            return FindArchetype(catalog, "Wand") ?? (10, "Wand");
+            return (22, "Wand");
         if (specialFlags.Any(f => f.Contains("heist_weapon", StringComparison.OrdinalIgnoreCase) ||
                                   f.Equals("HeistWeapon", StringComparison.OrdinalIgnoreCase)))
-            return FindArchetype(catalog, "One Hand Sword") ?? (11, "One Hand Sword");
+            return (17, "One-Handed Sword");
         if (specialFlags.Any(f => f.EndsWith("_ring", StringComparison.OrdinalIgnoreCase) ||
                                   f.EndsWith("Ring", StringComparison.OrdinalIgnoreCase) ||
                                   f.Contains("RingIfMatchingMonster", StringComparison.OrdinalIgnoreCase)))

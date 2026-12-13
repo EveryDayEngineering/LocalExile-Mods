@@ -491,8 +491,18 @@ public sealed class NecropolisClientMod : IClientMod
 
     void OnAreaEntered(AreaEventArgs _)
     {
+        // Local row IDs can be reused by the next account or league.
+        _open = _showAutoDeleteFilterWindow = _showDeleteCoffinsWindow = false;
+        _hasPendingAutoDeleteSync = false;
+        _selectedLockerIds.Clear();
+        _selectedLockerId = 0;
+        _selectedStackKey = null;
+        _deleteFilterRules.Clear();
+        _autoDeleteRulesDraft.Clear();
+        ResetDragAndPaintState();
+        lock (_toastLock) _coffinToasts.Clear();
         lock (_stateLock)
-            _state = _state with { IsInHideout = false };
+            _state = new([], [], null, [], "Auto", ["Auto"]);
         RequestState();
     }
 

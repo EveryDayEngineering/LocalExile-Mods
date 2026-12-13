@@ -2,7 +2,7 @@ namespace Necropolis;
 
 /// <summary>
 /// User-configurable mod settings from <c>settings.json</c> / <c>data/mods/necropolis.json</c> (Waypoint).
-/// Property names match <c>settings.json</c> keys for <c>IModContext.Settings&lt;T&gt;</c> and <c>SaveSettings&lt;T&gt;</c>.
+/// Property names match <c>settings.json</c> keys for <c>IModContext.Settings&lt;T&gt;</c>.
 /// </summary>
 public sealed record NecropolisSettings(
     double coffin_drop_rate_multiplier = 1.0,

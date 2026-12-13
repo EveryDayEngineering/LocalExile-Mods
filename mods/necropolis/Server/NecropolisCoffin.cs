@@ -16,9 +16,8 @@ public sealed record NecropolisCoffinData(
     IReadOnlyList<NecropolisStatValue> Stats);
 
 /// <summary>
-/// Creates and reads <c>Filled Coffin</c> (<c>BaseItemTypes _row = 54</c>, <c>HASH32 = 2677579197</c>) items.
-/// Persists corpse metadata in <see cref="Item.ContentData"/> (saved in <c>characters.db</c> <c>items.content_data</c>);
-/// the host serializes the native <c>NecropolisCorpse</c> component (168) directly from those keys.
+/// Stores Filled Coffin properties in Item.ContentData. LocalExile writes the native
+/// NecropolisCorpse component from the structured keys on ground, inventory and stash items.
 /// </summary>
 public static class NecropolisCoffin
 {
@@ -55,6 +54,11 @@ public static class NecropolisCoffin
         var baseType = ResolveBaseType(items)
             ?? throw new InvalidOperationException($"Filled Coffin base type '{FilledCoffinBaseId}' ({FilledCoffinTypeHash}) not found in ItemCatalog.");
 
+        if (!baseType.Supported || !baseType.Components.Contains(Item.NecropolisCorpseContentKey))
+            throw new InvalidOperationException("Filled Coffins require native NecropolisCorpse support.");
+        if (mod.Key is < 0 or > byte.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(mod));
+
         int clampedLevel = Math.Clamp(corpseLevel, 1, 100);
         var stats = BuildStats(mod);
         string statsJson = JsonSerializer.Serialize(stats, JsonOpts);
@@ -85,7 +89,7 @@ public static class NecropolisCoffin
     public static bool TryRead(Item item, out NecropolisCoffinData? data)
     {
         data = null;
-        if (item.TypeHash != FilledCoffinTypeHash || item.ContentData is not { } cd)
+        if (item.TypeHash != FilledCoffinTypeHash || item.StackSize != 1 || item.ContentData is not { } cd)
             return false;
         if (!cd.TryGetValue(KeyCraftingModRow, out string? modRowText) || !int.TryParse(modRowText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int modRow))
             return false;
@@ -100,13 +104,16 @@ public static class NecropolisCoffin
         string varietyId = cd.GetValueOrDefault(KeyMonsterVariety, "");
         string modId = cd.GetValueOrDefault(KeyCraftingModId, "");
 
-        IReadOnlyList<NecropolisStatValue> stats = [];
-        if (cd.TryGetValue(KeyCraftingStats, out string? statsJson) && !string.IsNullOrEmpty(statsJson))
-        {
-            try { stats = JsonSerializer.Deserialize<List<NecropolisStatValue>>(statsJson, JsonOpts) ?? []; }
-            catch (JsonException) { stats = []; }
-        }
+        // Saved metadata identifies a catalog entry. Never use arbitrary stat IDs or values
+        // from a stored JSON blob to determine the effects or number of rewards.
+        var catalog = NecropolisCatalog.Current;
+        if (level is < 1 or > 100 || !catalog.CraftingModByRow.TryGetValue(modRow, out var mod) ||
+            mod.Row < 2 || mod.Id != modId ||
+            !catalog.CorpseTypeByName.TryGetValue(corpseType, out var type) || type.Row != corpseTypeRow ||
+            (cd.TryGetValue(KeyCraftingModKey, out var key) && key != mod.Key.ToString(CultureInfo.InvariantCulture)))
+            return false;
 
+        var stats = BuildStats(mod);
         data = new NecropolisCoffinData(level, corpseType, corpseTypeRow, varietyId, modRow, modId, stats);
         return true;
     }

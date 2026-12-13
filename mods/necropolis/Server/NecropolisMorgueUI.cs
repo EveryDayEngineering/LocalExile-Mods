@@ -11,17 +11,16 @@ namespace Necropolis;
 
 /// <summary>
 /// Necropolis Morgue UI, Undertaker Arimor hideout/dialogue integration,
-/// native Reward Tray (<c>0xc0</c> + <c>0x87</c>), LECE 1.6.0 2D Morgue/Stash bridge, auto-loot, and <c>/necro_morgue</c>.
+/// LECE 1.6.0 2D Morgue/Stash bridge, auto-loot, and <c>/necro_morgue</c>.
 /// </summary>
-public sealed partial class NecropolisMorgueUI
+public sealed partial class NecropolisMorgueUI : IDisposable
 {
     public const string ArimorHideoutId = "Metadata/NPC/League/Necropolis/GraveyardKeeperHideout";
     public const string NecropolisLockerHideoutType = "Metadata/MiscellaneousObjects/Necropolis/NecropolisLocker_Hideout";
-    public const string NecropolisLockerWorldType = "Metadata/MiscellaneousObjects/Necropolis/NecropolisLocker";
-    public const uint RewardTrayInventoryId = 0x700;
 
     readonly NecropolisMorgueService _service;
-    readonly ConcurrentDictionary<Player, Dictionary<uint, RewardTrayEntry>> _activeTrayItems = new();
+    readonly ConcurrentDictionary<(Player Player, uint Id), byte> _spawned = new();
+    volatile bool _disposed;
     readonly ConcurrentDictionary<Player, string> _selectedArchetype = new();
     readonly ConcurrentDictionary<Player, byte> _autoLootInFlight = new();
     readonly ConcurrentDictionary<Player, double> _nextAutoLootAt = new();
@@ -44,14 +43,14 @@ public sealed partial class NecropolisMorgueUI
             sendFullPacketAsync: (player, packet, log) => Program.Send(player, packet, log),
             clientModId: id,
             isClientClosed: p => p.Closed || p.LeavingArea,
-            getConnectionKey: NecropolisMorgueService.GetConnectionKey,
+            getConnectionKey: p => Client.For(p).ConnectionId,
             sendChatReplyAsync: (p, text) => Program.PlayerOf(p).Tell(text),
             onError: (ctx, ex) => mod.Log($"[bridge] {ctx}: {ex.Message}"));
 
         RegisterBridgeHandlers(_bridge, mod);
 
         mod.Lifetime.Own(_bridge);
-        mod.Lifetime.Own(GameEvents.Packet(InstanceRulesets.ActionId).Add(id, (player, bytes) =>
+        mod.Lifetime.Own(GameEvents.RulesetAction(Client.DefaultRulesetId).Add(id, (player, bytes) =>
         {
             if (!_service.TryResolveOwner(player, out _))
                 return Task.FromResult(false);
@@ -68,7 +67,7 @@ public sealed partial class NecropolisMorgueUI
         mod.Lifetime.Own(GameEvents.AreaTick.Add(id, GameEvents.Always(OnAreaTickAsync)));
         mod.Lifetime.Own(GameEvents.PlayerLeaving.Add(id, (player, reason) =>
         {
-            _activeTrayItems.TryRemove(player, out _);
+            foreach (var key in _spawned.Keys.Where(key => key.Player == player)) _spawned.TryRemove(key, out _);
             _selectedArchetype.TryRemove(player, out _);
             _autoLootInFlight.TryRemove(player, out _);
             _nextAutoLootAt.TryRemove(player, out _);
@@ -80,13 +79,59 @@ public sealed partial class NecropolisMorgueUI
         mod.Lifetime.Own(GameEvents.NpcTalk.Add(id, OnNpcTalkAsync));
         mod.Lifetime.Own(GameEvents.NpcOptionPicked.Add(id, OnNpcOptionPickedAsync));
         mod.Lifetime.Own(GameEvents.NpcOption.Add(id, OnNpcOptionAsync));
-        mod.Lifetime.Own(GameEvents.Packet(InstanceNpcs.BuyId).Add(id, OnBuyPacketAsync));
-        mod.Lifetime.Own(GameEvents.Packet(InstanceNpcs.CtrlBuyId).Add(id, OnCtrlBuyPacketAsync));
-        mod.Lifetime.Own(GameEvents.Packet(InstanceNpcs.TakeAllRewardsId).Add(id, OnTakeAllPacketAsync));
-
         mod.Lifetime.Own(GameEvents.Command(id, "necro_morgue",
-            "/necro_morgue — open Craft & Morgue 2D UI",
-            (p, _) => SendMorgueOverviewAsync(p)));
+            "/necro_morgue [claim] — open the Morgue or claim crafted rewards",
+            async (player, args) =>
+            {
+                if (args is [var action] && action.Equals("claim", StringComparison.OrdinalIgnoreCase))
+                {
+                    var (claimed, remaining) = await _service.ClaimAllRewardsAsync(player);
+                    await Program.PlayerOf(player).Tell($"Claimed {claimed} reward(s), {remaining} remaining.");
+                    await PushMorgueStateAsync(player);
+                }
+                else await SendMorgueOverviewAsync(player);
+            }));
+    }
+
+    void TrackSpawn(Player player, uint id)
+    {
+        if (player.Closed || player.LeavingArea) return;
+        _spawned[(player, id)] = 0;
+        if (_disposed) ReleaseSpawn(player, id);
+    }
+
+    void ReleaseSpawn(Player player, uint id)
+    {
+        if (!_spawned.TryRemove((player, id), out _) || player.Closed || player.LeavingArea)
+            return;
+        if (player.Area.Owned || !player.Area.Driven) _ = RemoveAsync();
+        else player.Area.Defer(area => _ = RemoveAsync());
+
+        async Task RemoveAsync()
+        {
+            if (player.Closed || player.LeavingArea) return;
+            var previous = Program.ViewOf.Value;
+            Program.ViewOf.Value = player;
+            try
+            {
+                lock (player.Npcs) player.Npcs.Remove(id);
+                player.HideoutEditor.Unregister(id);
+                player.RemoveBlocker(id);
+                await global::Game.SendWorldRemoval(player, id, "Necropolis hideout cleanup");
+            }
+            catch (Exception e) { _mod?.Log($"Hideout cleanup failed: {e.Message}"); }
+            finally { Program.ViewOf.Value = previous; }
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        foreach (var (player, id) in _spawned.Keys) ReleaseSpawn(player, id);
+        _selectedArchetype.Clear();
+        _autoLootInFlight.Clear();
+        _nextAutoLootAt.Clear();
+        _lastInventoryCoffinCount.Clear();
     }
 
     // -------------------------------------------------------------------------
@@ -124,7 +169,7 @@ public sealed partial class NecropolisMorgueUI
 
     async Task OnHideoutReadyAsync(Player player)
     {
-        if (HideoutCatalog.ByArea(player.Layout.Hash) is null)
+        if (_disposed || HideoutCatalog.ByArea(player.Layout.Hash) is null)
             return;
         if (!_service.TryResolveOwner(player, out _) || !IsOwnHideout(player))
             return;
@@ -144,7 +189,18 @@ public sealed partial class NecropolisMorgueUI
                 }
             }
             if (!hasStation)
-                await world.SpawnHideoutStation(HideoutSlot.Small4, NecropolisLockerHideoutType, "necropolis-locker", "Necropolis Locker");
+            {
+                // A private fixture must not register persistent collision callbacks for other visitors.
+                var previous = Program.ViewOf.Value;
+                Program.ViewOf.Value = player;
+                try
+                {
+                    if (await world.SpawnHideoutStation(HideoutSlot.Small4, NecropolisLockerHideoutType,
+                        "necropolis-locker", "Necropolis Locker") is uint station)
+                        TrackSpawn(player, station);
+                }
+                finally { Program.ViewOf.Value = previous; }
+            }
         }
         catch (Exception ex)
         {
@@ -154,27 +210,8 @@ public sealed partial class NecropolisMorgueUI
         // 2. Spawn Undertaker Arimor NPC (verify entity actually exists in current world instance, not just stale player.Npcs).
         try
         {
-            bool arimorPresent = false;
             lock (player.Npcs)
-            {
-                foreach (var (npcId, spawned) in player.Npcs)
-                {
-                    if (IsArimor(spawned) && player.Connection.WorldOutput.Has(npcId))
-                    {
-                        arimorPresent = true;
-                        break;
-                    }
-                }
-                if (!arimorPresent)
-                {
-                    var staleIds = player.Npcs.Where(kv => IsArimor(kv.Value)).Select(kv => kv.Key).ToList();
-                    foreach (uint sid in staleIds)
-                        player.Npcs.Remove(sid);
-                }
-            }
-
-            if (arimorPresent)
-                return;
+                if (player.Npcs.Values.Any(IsArimor)) return;
 
             if (global::Game.Npcs.Find(ArimorHideoutId) is not { Supported: true } arimor)
             {
@@ -201,7 +238,7 @@ public sealed partial class NecropolisMorgueUI
                 rotation = 4.0f;
             }
 
-            await global::Game.SpawnNpc(player, arimor, x, y, rotation);
+            TrackSpawn(player, await global::Game.SpawnNpc(player, arimor, x, y, rotation));
         }
         catch (Exception ex)
         {
@@ -211,16 +248,9 @@ public sealed partial class NecropolisMorgueUI
 
     async Task<bool> OnNpcTalkAsync(Player player, uint npcId, SpawnedNpc npc)
     {
-        if (!IsArimor(npc))
-        {
-            _activeTrayItems.TryRemove(player, out _);
-            return false;
-        }
-
-        if (!_service.TryResolveOwner(player, out _))
+        if (!IsArimor(npc) || !_service.TryResolveOwner(player, out _))
             return false;
 
-        await _service.SyncNativeLockerInventoryAsync(player);
         await SendArimorStatusAsync(player);
         return false; // Let standard NPCDialogueWindow open normally.
     }
@@ -258,11 +288,7 @@ public sealed partial class NecropolisMorgueUI
         }
         else
         {
-            var tray = _service.GetRewardTray(player);
-            if (tray.Count > 0)
-                await OpenRewardTrayAsync(player);
-            else
-                await SendMorgueOverviewAsync(player);
+            await SendMorgueOverviewAsync(player);
         }
         return false;
     }
@@ -289,11 +315,7 @@ public sealed partial class NecropolisMorgueUI
                 return true;
             }
 
-            var tray = _service.GetRewardTray(player);
-            if (tray.Count > 0)
-                await OpenRewardTrayAsync(player);
-            else
-                await SendMorgueOverviewAsync(player);
+            await SendMorgueOverviewAsync(player);
             return true;
         }
 
@@ -324,127 +346,6 @@ public sealed partial class NecropolisMorgueUI
     }
 
     // -------------------------------------------------------------------------
-    // Native Reward Tray (0xc0 manager 1 + 0x87 OpenQuestReward)
-    // -------------------------------------------------------------------------
-
-    public async Task OpenRewardTrayAsync(Player player)
-    {
-        if (!_service.TryResolveOwner(player, out _))
-            return;
-
-        var mp = Program.PlayerOf(player);
-        var tray = _service.GetRewardTray(player);
-        if (tray.Count == 0)
-        {
-            await mp.Tell("Your Necropolis Reward Tray is empty.");
-            return;
-        }
-
-        var itemsCatalog = global::Game.ItemsFor(player);
-        var pairs = new List<(uint Id, Item Item)>(tray.Count);
-        var map = new Dictionary<uint, RewardTrayEntry>(tray.Count);
-        uint nextId = 1;
-        foreach (var entry in tray)
-        {
-            uint id = nextId++;
-            pairs.Add((id, entry.Item));
-            map[id] = entry;
-        }
-
-        _activeTrayItems[player] = map;
-
-        var arranged = QuestRewardCatalog.Arrange(pairs, itemsCatalog);
-        await mp.Send(
-            InstanceInventories.AddInventory(RewardTrayInventoryId, NpcShops.Tab, NpcShops.Manager, arranged),
-            $"0x00c0 Necropolis Reward Tray ({tray.Count} items)");
-        await mp.Send(
-            InstanceNpcs.OpenQuestReward(RewardTrayInventoryId, 0),
-            $"0x0087 open Necropolis Reward Tray ({tray.Count} items)");
-
-        await mp.Tell($"Opened Necropolis Reward Tray ({tray.Count} item(s)). Click items to claim.");
-    }
-
-    async Task<bool> OnBuyPacketAsync(Player player, byte[] bytes)
-    {
-        if (bytes.Length < 14 || !_service.TryResolveOwner(player, out _))
-            return false;
-        if (!_activeTrayItems.TryGetValue(player, out var map) || map.Count == 0)
-            return false;
-
-        var buy = InstanceNpcs.ReadBuy(bytes);
-        if (buy.InventoryId != RewardTrayInventoryId || !map.TryGetValue(buy.ItemId, out var entry))
-            return false;
-
-        await HandleTrayItemClaimAsync(player, buy.ItemId, entry, map);
-        return true;
-    }
-
-    async Task<bool> OnCtrlBuyPacketAsync(Player player, byte[] bytes)
-    {
-        if (bytes.Length < 10 || player.NpcRewardOffer is not null || !_service.TryResolveOwner(player, out _))
-            return false;
-        if (!_activeTrayItems.TryGetValue(player, out var map) || map.Count == 0)
-            return false;
-
-        var buy = InstanceNpcs.ReadCtrlBuy(bytes);
-        if (!map.TryGetValue(buy.ItemId, out var entry))
-            return false;
-
-        await HandleTrayItemClaimAsync(player, buy.ItemId, entry, map);
-        return true;
-    }
-
-    async Task<bool> OnTakeAllPacketAsync(Player player, byte[] bytes)
-    {
-        if (bytes.Length < InstanceNpcs.TakeAllRewardsLength || player.NpcRewardOffer is not null || !_service.TryResolveOwner(player, out _))
-            return false;
-        if (!_activeTrayItems.TryGetValue(player, out var map) || map.Count == 0)
-            return false;
-
-        var (claimed, remaining) = await _service.ClaimAllRewardsAsync(player);
-        var mp = Program.PlayerOf(player);
-        if (remaining == 0)
-        {
-            _activeTrayItems.TryRemove(player, out _);
-            await mp.Send(
-                InstanceInventories.RemoveInventory(RewardTrayInventoryId, NpcShops.Manager),
-                "0x00c1 close empty Necropolis Reward Tray");
-        }
-        else
-        {
-            await OpenRewardTrayAsync(player);
-        }
-
-        await mp.Tell($"Claimed {claimed} item(s) from Reward Tray ({remaining} remaining).");
-        return true;
-    }
-
-    async Task HandleTrayItemClaimAsync(Player player, uint wireItemId, RewardTrayEntry entry, Dictionary<uint, RewardTrayEntry> map)
-    {
-        var mp = Program.PlayerOf(player);
-        var (claimed, error) = await _service.ClaimRewardItemAsync(player, entry.Id);
-        if (!claimed)
-        {
-            await mp.Tell(error ?? "Unable to claim item.");
-            return;
-        }
-
-        map.Remove(wireItemId);
-        await mp.Send(
-            InstanceItems.InventoryChange(RewardTrayInventoryId, 0, [wireItemId], [], NpcShops.Manager),
-            $"0x00bf remove claimed RewardTray item {wireItemId}");
-
-        if (map.Count == 0)
-        {
-            _activeTrayItems.TryRemove(player, out _);
-            await mp.Send(
-                InstanceInventories.RemoveInventory(RewardTrayInventoryId, NpcShops.Manager),
-                "0x00c1 remove empty Necropolis Reward Tray");
-            await mp.Tell("All Necropolis Reward Tray items claimed!");
-        }
-    }
-
-    // -------------------------------------------------------------------------
     // /necro_morgue Overview (opens LECE 2D UI or prints chat summary)
     // -------------------------------------------------------------------------
 
@@ -465,6 +366,7 @@ public sealed partial class NecropolisMorgueUI
         var tray = _service.GetRewardTray(player);
 
         await mp.Tell($"=== Necropolis Morgue (14x7, {graves.Count}/64 buried | Locker: {locker.Count} | Tray: {tray.Count}) ===");
+        if (tray.Count > 0) await mp.Tell("Use /necro_morgue claim to collect your crafted rewards.");
         for (int y = 0; y < NecropolisGraveyardGraph.GridHeight; y++)
         {
             var sb = new StringBuilder();

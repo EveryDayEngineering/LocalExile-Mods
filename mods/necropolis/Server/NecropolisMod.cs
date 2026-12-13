@@ -20,8 +20,8 @@ public sealed class NecropolisMod : IMod, IDisposable
         string id = mod.Manifest.Id;
         _settings = NecropolisSettings.Clamp(mod.Settings<NecropolisSettings>());
 
-        if (!Item.Supported.Contains(Item.NecropolisCorpseContentKey))
-            mod.Log($"[warn] Host Item.Supported does not include '{Item.NecropolisCorpseContentKey}'; Filled Coffin drops will be skipped.");
+        if (!Item.CanSerialize([Item.NecropolisCorpseContentKey]))
+            mod.Log("Native NecropolisCorpse support unavailable. Filled Coffin drops will be skipped.");
 
         var catalog = NecropolisCatalog.Load(msg => mod.Log(msg));
 
@@ -32,24 +32,13 @@ public sealed class NecropolisMod : IMod, IDisposable
                     $"{catalog.UniqueCrafts.Count} unique crafts.");
         }
 
-        _morgueService = new NecropolisMorgueService(_settings, next =>
-        {
-            _settings = next;
-            try
-            {
-                mod.SaveSettings(next);
-            }
-            catch (Exception ex)
-            {
-                mod.Log($"Failed saving Waypoint settings: {ex.Message}");
-            }
-        });
+        _morgueService = new NecropolisMorgueService(_settings);
         _morgueUi = new NecropolisMorgueUI(_morgueService);
         _morgueUi.Register(mod);
 
         mod.Lifetime.Own(GameEvents.HideoutReady.Add(id, async player =>
         {
-            if (_settings.auto_collect_coffins && _morgueService is not null && _morgueService.TryResolveOwner(player, out _))
+            if (_morgueService.TryResolveOwner(player, out var owner) && _morgueService.GetPreferences(owner).AutoCollect)
             {
                 int moved = await _morgueService.CollectCoffinsFromInventoryAsync(player);
                 if (moved > 0)
@@ -60,7 +49,11 @@ public sealed class NecropolisMod : IMod, IDisposable
         mod.Lifetime.Own(GameEvents.Drops.Add(id, OnDrops));
     }
 
-    public void Dispose() => _context = null;
+    public void Dispose()
+    {
+        _morgueUi?.Dispose();
+        _context = null;
+    }
 
     void OnDrops(DropRoll roll)
     {
@@ -75,10 +68,7 @@ public sealed class NecropolisMod : IMod, IDisposable
         bool isBoss = roll.Monster.Rarity == MonsterRarity.Unique;
         if (!(isBoss && s.boss_guaranteed_coffin))
         {
-            double baseChance = s.coffinDropChancePct > 0
-                ? s.coffinDropChancePct / 100.0
-                : ws.CoffinBaseDropChance;
-
+            double baseChance = s.coffinDropChancePct / 100.0;
             if (baseChance <= 0)
                 return;
 
@@ -116,13 +106,16 @@ public sealed class NecropolisMod : IMod, IDisposable
             return;
 
         var itemsCatalog = global::Game.ItemsFor(roll.Player);
-        if (NecropolisCoffin.ResolveBaseType(itemsCatalog) is not { Supported: true })
+        if (NecropolisCoffin.ResolveBaseType(itemsCatalog) is not { Supported: true } coffinBase ||
+            !coffinBase.Components.Contains(Item.NecropolisCorpseContentKey))
             return;
 
-        ushort varietyHash16 = catalog.ResolveMonsterHash16(roll.Monster.VarietyId);
+        string varietyId = roll.Monster.VarietyId;
+        ushort varietyHash16 = catalog.ResolveMonsterHash16(varietyId);
         if (varietyHash16 == 0)
-            varietyHash16 = catalog.SampleVarietyForCorpseType(corpseType).Hash16;
-        var coffin = NecropolisCoffin.Create(itemsCatalog, corpseLevel, corpseType, roll.Monster.VarietyId, varietyHash16, mod);
+            (varietyId, varietyHash16) = catalog.SampleVarietyForCorpseType(corpseType);
+        if (varietyHash16 == 0) return;
+        var coffin = NecropolisCoffin.Create(itemsCatalog, corpseLevel, corpseType, varietyId, varietyHash16, mod);
         roll.Made.Add(coffin);
 
         if (s.debugLogging)

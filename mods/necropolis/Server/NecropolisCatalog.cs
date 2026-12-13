@@ -141,8 +141,7 @@ public sealed class NecropolisCatalogSnapshot
 
     public NecropolisCraftingModEntry? RollCraftingMod(int corpseLevel, Random rng, double highTierMultiplier = 1.0)
     {
-        return RollWeightedMod(CraftingMods, corpseLevel, rng, highTierMultiplier)
-            ?? RollWeightedMod(CraftingMods, int.MaxValue, rng, highTierMultiplier);
+        return RollWeightedMod(CraftingMods, corpseLevel, rng, highTierMultiplier);
     }
 
     static bool IsHighRarityTier(string tier) =>

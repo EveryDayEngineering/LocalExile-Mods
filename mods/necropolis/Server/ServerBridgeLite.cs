@@ -1,18 +1,14 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -115,804 +111,24 @@ public sealed record LiteBridgeOptions
     /// <summary>Maximum raw payload bytes per outbound <c>NMCK</c> chunk over <c>ChatFallback</c>.</summary>
     public int MaxChatChunkPayloadBytes { get; init; } = LiteWireCodec.DefaultChatFallbackChunkPayloadBytes;
 
-    /// <summary>Maximum total reassembled envelope size in bytes (default 16 MiB).</summary>
+    /// <summary>Maximum total reassembled envelope size in bytes (default 256 KiB).</summary>
     public int MaxReassembledBytes { get; init; } = LiteWireCodec.DefaultMaxReassembledBytes;
 }
 
-/// <summary>
-/// Zero-dependency, zero-static-cache JSON serializer/deserializer built directly on <see cref="Utf8JsonWriter"/>
-/// and <see cref="JsonDocument"/>. Produces camelCase JSON wire-compatible with LECE without ever touching
-/// <see cref="JsonSerializer"/>'s global metadata caches, guaranteeing clean collectible <c>AssemblyLoadContext</c> unloading.
-/// </summary>
-public static class LiteJsonCodec
+internal static class LiteJsonCodec
 {
-    /// <summary>Serializes <paramref name="value"/> to a camelCase UTF-8 JSON string without pinning collectible ALCs.</summary>
-    public static string Serialize<T>(T value) => Serialize(value, typeof(T));
-
-    /// <summary>Serializes <paramref name="value"/> to a camelCase UTF-8 JSON string without pinning collectible ALCs.</summary>
-    public static string Serialize(object? value, Type declaredType)
+    private static readonly JsonSerializerOptions Options = new()
     {
-        ArgumentNullException.ThrowIfNull(declaredType);
-        var buffer = new ArrayBufferWriter<byte>(256);
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            WriteValue(writer, value, value?.GetType() ?? declaredType);
-        }
-
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
-
-    /// <summary>Deserializes a JSON string into <typeparamref name="T"/> without pinning collectible ALCs.</summary>
-    public static T? Deserialize<T>(string json) => (T?)Deserialize(json, typeof(T));
-
-    /// <summary>Deserializes a JSON string into <paramref name="targetType"/> without pinning collectible ALCs.</summary>
-    public static object? Deserialize(string json, Type targetType)
-    {
-        ArgumentNullException.ThrowIfNull(targetType);
-        using JsonDocument doc = JsonDocument.Parse(json);
-        return ReadValue(doc.RootElement, targetType);
-    }
-
-    private static void WriteValue(Utf8JsonWriter writer, object? value, Type type)
-    {
-        if (value is null)
-        {
-            writer.WriteNullValue();
-            return;
-        }
-
-        Type actualType = value.GetType();
-        Type? nullableUnderlying = Nullable.GetUnderlyingType(actualType);
-        if (nullableUnderlying is not null)
-        {
-            actualType = nullableUnderlying;
-        }
-
-        if (actualType == typeof(string))
-        {
-            writer.WriteStringValue((string)value);
-            return;
-        }
-
-        if (actualType == typeof(bool))
-        {
-            writer.WriteBooleanValue((bool)value);
-            return;
-        }
-
-        if (actualType == typeof(int))
-        {
-            writer.WriteNumberValue((int)value);
-            return;
-        }
-
-        if (actualType == typeof(long))
-        {
-            writer.WriteNumberValue((long)value);
-            return;
-        }
-
-        if (actualType == typeof(uint))
-        {
-            writer.WriteNumberValue((uint)value);
-            return;
-        }
-
-        if (actualType == typeof(ulong))
-        {
-            writer.WriteNumberValue((ulong)value);
-            return;
-        }
-
-        if (actualType == typeof(short))
-        {
-            writer.WriteNumberValue((short)value);
-            return;
-        }
-
-        if (actualType == typeof(ushort))
-        {
-            writer.WriteNumberValue((ushort)value);
-            return;
-        }
-
-        if (actualType == typeof(byte))
-        {
-            writer.WriteNumberValue((byte)value);
-            return;
-        }
-
-        if (actualType == typeof(sbyte))
-        {
-            writer.WriteNumberValue((sbyte)value);
-            return;
-        }
-
-        if (actualType == typeof(float))
-        {
-            writer.WriteNumberValue((float)value);
-            return;
-        }
-
-        if (actualType == typeof(double))
-        {
-            writer.WriteNumberValue((double)value);
-            return;
-        }
-
-        if (actualType == typeof(decimal))
-        {
-            writer.WriteNumberValue((decimal)value);
-            return;
-        }
-
-        if (actualType == typeof(char))
-        {
-            writer.WriteStringValue(((char)value).ToString());
-            return;
-        }
-
-        if (actualType == typeof(Guid))
-        {
-            writer.WriteStringValue((Guid)value);
-            return;
-        }
-
-        if (actualType == typeof(DateTime))
-        {
-            writer.WriteStringValue((DateTime)value);
-            return;
-        }
-
-        if (actualType == typeof(DateTimeOffset))
-        {
-            writer.WriteStringValue((DateTimeOffset)value);
-            return;
-        }
-
-        if (actualType == typeof(TimeSpan))
-        {
-            writer.WriteStringValue(((TimeSpan)value).ToString("c", CultureInfo.InvariantCulture));
-            return;
-        }
-
-        if (actualType == typeof(Uri))
-        {
-            writer.WriteStringValue(((Uri)value).OriginalString);
-            return;
-        }
-
-        if (actualType.IsEnum)
-        {
-            writer.WriteNumberValue(Convert.ToInt64(value, CultureInfo.InvariantCulture));
-            return;
-        }
-
-        if (actualType == typeof(byte[]))
-        {
-            writer.WriteBase64StringValue((byte[])value);
-            return;
-        }
-
-        if (value is JsonElement jsonElement)
-        {
-            jsonElement.WriteTo(writer);
-            return;
-        }
-
-        if (value is IDictionary dict)
-        {
-            writer.WriteStartObject();
-            foreach (DictionaryEntry entry in dict)
-            {
-                string key = Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty;
-                writer.WritePropertyName(key);
-                WriteValue(writer, entry.Value, entry.Value?.GetType() ?? typeof(object));
-            }
-
-            writer.WriteEndObject();
-            return;
-        }
-
-        if (TryGetReadOnlyDictionaryEntries(value, actualType, out List<(string Key, object? Val)>? roEntries))
-        {
-            writer.WriteStartObject();
-            foreach ((string key, object? val) in roEntries!)
-            {
-                writer.WritePropertyName(key);
-                WriteValue(writer, val, val?.GetType() ?? typeof(object));
-            }
-
-            writer.WriteEndObject();
-            return;
-        }
-
-        if (value is IEnumerable enumerable)
-        {
-            writer.WriteStartArray();
-            foreach (object? item in enumerable)
-            {
-                WriteValue(writer, item, item?.GetType() ?? typeof(object));
-            }
-
-            writer.WriteEndArray();
-            return;
-        }
-
-        writer.WriteStartObject();
-        foreach (PropertyInfo prop in actualType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (!prop.CanRead || prop.GetIndexParameters().Length > 0)
-            {
-                continue;
-            }
-
-            JsonIgnoreAttribute? ignoreAttr = prop.GetCustomAttribute<JsonIgnoreAttribute>();
-            if (ignoreAttr is { Condition: JsonIgnoreCondition.Always })
-            {
-                continue;
-            }
-
-            object? propVal = prop.GetValue(value);
-            if (ignoreAttr is { Condition: JsonIgnoreCondition.WhenWritingNull } && propVal is null)
-            {
-                continue;
-            }
-
-            if (ignoreAttr is { Condition: JsonIgnoreCondition.WhenWritingDefault } && IsDefaultValue(propVal, prop.PropertyType))
-            {
-                continue;
-            }
-
-            JsonPropertyNameAttribute? nameAttr = prop.GetCustomAttribute<JsonPropertyNameAttribute>();
-            string jsonName = nameAttr is not null ? nameAttr.Name : ToCamelCase(prop.Name);
-            writer.WritePropertyName(jsonName);
-            WriteValue(writer, propVal, propVal?.GetType() ?? prop.PropertyType);
-        }
-
-        writer.WriteEndObject();
-    }
-
-    private static object? ReadValue(JsonElement element, Type targetType)
-    {
-        if (element.ValueKind == JsonValueKind.Null || element.ValueKind == JsonValueKind.Undefined)
-        {
-            return targetType.IsValueType && Nullable.GetUnderlyingType(targetType) is null
-                ? Activator.CreateInstance(targetType)
-                : null;
-        }
-
-        Type? nullableUnderlying = Nullable.GetUnderlyingType(targetType);
-        if (nullableUnderlying is not null)
-        {
-            return ReadValue(element, nullableUnderlying);
-        }
-
-        if (targetType == typeof(string))
-        {
-            return element.ValueKind == JsonValueKind.String ? element.GetString() : element.GetRawText();
-        }
-
-        if (targetType == typeof(bool))
-        {
-            return element.GetBoolean();
-        }
-
-        if (targetType == typeof(int))
-        {
-            return element.GetInt32();
-        }
-
-        if (targetType == typeof(long))
-        {
-            return element.GetInt64();
-        }
-
-        if (targetType == typeof(uint))
-        {
-            return element.GetUInt32();
-        }
-
-        if (targetType == typeof(ulong))
-        {
-            return element.GetUInt64();
-        }
-
-        if (targetType == typeof(short))
-        {
-            return element.GetInt16();
-        }
-
-        if (targetType == typeof(ushort))
-        {
-            return element.GetUInt16();
-        }
-
-        if (targetType == typeof(byte))
-        {
-            return element.GetByte();
-        }
-
-        if (targetType == typeof(sbyte))
-        {
-            return element.GetSByte();
-        }
-
-        if (targetType == typeof(float))
-        {
-            return element.GetSingle();
-        }
-
-        if (targetType == typeof(double))
-        {
-            return element.GetDouble();
-        }
-
-        if (targetType == typeof(decimal))
-        {
-            return element.GetDecimal();
-        }
-
-        if (targetType == typeof(char))
-        {
-            string? s = element.GetString();
-            return !string.IsNullOrEmpty(s) ? s[0] : '\0';
-        }
-
-        if (targetType == typeof(Guid))
-        {
-            return element.GetGuid();
-        }
-
-        if (targetType == typeof(DateTime))
-        {
-            return element.GetDateTime();
-        }
-
-        if (targetType == typeof(DateTimeOffset))
-        {
-            return element.GetDateTimeOffset();
-        }
-
-        if (targetType == typeof(TimeSpan))
-        {
-            return TimeSpan.Parse(element.GetString() ?? "00:00:00", CultureInfo.InvariantCulture);
-        }
-
-        if (targetType == typeof(Uri))
-        {
-            return new Uri(element.GetString() ?? string.Empty, UriKind.RelativeOrAbsolute);
-        }
-
-        if (targetType.IsEnum)
-        {
-            if (element.ValueKind == JsonValueKind.String && element.GetString() is { } enumName)
-            {
-                return Enum.Parse(targetType, enumName, ignoreCase: true);
-            }
-
-            return Enum.ToObject(targetType, element.GetInt64());
-        }
-
-        if (targetType == typeof(byte[]))
-        {
-            return element.GetBytesFromBase64();
-        }
-
-        if (targetType == typeof(JsonElement))
-        {
-            return element.Clone();
-        }
-
-        if (targetType == typeof(object))
-        {
-            return element.ValueKind switch
-            {
-                JsonValueKind.String => element.GetString(),
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                JsonValueKind.Number => element.TryGetInt64(out long l) ? l : element.GetDouble(),
-                _ => element.Clone(),
-            };
-        }
-
-        if (targetType.IsArray && element.ValueKind == JsonValueKind.Array)
-        {
-            Type elemType = targetType.GetElementType()!;
-            int count = element.GetArrayLength();
-            Array array = Array.CreateInstance(elemType, count);
-            int idx = 0;
-            foreach (JsonElement item in element.EnumerateArray())
-            {
-                array.SetValue(ReadValue(item, elemType), idx++);
-            }
-
-            return array;
-        }
-
-        if (TryGetImmutableArrayElementType(targetType, out Type? immElemType) && element.ValueKind == JsonValueKind.Array)
-        {
-            int count = element.GetArrayLength();
-            Array array = Array.CreateInstance(immElemType!, count);
-            int idx = 0;
-            foreach (JsonElement item in element.EnumerateArray())
-            {
-                array.SetValue(ReadValue(item, immElemType!), idx++);
-            }
-
-            MethodInfo createMethod = typeof(ImmutableArray)
-                .GetMethods(BindingFlags.Public | BindingFlags.Static)
-                .First(m => m.Name == nameof(ImmutableArray.Create) &&
-                            m.IsGenericMethodDefinition &&
-                            m.GetParameters().Length == 1 &&
-                            m.GetParameters()[0].ParameterType.IsArray);
-            return createMethod.MakeGenericMethod(immElemType!).Invoke(null, [array]);
-        }
-
-        if (TryGetSetElementType(targetType, out Type? setElemType) && element.ValueKind == JsonValueKind.Array)
-        {
-            Type concreteSetType = typeof(HashSet<>).MakeGenericType(setElemType!);
-            object setObj = Activator.CreateInstance(concreteSetType)!;
-            MethodInfo addMethod = concreteSetType.GetMethod("Add")!;
-            foreach (JsonElement item in element.EnumerateArray())
-            {
-                addMethod.Invoke(setObj, [ReadValue(item, setElemType!)]);
-            }
-
-            return setObj;
-        }
-
-        if (TryGetDictionaryTypes(targetType, out Type? dictKeyType, out Type? dictValType) && element.ValueKind == JsonValueKind.Object)
-        {
-            Type concreteDictType = typeof(Dictionary<,>).MakeGenericType(dictKeyType!, dictValType!);
-            IDictionary dict = (IDictionary)Activator.CreateInstance(concreteDictType)!;
-            foreach (JsonProperty prop in element.EnumerateObject())
-            {
-                object key = ConvertDictionaryKey(prop.Name, dictKeyType!);
-                dict[key] = ReadValue(prop.Value, dictValType!);
-            }
-
-            return dict;
-        }
-
-        if (TryGetListElementType(targetType, out Type? listElemType) && element.ValueKind == JsonValueKind.Array)
-        {
-            Type concreteListType = typeof(List<>).MakeGenericType(listElemType!);
-            IList list = (IList)Activator.CreateInstance(concreteListType)!;
-            foreach (JsonElement item in element.EnumerateArray())
-            {
-                list.Add(ReadValue(item, listElemType!));
-            }
-
-            return list;
-        }
-
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            return ReadComplexObject(element, targetType);
-        }
-
-        throw new InvalidDataException($"Cannot deserialize JSON token '{element.ValueKind}' into type '{targetType.FullName}'.");
-    }
-
-    private static object ReadComplexObject(JsonElement element, Type targetType)
-    {
-        var propsByName = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
-        foreach (JsonProperty prop in element.EnumerateObject())
-        {
-            propsByName[prop.Name] = prop.Value;
-        }
-
-        PropertyInfo[] publicProps = targetType.GetProperties(BindingFlags.Public | BindingFlags.Instance);
-        var jsonAliasByPropName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (PropertyInfo p in publicProps)
-        {
-            if (p.GetCustomAttribute<JsonPropertyNameAttribute>() is { } attr && !string.IsNullOrEmpty(attr.Name))
-            {
-                jsonAliasByPropName[p.Name] = attr.Name;
-            }
-        }
-
-        ConstructorInfo[] ctors = targetType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
-        ConstructorInfo? parameterless = ctors.FirstOrDefault(c => c.GetParameters().Length == 0);
-        ConstructorInfo? primaryCtor = ctors
-            .Where(c => c.GetParameters().Length > 0)
-            .OrderByDescending(c => c.GetParameters().Length)
-            .FirstOrDefault();
-
-        object instance;
-        HashSet<string> assigned = new(StringComparer.OrdinalIgnoreCase);
-
-        if (parameterless is not null && (primaryCtor is null || CanSetAllJsonProperties(publicProps, propsByName.Keys)))
-        {
-            instance = parameterless.Invoke(null);
-        }
-        else if (primaryCtor is not null)
-        {
-            ParameterInfo[] parameters = primaryCtor.GetParameters();
-            object?[] args = new object?[parameters.Length];
-            for (int i = 0; i < parameters.Length; i++)
-            {
-                ParameterInfo param = parameters[i];
-                string? paramName = param.Name;
-                if (paramName is not null && TryResolvePropertyElement(propsByName, paramName, jsonAliasByPropName, out JsonElement val))
-                {
-                    args[i] = ReadValue(val, param.ParameterType);
-                    assigned.Add(paramName);
-                }
-                else if (param.HasDefaultValue)
-                {
-                    args[i] = param.DefaultValue;
-                }
-                else
-                {
-                    args[i] = param.ParameterType.IsValueType ? Activator.CreateInstance(param.ParameterType) : null;
-                }
-            }
-
-            instance = primaryCtor.Invoke(args);
-        }
-        else if (targetType.IsValueType)
-        {
-            instance = Activator.CreateInstance(targetType)!;
-        }
-        else
-        {
-            throw new InvalidDataException($"Type '{targetType.FullName}' has no public constructor usable for JSON deserialization.");
-        }
-
-        foreach (PropertyInfo prop in publicProps)
-        {
-            if (!prop.CanWrite || prop.GetIndexParameters().Length > 0 || assigned.Contains(prop.Name))
-            {
-                continue;
-            }
-
-            if (prop.GetCustomAttribute<JsonIgnoreAttribute>() is { Condition: JsonIgnoreCondition.Always })
-            {
-                continue;
-            }
-
-            if (TryResolvePropertyElement(propsByName, prop.Name, jsonAliasByPropName, out JsonElement val))
-            {
-                prop.SetValue(instance, ReadValue(val, prop.PropertyType));
-            }
-        }
-
-        return instance;
-    }
-
-    private static bool TryResolvePropertyElement(
-        Dictionary<string, JsonElement> propsByName,
-        string clrName,
-        Dictionary<string, string> jsonAliasByPropName,
-        out JsonElement value)
-    {
-        if (jsonAliasByPropName.TryGetValue(clrName, out string? alias) && propsByName.TryGetValue(alias, out value))
-        {
-            return true;
-        }
-
-        return propsByName.TryGetValue(clrName, out value);
-    }
-
-    private static bool CanSetAllJsonProperties(PropertyInfo[] publicProps, IEnumerable<string> jsonPropNames)
-    {
-        var writable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (PropertyInfo prop in publicProps)
-        {
-            if (prop.CanWrite && prop.GetIndexParameters().Length == 0)
-            {
-                writable.Add(prop.Name);
-                if (prop.GetCustomAttribute<JsonPropertyNameAttribute>() is { } attr && !string.IsNullOrEmpty(attr.Name))
-                {
-                    writable.Add(attr.Name);
-                }
-            }
-        }
-
-        foreach (string name in jsonPropNames)
-        {
-            if (!writable.Contains(name))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool IsDefaultValue(object? value, Type type)
-    {
-        if (value is null)
-        {
-            return true;
-        }
-
-        if (!type.IsValueType)
-        {
-            return false;
-        }
-
-        object? defaultVal = Activator.CreateInstance(type);
-        return Equals(value, defaultVal);
-    }
-
-    private static bool TryGetImmutableArrayElementType(Type type, out Type? elementType)
-    {
-        elementType = null;
-        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>))
-        {
-            elementType = type.GetGenericArguments()[0];
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool TryGetSetElementType(Type type, out Type? elementType)
-    {
-        elementType = null;
-        if (!type.IsGenericType)
-        {
-            return false;
-        }
-
-        Type def = type.GetGenericTypeDefinition();
-        if (def == typeof(HashSet<>) || def == typeof(ISet<>) || def == typeof(IReadOnlySet<>))
-        {
-            elementType = type.GetGenericArguments()[0];
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool TryGetDictionaryTypes(Type type, out Type? keyType, out Type? valueType)
-    {
-        keyType = null;
-        valueType = null;
-        if (!type.IsGenericType)
-        {
-            return false;
-        }
-
-        Type def = type.GetGenericTypeDefinition();
-        if (def == typeof(Dictionary<,>) || def == typeof(IDictionary<,>) || def == typeof(IReadOnlyDictionary<,>))
-        {
-            Type[] args = type.GetGenericArguments();
-            keyType = args[0];
-            valueType = args[1];
-            return true;
-        }
-
-        return false;
-    }
-
-    private static object ConvertDictionaryKey(string rawKey, Type keyType)
-    {
-        if (keyType == typeof(string))
-        {
-            return rawKey;
-        }
-
-        if (keyType == typeof(int))
-        {
-            return int.Parse(rawKey, CultureInfo.InvariantCulture);
-        }
-
-        if (keyType == typeof(uint))
-        {
-            return uint.Parse(rawKey, CultureInfo.InvariantCulture);
-        }
-
-        if (keyType == typeof(long))
-        {
-            return long.Parse(rawKey, CultureInfo.InvariantCulture);
-        }
-
-        if (keyType == typeof(ulong))
-        {
-            return ulong.Parse(rawKey, CultureInfo.InvariantCulture);
-        }
-
-        if (keyType == typeof(short))
-        {
-            return short.Parse(rawKey, CultureInfo.InvariantCulture);
-        }
-
-        if (keyType == typeof(ushort))
-        {
-            return ushort.Parse(rawKey, CultureInfo.InvariantCulture);
-        }
-
-        if (keyType == typeof(Guid))
-        {
-            return Guid.Parse(rawKey);
-        }
-
-        if (keyType.IsEnum)
-        {
-            return Enum.Parse(keyType, rawKey, ignoreCase: true);
-        }
-
-        return Convert.ChangeType(rawKey, keyType, CultureInfo.InvariantCulture);
-    }
-
-    private static bool TryGetListElementType(Type type, out Type? elementType)
-    {
-        elementType = null;
-        if (!type.IsGenericType)
-        {
-            return false;
-        }
-
-        Type def = type.GetGenericTypeDefinition();
-        if (def == typeof(List<>) || def == typeof(IList<>) || def == typeof(IReadOnlyList<>)
-            || def == typeof(ICollection<>) || def == typeof(IReadOnlyCollection<>) || def == typeof(IEnumerable<>))
-        {
-            elementType = type.GetGenericArguments()[0];
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool TryGetReadOnlyDictionaryEntries(object value, Type actualType, out List<(string Key, object? Val)>? entries)
-    {
-        entries = null;
-        Type? roDict = actualType.GetInterfaces()
-            .FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>));
-        if (roDict is null)
-        {
-            return false;
-        }
-
-        var list = new List<(string, object?)>();
-        foreach (object? item in (IEnumerable)value)
-        {
-            if (item is null)
-            {
-                continue;
-            }
-
-            Type kvType = item.GetType();
-            object? rawKey = kvType.GetProperty("Key")?.GetValue(item);
-            string key = Convert.ToString(rawKey, CultureInfo.InvariantCulture) ?? string.Empty;
-            object? val = kvType.GetProperty("Value")?.GetValue(item);
-            list.Add((key, val));
-        }
-
-        entries = list;
-        return true;
-    }
-
-    private static string ToCamelCase(string name)
-    {
-        if (string.IsNullOrEmpty(name) || !char.IsUpper(name[0]))
-        {
-            return name;
-        }
-
-        char[] chars = name.ToCharArray();
-        for (int i = 0; i < chars.Length; i++)
-        {
-            if (i == 1 && !char.IsUpper(chars[i]))
-            {
-                break;
-            }
-
-            bool hasNext = i + 1 < chars.Length;
-            if (i > 0 && hasNext && !char.IsUpper(chars[i + 1]))
-            {
-                break;
-            }
-
-            chars[i] = char.ToLowerInvariant(chars[i]);
-        }
-
-        return new string(chars);
-    }
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
+        MaxDepth = 16,
+    };
+
+    public static string Serialize(object? value, Type type) => JsonSerializer.Serialize(value, type, Options);
+    public static T? Deserialize<T>(string json) => JsonSerializer.Deserialize<T>(json, Options);
 }
 
 /// <summary>
@@ -972,8 +188,8 @@ public static class LiteWireCodec
     /// <summary>Default raw payload bytes per outbound <c>NMCK</c> chat fallback chunk.</summary>
     public const int DefaultChatFallbackChunkPayloadBytes = 1_200;
 
-    /// <summary>Default maximum total reassembled envelope bytes (16 MiB).</summary>
-    public const int DefaultMaxReassembledBytes = 16 * 1024 * 1024;
+    /// <summary>Default maximum total reassembled envelope bytes (256 KiB).</summary>
+    public const int DefaultMaxReassembledBytes = 256 * 1024;
 
     /// <summary>S→C chat envelope prefix (<c>"##NM env "</c>).</summary>
     public const string ServerChatEnvelopePrefix = "##NM env ";
@@ -1046,7 +262,7 @@ public static class LiteWireCodec
 
         ushort channelLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
         offset += 2;
-        if (offset + channelLen + 2 > frame.Length)
+        if (version != ProtocolVersion || channelLen is 0 or > 128 || offset + channelLen + 2 > frame.Length)
         {
             return false;
         }
@@ -1056,7 +272,7 @@ public static class LiteWireCodec
 
         ushort typeLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
         offset += 2;
-        if (offset + typeLen + 4 > frame.Length)
+        if (typeLen is 0 or > 128 || offset + typeLen + 4 > frame.Length)
         {
             return false;
         }
@@ -1066,7 +282,7 @@ public static class LiteWireCodec
 
         uint payloadLen = BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4));
         offset += 4;
-        if (payloadLen > int.MaxValue || offset + (long)payloadLen + 8 > frame.Length)
+        if (payloadLen > int.MaxValue || offset + (long)payloadLen + 8 != frame.Length)
         {
             return false;
         }
@@ -1154,7 +370,7 @@ public static class LiteWireCodec
             _ => (uint)((span[2] << 24) | (span[3] << 16) | (span[4] << 8) | span[5]),
         };
 
-        if (length > MaxRulesetPayloadBytes || 1 + lengthBytes + (long)length > body.Length)
+        if (length > MaxRulesetPayloadBytes || 1 + lengthBytes + (long)length != body.Length)
         {
             return false;
         }
@@ -1265,13 +481,13 @@ public static class LiteWireCodec
         uint chunkLen = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(18, 4));
 
         if (transferId == 0 ||
-            totalChunks == 0 ||
+            totalChunks is 0 or > 256 || totalChunks > totalBytes ||
             chunkIndex >= totalChunks ||
             totalBytes == 0 ||
             totalBytes > (uint)maxReassembledBytes ||
             chunkLen == 0 ||
             chunkLen > totalBytes ||
-            ChunkHeaderBytes + (long)chunkLen > frame.Length)
+            ChunkHeaderBytes + (long)chunkLen != frame.Length)
         {
             return false;
         }
@@ -1335,7 +551,7 @@ public static class LiteWireCodec
 
             return new LiteClientHandshake(extenderVersion, sdkVersion, build, buildVersion, protocolVersion, mods, caps, digest);
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
         {
             return null;
         }
@@ -1559,7 +775,7 @@ public sealed class LiteChunkReassembler(int maxReassembledBytes = LiteWireCodec
         public long LastTicks = nowTicks;
     }
 
-    private const int MaxPendingTransfers = 32;
+    private const int MaxPendingTransfers = 4;
     private static readonly long TimeoutTicks = TimeSpan.FromSeconds(30).Ticks;
 
     private readonly Dictionary<uint, Transfer> _transfers = [];
@@ -1609,7 +825,9 @@ public sealed class LiteChunkReassembler(int maxReassembledBytes = LiteWireCodec
             transfer.LastTicks = now;
             if (transfer.Chunks[chunkIndex] is { } dup)
             {
-                return dup.Length == data.Length;
+                if (data.Span.SequenceEqual(dup)) return true;
+                _transfers.Remove(transferId);
+                return false;
             }
 
             if (transfer.ReceivedBytes + data.Length > transfer.TotalBytes)
@@ -1662,7 +880,7 @@ public sealed class LiteChunkReassembler(int maxReassembledBytes = LiteWireCodec
 /// <c>NativeBridgeProtocol.cs</c> implementations in LocalExile server mods.
 /// Handles <c>HostRuleset 0xA0</c> (<c>0x02C9</c>/<c>0x02CA</c>) + <c>ChatFallback</c>, <c>NMOD</c> envelopes,
 /// transparent <c>NMCK</c> chunking (&gt;65,535 B), cross-ALC <c>GatewayBus</c> handshake sharing/deduplication,
-/// zero-STJ-cache JSON, and typed <c>SendAsync</c>/<c>On</c>/<c>RequestAsync</c>/<c>OnRequest</c>.
+/// typed JSON, and typed <c>SendAsync</c>/<c>On</c>/<c>RequestAsync</c>/<c>OnRequest</c>.
 /// </summary>
 /// <typeparam name="TClient">Connected player/client handle type (for example LocalExile's <c>Player</c> or a <see cref="string"/> connection ID).</typeparam>
 public sealed class ServerBridgeLite<TClient> : IDisposable where TClient : class
@@ -1670,6 +888,24 @@ public sealed class ServerBridgeLite<TClient> : IDisposable where TClient : clas
     private sealed class ClientState(int maxReassembledBytes)
     {
         private int _removed;
+
+        long _window;
+        int _count;
+        long _nextSimulation;
+
+        public bool Admit(string type)
+        {
+            lock (this)
+            {
+                long now = Environment.TickCount64;
+                if (now - _window >= 1000) { _window = now; _count = 0; }
+                if (++_count > 32) return false;
+                if (type != Necropolis.NecropolisProtocol.MsgEstimateCraftResult) return true;
+                if (now < _nextSimulation) return false;
+                _nextSimulation = now + 2000;
+                return true;
+            }
+        }
 
         public bool HasNativeHost;
         public bool HasTargetPlugin;
@@ -1780,7 +1016,7 @@ public sealed class ServerBridgeLite<TClient> : IDisposable where TClient : clas
     public bool IsPluginReady(TClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
-        return TryGetOrHydrateState(client) is { HasTargetPlugin: true };
+        return Volatile.Read(ref _disposed) == 0 && TryGetOrHydrateState(client) is { HasTargetPlugin: true, IsRemoved: false };
     }
 
     /// <summary>Returns <c>true</c> if <paramref name="client"/> reported <paramref name="modId"/> in its handshake.</summary>
@@ -2148,26 +1384,17 @@ public sealed class ServerBridgeLite<TClient> : IDisposable where TClient : clas
     }
 
     /// <summary>
-    /// Handles an incoming <c>C→S 0x02CA</c> packet (either full packet with 2-byte opcode prefix or body-only).
-    /// Returns <c>false</c> for <c>ClientHandshake</c> so all other co-loaded mods and any external GatewayBus also receive it;
-    /// returns <c>true</c> when consuming a message addressed to <see cref="LiteBridgeOptions.Channel"/>.
+    /// Handles only the LECE host ruleset payload supplied by GameEvents.RulesetAction.
+    /// Shared handshakes and unrelated channels must remain visible to other mods.
     /// </summary>
     public async Task<bool> TryHandleRulesetActionAsync(
         TClient client,
-        ReadOnlyMemory<byte> packetOrBody,
+        ReadOnlyMemory<byte> inner,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(client);
-        if (Volatile.Read(ref _disposed) != 0)
-        {
+        if (Volatile.Read(ref _disposed) != 0 || _isClientClosed?.Invoke(client) == true ||
+            inner.Length > LiteWireCodec.MaxRulesetPayloadBytes)
             return false;
-        }
-
-        if (!LiteWireCodec.TryDecodeClientRulesetAction(packetOrBody, out byte rulesetId, out ReadOnlyMemory<byte> inner) ||
-            rulesetId != _options.HostRulesetId)
-        {
-            return false;
-        }
 
         ClientState state = GetOrCreateState(client);
         state.UseChatFallback = false;
@@ -2299,8 +1526,9 @@ public sealed class ServerBridgeLite<TClient> : IDisposable where TClient : clas
         if (string.Equals(envelope.Channel, LiteWireCodec.SystemChannel, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(envelope.MessageType, LiteWireCodec.ClientHandshakeType, StringComparison.Ordinal))
         {
+            if (envelope.PayloadJson.Length > 65535 || !state.Admit(envelope.MessageType)) return false;
             LiteClientHandshake? handshake = LiteWireCodec.TryParseClientHandshake(envelope.PayloadJson);
-            if (handshake is not null)
+            if (handshake is { ProtocolVersion: LiteWireCodec.ProtocolVersion })
             {
                 ApplyHandshakeToState(state, handshake, isChatFallback);
                 string connKey = ResolveConnectionKey(client);
@@ -2328,8 +1556,9 @@ public sealed class ServerBridgeLite<TClient> : IDisposable where TClient : clas
             return false;
         }
 
-        state.HasNativeHost = true;
-        state.HasTargetPlugin = true;
+        if (state.IsRemoved || envelope.PayloadJson.Length > 65535 || !state.Admit(envelope.MessageType)) return true;
+        if (TryGetOrHydrateState(client) is not { HasTargetPlugin: true, IsRemoved: false })
+            return false;
 
         // Correlated RPC response (strictly scoped to the sending client's ClientState!)
         if (envelope.MessageType.StartsWith(LiteWireCodec.RpcResponsePrefix, StringComparison.Ordinal))
