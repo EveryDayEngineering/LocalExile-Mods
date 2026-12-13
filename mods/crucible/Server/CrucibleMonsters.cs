@@ -94,9 +94,11 @@ public static class CrucibleMonsters
     }
 
     /// <summary>One pack of Forge of the Titans: a row of <c>CrucibleEndgameMonsterPacks</c> by its weight, and the
-    /// theme's monsters it counts. The theme's two bosses are Unique, the rest Normal.</summary>
+    /// theme's monsters it counts. The theme's two bosses are Unique, their count scaled by <paramref name="uniqueFactor"/>
+    /// (<c>map_crucible_unique_monsters_+%</c>, a fraction rounding up by its chance); the rest are Rare at
+    /// <paramref name="rarePercent"/> (B3 in <see cref="CrucibleDrops"/>), else Normal.</summary>
     public static List<(MonsterCatalog.Variety Variety, MonsterRarity Rarity)> RollEndgamePack(
-        CrucibleTables tables, ThemePool theme, Random random)
+        CrucibleTables tables, ThemePool theme, Random random, int rarePercent = 0, double uniqueFactor = 1)
     {
         var result = new List<(MonsterCatalog.Variety, MonsterRarity)>();
         int roll = random.Next(Math.Max(1, tables.EndgamePacks.Sum(p => p.Weight)));
@@ -104,9 +106,19 @@ public static class CrucibleMonsters
         {
             if ((roll -= pack.Weight) >= 0) continue;
             for (int i = 0; i < pack.TierCounts.Length; i++)
-                for (int n = 0; n < pack.TierCounts[i]; n++)
+            {
+                bool boss = i >= theme.Normal.Count;
+                int count = pack.TierCounts[i];
+                if (boss && count > 0 && uniqueFactor != 1)
+                {
+                    double scaled = count * Math.Max(0, uniqueFactor);
+                    count = (int)scaled + (random.NextDouble() < scaled - (int)scaled ? 1 : 0);
+                }
+                for (int n = 0; n < count; n++)
                     if (VarietyForTier(theme, i + 1) is { } variety)
-                        result.Add((variety, i >= theme.Normal.Count ? MonsterRarity.Unique : MonsterRarity.Normal));
+                        result.Add((variety, boss ? MonsterRarity.Unique
+                            : random.Next(100) < rarePercent ? MonsterRarity.Rare : MonsterRarity.Normal));
+            }
             break;
         }
         return result;
