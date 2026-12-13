@@ -28,6 +28,18 @@ internal sealed class NativeBridgeProtocol
     sealed class ClientStatus
     {
         public bool HasPlugin;
+        public long Window;
+        public int Requests;
+
+        public bool Admit()
+        {
+            lock (this)
+            {
+                long now = Environment.TickCount64;
+                if (now - Window >= 1000) { Window = now; Requests = 0; }
+                return ++Requests <= 12;
+            }
+        }
     }
 
     readonly ConditionalWeakTable<Player, ClientStatus> _clients = new();
@@ -41,6 +53,7 @@ internal sealed class NativeBridgeProtocol
     /// <summary>Handles the client's handshake and <see cref="SpectreManagerRequest"/>s; anything else is left to others.</summary>
     public async Task<bool> TryHandleRulesetActionAsync(Player player, byte[] message, Func<Player, SpectreManagerRequest, Task> onRequest)
     {
+        if (message.Length > ushort.MaxValue + 8 || player.Closed || player.LeavingArea) return false;
         byte row;
         byte[] payload;
         try { (row, payload) = InstanceRulesets.ReadAction(message); }
@@ -60,8 +73,12 @@ internal sealed class NativeBridgeProtocol
         }
 
         if (channel != ModChannel || messageType != nameof(SpectreManagerRequest)) return false;
-        _clients.GetOrCreateValue(player).HasPlugin = true;
-        if (ParseRequest(payloadJson) is { } request) await onRequest(player, request).ConfigureAwait(false);
+        var status = _clients.GetOrCreateValue(player);
+        if (status.Admit() && ParseRequest(payloadJson) is { } request)
+        {
+            status.HasPlugin = true;
+            await onRequest(player, request).ConfigureAwait(false);
+        }
         return true;
     }
 
@@ -78,11 +95,17 @@ internal sealed class NativeBridgeProtocol
     }
 
     /// <summary>Sends one spectre's info window (short enough for one message: the modifier list is capped).</summary>
-    public Task SendInfoAsync(Player player, SpectreManagerInfo info) =>
-        SendEnvelopeAsync(player, ModChannel, SpectreManagerProtocol.InfoType, SpectreInfoWire.Json(info), "0x02c9 spectremanager info");
+    public Task SendInfoAsync(Player player, SpectreManagerInfo info)
+    {
+        string json = SpectreInfoWire.Json(info);
+        if (Encoding.UTF8.GetByteCount(json) > SpectreStateWire.MaxPartBytes)
+            json = SpectreInfoWire.Json(new("Spectre", "This report is too large to display.", [], [], []));
+        return SendEnvelopeAsync(player, ModChannel, SpectreManagerProtocol.InfoType, json, "0x02c9 spectremanager info");
+    }
 
     static SpectreManagerRequest? ParseRequest(string payloadJson)
     {
+        if (payloadJson.Length > 4096) return null;
         try
         {
             using var doc = JsonDocument.Parse(payloadJson);
@@ -95,9 +118,20 @@ internal sealed class NativeBridgeProtocol
                 && p.TryGetUInt32(out uint v) ? v : 0;
             string Text(string name) => TryGetPropertyIgnoreCase(doc.RootElement, name, out var s) && s.ValueKind == JsonValueKind.String
                 ? s.GetString() ?? "" : "";
-            return new SpectreManagerRequest(action.GetString()!, number, Id("id"), Id("replace"), Text("value"), Text("variety"));
+            var request = new SpectreManagerRequest(action.GetString()!, number, Id("id"), Id("replace"), Text("value"), Text("variety"));
+            if (request.Variety.Length > 1024 || request.Value.Length > 16 || number < 0) return null;
+            return request.Action switch
+            {
+                SpectreManagerProtocol.List => request,
+                SpectreManagerProtocol.Scope when SpectreBook.ParseScope(request.Value) != null => request,
+                SpectreManagerProtocol.Unsummon when request.Id != 0 => request,
+                SpectreManagerProtocol.Info when request.Id != 0 || request.Variety.Length > 0 => request,
+                SpectreManagerProtocol.Lay or SpectreManagerProtocol.Raise or SpectreManagerProtocol.Forget
+                    or SpectreManagerProtocol.Favorite when request.Variety.Length > 0 => request,
+                _ => null
+            };
         }
-        catch (JsonException) { return null; }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
     }
 
     static bool ParseHasPlugin(string payloadJson)
@@ -118,7 +152,7 @@ internal sealed class NativeBridgeProtocol
                     return true;
             return false;
         }
-        catch (JsonException) { return false; }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return false; }
     }
 
     static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
@@ -193,16 +227,17 @@ internal sealed class NativeBridgeProtocol
     static bool TryDecodeEnvelope(ReadOnlySpan<byte> frame, out string channel, out string messageType, out string payloadJson)
     {
         channel = messageType = payloadJson = string.Empty;
-        if (frame.Length < 22 || BinaryPrimitives.ReadUInt32BigEndian(frame) != EnvelopeMagic) return false;
+        if (frame.Length is < 22 or > ushort.MaxValue || BinaryPrimitives.ReadUInt32BigEndian(frame) != EnvelopeMagic
+            || BinaryPrimitives.ReadUInt16BigEndian(frame[4..]) != ProtocolVersion) return false;
         int offset = 6; // magic, protocol version
         ushort channelLen = BinaryPrimitives.ReadUInt16BigEndian(frame[offset..]); offset += 2;
-        if (offset + channelLen + 2 > frame.Length) return false;
+        if (channelLen is 0 or > 128 || offset + channelLen + 2 > frame.Length) return false;
         channel = Encoding.UTF8.GetString(frame.Slice(offset, channelLen)); offset += channelLen;
         ushort typeLen = BinaryPrimitives.ReadUInt16BigEndian(frame[offset..]); offset += 2;
-        if (offset + typeLen + 4 > frame.Length) return false;
+        if (typeLen is 0 or > 128 || offset + typeLen + 4 > frame.Length) return false;
         messageType = Encoding.UTF8.GetString(frame.Slice(offset, typeLen)); offset += typeLen;
         uint payloadLen = BinaryPrimitives.ReadUInt32BigEndian(frame[offset..]); offset += 4;
-        if (offset + (long)payloadLen + 8 > frame.Length) return false;
+        if (offset + (long)payloadLen + 8 != frame.Length) return false;
         payloadJson = Encoding.UTF8.GetString(frame.Slice(offset, (int)payloadLen));
         return true;
     }

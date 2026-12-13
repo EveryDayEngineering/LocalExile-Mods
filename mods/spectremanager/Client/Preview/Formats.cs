@@ -90,6 +90,8 @@ public sealed class SmdMesh
 
     internal static int[] ReadIndices(byte[] d, ref int p, int count, int verts)
     {
+        if (verts is < 0 or > 500000 || count is < 0 or > 3000000 || count > (d.Length - p) / 2)
+            throw new InvalidDataException("invalid mesh size");
         var r = new int[count];
         if (verts < 0x10000) { for (int i = 0; i < count; i++) { r[i] = U16(d, p); p += 2; } }
         else { for (int i = 0; i < count; i++) { r[i] = I32(d, p); p += 4; } }
@@ -261,13 +263,16 @@ public sealed class AstFile
         if (c.Tracks.Count > 0) return;
         _blob ??= Bundle.Decompress(_bundle!, _oodle!);
         var d = _blob;
-        int p = c.Offset, end = c.Offset + c.Length;
+        int p = c.Offset, end = checked(c.Offset + c.Length);
+        if (p < 0 || end > d.Length) throw new InvalidDataException("invalid clip");
         for (int t = 0; t < c.TrackCount && p < end; t++)
         {
             int bone = SmdMesh.I32(d, p + 1);
             int nS = SmdMesh.I32(d, p + 5), nR = SmdMesh.I32(d, p + 9), nP = SmdMesh.I32(d, p + 13);
             int n2 = SmdMesh.I32(d, p + 17), n3 = SmdMesh.I32(d, p + 21), n4 = SmdMesh.I32(d, p + 25);
             p += 29 + (Version >= 10 ? 4 : 0);
+            if (nS < 0 || nR < 0 || nP < 0 || 16L * nS + 20L * nR + 16L * nP > end - p)
+                throw new InvalidDataException("invalid track size");
             var S = new Key3[nS]; for (int i = 0; i < nS; i++, p += 16) S[i] = new(SmdMesh.F32(d, p), new(SmdMesh.F32(d, p + 4), SmdMesh.F32(d, p + 8), SmdMesh.F32(d, p + 12)));
             var R = new KeyQ[nR]; for (int i = 0; i < nR; i++, p += 20) R[i] = new(SmdMesh.F32(d, p), new(SmdMesh.F32(d, p + 4), SmdMesh.F32(d, p + 8), SmdMesh.F32(d, p + 12), SmdMesh.F32(d, p + 16)));
             var P = new Key3[nP]; for (int i = 0; i < nP; i++, p += 16) P[i] = new(SmdMesh.F32(d, p), new(SmdMesh.F32(d, p + 4), SmdMesh.F32(d, p + 8), SmdMesh.F32(d, p + 12)));

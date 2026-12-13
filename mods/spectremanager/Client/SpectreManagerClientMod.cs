@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using LocalExile.Client.Sdk;
 using LocalExile.Client.Sdk.Engine;
@@ -30,20 +29,6 @@ public sealed class SpectreManagerClientMod : IClientMod
     const int SettingsW = 640, SettingsH = 330; // the settings popup, drawn over the cards
     const int DetailRows = 13; // rows per page of the info popup
 
-    // The game reads UIImages names at client start, before mods load: our names (SpectreManagerMenu<State>) only exist
-    // when Art/UIImages1.txt is in the mod's files/ folder: LECE serves Mods/<id>/files (or client) from the first frame,
-    // whatever payloadDir says, so a source build's client-assets/ would be too late.
-    // That file is the player's own stock list plus our lines, written on first run (we can't ship a game file), so the
-    // icon shows from the next client start. The texture (client-assets/Art/Textures/...) is our own drawing and ships with the mod.
-    const string MenuImagesFile = "Art/UIImages1.txt";
-    const string MenuTexture = "Art/Textures/Interface/2D/2DArt/UIImages/Mods/SpectreManager/MenuEntry.dds";
-    static readonly (string Name, int X1, int Y1, int X2, int Y2)[] MenuImages =
-    [
-        ("SpectreManagerMenuNormal", 0, 0, 46, 44), ("4K/SpectreManagerMenuNormal", 0, 64, 62, 124),
-        ("SpectreManagerMenuHover", 64, 0, 110, 44), ("4K/SpectreManagerMenuHover", 64, 64, 126, 124),
-        ("SpectreManagerMenuDown", 128, 0, 174, 44), ("4K/SpectreManagerMenuDown", 128, 64, 190, 124),
-    ];
-
     IClientContext? _context;
     bool _unloading;
     SpectreManagerState? _state;
@@ -51,7 +36,7 @@ public sealed class SpectreManagerClientMod : IClientMod
     SpectreFilter _filter = new("");
     string _typed = ""; // the box's text, applied by Enter or Apply
     int _page;
-    int _armedForget; // the number whose Forget was clicked once
+    string? _armedForget; // stable across library reordering
     const int SpectresTab = 0, ItemsTab = 1, SummonedTab = 2;
     int _tab; // spectres raised from ordinary corpses, from corpse items, or the ones summoned now
     // Raise at the limit: the library number waiting for the player to pick the summoned spectre it replaces.
@@ -145,7 +130,7 @@ public sealed class SpectreManagerClientMod : IClientMod
             allowWhenTextInputFocused: false,
             suppressGameInput: true));
         // LECE writes the row into hud.ui and routes its click (it closes the popup first, then calls us on the game thread).
-        string art = "Art/2DArt/UIImages/InGame/" + (PrepareMenuImages(context) ? "SpectreManagerMenu" : "HUDWorldPanel");
+        const string art = "Art/2DArt/UIImages/InGame/HUDWorldPanel";
         _menuEntry = game.Screens.RegisterHudMenuEntry("menu", MenuCaption(), art + "Normal",
             () => OnGameThread(() => { if (IsOpen) Close(); else Open(); }), art + "Hover", art + "Down");
         context.TrackDisposable(_menuEntry);
@@ -325,8 +310,8 @@ public sealed class SpectreManagerClientMod : IClientMod
         _scopeAccount?.Clicked += () => Click(() => SetScope("account"));
         _prev = window.Find<IButton>("prev_button");
         _next = window.Find<IButton>("next_button");
-        if (_prev is not null) _prev.Clicked += () => Click(() => { _page--; _armedForget = 0; Render(); });
-        if (_next is not null) _next.Clicked += () => Click(() => { _page++; _armedForget = 0; Render(); });
+        if (_prev is not null) _prev.Clicked += () => Click(() => { _page--; _armedForget = null; Render(); });
+        if (_next is not null) _next.Clicked += () => Click(() => { _page++; _armedForget = null; Render(); });
         _normalTab = window.Find<IButton>("tab_normal");
         _itemTab = window.Find<IButton>("tab_items");
         _summonTab = window.Find<IButton>("tab_summoned");
@@ -474,7 +459,7 @@ public sealed class SpectreManagerClientMod : IClientMod
         if (_tab == tab) { Render(); return; }
         _tab = tab;
         _page = 0;
-        _armedForget = 0;
+        _armedForget = null;
         Render();
     }
 
@@ -498,42 +483,6 @@ public sealed class SpectreManagerClientMod : IClientMod
         _offset = (screen.X + ((screen.Width - r.Width) / 2f) - r.X, screen.Y + ((screen.Height - r.Height) / 2f) - r.Y);
         frame.SetPosition(_offset.X, _offset.Y);
         _placed = true;
-    }
-
-    /// <summary>True when this start already serves our image names; otherwise writes them for the next start.</summary>
-    static bool PrepareMenuImages(IClientContext ctx)
-    {
-        string path = Path.Combine(ctx.ModDirectory, "files", MenuImagesFile);
-        try
-        {
-            if (ctx.Game.Files.ReadStockGameFile("Art/UIImages1.txt") is not { Length: > 0 } stock)
-            {
-                ctx.Logger.Warn("Menu art: the game's UIImages1.txt could not be read; the entry keeps the World button's art.");
-                return false;
-            }
-            // The list is UTF-16LE without a BOM, one entry per LF-ended line.
-            var text = new StringBuilder(Encoding.Unicode.GetString(stock).TrimEnd('\r', '\n')).Append('\n');
-            foreach (var (name, x1, y1, x2, y2) in MenuImages)
-                text.Append($"\"Art/2DArt/UIImages/InGame/{name}\" \"{MenuTexture}\" {x1} {y1} {x2} {y2}\n");
-            byte[] wanted = Encoding.Unicode.GetBytes(text.ToString());
-            // Rewrite a copy that is truncated or taken from another game build. The game read the list at its start,
-            // so a copy written since then (first start, then a reload of this mod) is not served yet.
-            if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(wanted))
-            {
-                using var self = Process.GetCurrentProcess();
-                return File.GetLastWriteTimeUtc(path) < self.StartTime.ToUniversalTime();
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllBytes(path + ".tmp", wanted);
-            File.Move(path + ".tmp", path, overwrite: true);
-            ctx.Logger.Info("Menu art: image names written; the icon shows from the next client start.");
-        }
-        catch (Exception e)
-        {
-            ctx.Logger.Warn($"Menu art: could not check or write {MenuImagesFile}: {e.Message}");
-            try { File.Delete(path + ".tmp"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
-        return false;
     }
 
     /// <summary>The window's bottom line, naming the current bind.</summary>
@@ -619,7 +568,7 @@ public sealed class SpectreManagerClientMod : IClientMod
     {
         _filter = new(text);
         _page = 0;
-        _armedForget = 0;
+        _armedForget = null;
     }
 
     bool Matches(string name) => _filter.Matches(name);
@@ -637,7 +586,7 @@ public sealed class SpectreManagerClientMod : IClientMod
     void LayRow(int row)
     {
         if (_context is not { } ctx || _state is not { } state) return;
-        _armedForget = 0;
+        _armedForget = null;
         if (_tab == SummonedTab)
         {
             if (_replacing is not { } r || _shownSummon[row] is not (> 0 and var replace)) return;
@@ -675,13 +624,13 @@ public sealed class SpectreManagerClientMod : IClientMod
         if (_tab == SummonedTab) return;
         int number = _shown[row];
         if (number == 0 || _context is not { } ctx) return;
-        if (_armedForget != number)
+        if (_armedForget != VarietyOf(number))
         {
-            _armedForget = number;
+            _armedForget = VarietyOf(number);
             Render();
             return;
         }
-        _armedForget = 0;
+        _armedForget = null;
         ctx.Net.Send(new SpectreManagerRequest(SpectreManagerProtocol.Forget, number, Variety: VarietyOf(number)));
     }
 
@@ -759,7 +708,7 @@ public sealed class SpectreManagerClientMod : IClientMod
     void FavoriteRow(int row)
     {
         if (_shown[row] == 0 || _context is not { } ctx) return;
-        _armedForget = 0;
+        _armedForget = null;
         ctx.Net.Send(new SpectreManagerRequest(SpectreManagerProtocol.Favorite, _shown[row], Variety: VarietyOf(_shown[row])));
     }
 
@@ -788,6 +737,7 @@ public sealed class SpectreManagerClientMod : IClientMod
     /// <summary>Per card, the preview ready for its monster (asking for the missing ones to be drawn).</summary>
     (string Key, int Frames)?[] PagePreviews(Card?[] page)
     {
+        _previews?.KeepPage(page.Select(c => c?.Entry.Model).OfType<string>());
         var previews = new (string, int)?[Cards];
         for (int i = 0; i < Cards; i++)
         {
@@ -847,7 +797,7 @@ public sealed class SpectreManagerClientMod : IClientMod
             if (_forget[i] is { } forget)
             {
                 forget.Button.Visible = !summonedTab;
-                Set(forget.Text, entry is not null && entry.Number == _armedForget ? "Sure?" : "Forget");
+                Set(forget.Text, entry is not null && entry.Variety == _armedForget ? "Sure?" : "Forget");
             }
             _unsummon[i]?.Button.Visible = summonedTab && !choosing;
             // A summoned spectre forgotten from the library has no number to make a favorite.

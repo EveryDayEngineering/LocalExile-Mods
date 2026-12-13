@@ -1,4 +1,4 @@
-using System.Text.Json;
+using GameServer.Storage;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
 
@@ -39,13 +39,24 @@ public sealed class SpectreManagerMod : IMod, IDisposable
             (player, args) => Run(player, args));
         // The client half (LECE): its panel talks over the host ruleset channel.
         GameEvents.Packet(InstanceRulesets.ActionId).Add(id, (player, message) => _bridge.TryHandleRulesetActionAsync(player, message, OnRequest));
+        GameEvents.CorpseRaisable.Add(id, (player, corpse, _) =>
+        {
+            lock (Gate)
+                return _owners.TryGetValue(corpse, out var owner) && !ReferenceEquals(player, owner) ? false : null;
+        });
         GameEvents.PlayerLeaving.Add(id, (player, _) =>
         {
             _bridge.Remove(player);
             // Corpses laid and not raised stay behind: used up, so their items are back for next time.
             lock (Gate)
             {
-                foreach (var l in _laid.GetValueOrDefault(player, [])) l.Corpse.CorpseConsumed = true;
+                foreach (var l in _laid.GetValueOrDefault(player, []))
+                {
+                    l.Corpse.CorpseConsumed = true;
+                    _owners.Remove(l.Corpse);
+                }
+                _saves.Remove(player);
+                _placing.Remove(player);
                 _laid.Remove(player);
                 _watch.Remove(player);
                 _raise.Remove(player);
@@ -54,40 +65,37 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         });
     }
 
-    bool Shared(Player player) => SpectreBook.IsShared(Program.WorldOf(player).CharacterData.Get(ScopeKey), _defaultScope);
+    readonly Dictionary<Player, (Guid Account, string League, string Owner, SpectreSave File)> _saves = new(ReferenceEqualityComparer.Instance);
+    readonly Dictionary<SpawnedMonster, Player> _owners = new(ReferenceEqualityComparer.Instance);
+    readonly HashSet<Player> _placing = new(ReferenceEqualityComparer.Instance);
+    volatile bool _disposed;
 
-    ISavedData Store(Player player)
+    T Edit<T>(Player player, Func<ISavedData, ISavedData, string, T> edit)
     {
-        var world = Program.WorldOf(player);
-        bool shared = Shared(player);
-        SpectreBook.CarryOver(world.CharacterData);
-        if (!shared)
+        (Guid Account, string League, string Owner, SpectreSave File) save;
+        lock (Gate)
         {
-            SpectreBook.Leave(world.CharacterData, world.AccountData, Program.CharacterName(player));
-            return world.CharacterData;
+            if (!_saves.TryGetValue(player, out save))
+            {
+                if (player.Character.Id is not { } id || new SqliteAccountStore(Saves.Db).GetCharacter(id) is not { } record)
+                    throw new InvalidOperationException("No account for spectre library.");
+                string league = player.Character.League ?? "Standard";
+                var file = _saves.Values.FirstOrDefault(v => v.Account == record.AccountId && v.League == league).File
+                    ?? new SpectreSave(record.AccountId, league);
+                _saves[player] = save = (record.AccountId, league, id.ToString("N"), file);
+            }
         }
-        SpectreBook.CarryOver(world.AccountData);
-        SpectreBook.Join(world.CharacterData, world.AccountData, Program.CharacterName(player), IsItemSpectre);
-        return world.AccountData;
+        return save.File.Update(save.Owner, (character, account) => edit(character, account, save.Owner));
     }
 
-    /// <summary>The character's choice of library: its own, or the account's in this league. Each keeps its spectres.</summary>
-    string SetScope(Player player, string value)
-    {
-        if (SpectreBook.ParseScope(value) is not { } scope) return "Usage: /spectres scope character|account";
-        Program.WorldOf(player).CharacterData.Change(ScopeKey, _ => scope);
-        return $"The spectre library is now shared by {ScopeText(player)}.";
-    }
+    bool Shared(Player player) => Edit(player, (character, _, _) => SpectreBook.IsShared(character.Get(ScopeKey), _defaultScope));
 
-    static List<string> Read(string? json) => SpectreBook.Read(json);
-
-    /// <summary>The library, newest first. The first time a character uses it, the character's game bank is merged in,
-    /// and with the account scope also the character's own library (from the character scope).</summary>
-    List<string> Library(Player player)
+    T Store<T>(Player player, Func<ISavedData, bool, string, T> edit) => Edit(player, (character, account, owner) =>
     {
-        var store = Store(player);
-        var character = Program.WorldOf(player).CharacterData;
-        bool shared = Shared(player);
+        bool shared = SpectreBook.IsShared(character.Get(ScopeKey), _defaultScope);
+        if (shared) SpectreBook.Join(character, account, owner, IsItemSpectre);
+        else SpectreBook.Leave(character, account, owner);
+        var store = shared ? account : character;
         string imported = ImportedKey + (shared ? ".account" : "");
         if (character.Get(imported) is null)
         {
@@ -96,10 +104,26 @@ public sealed class SpectreManagerMod : IMod, IDisposable
             store.Change(LibraryKey, json => SpectreBook.Merge(json, known));
             character.Change(imported, _ => "1");
         }
-        return Read(store.Get(LibraryKey));
+        return edit(store, shared, owner);
+    });
+
+    /// <summary>The character's choice of library: its own, or the account's in this league. Each keeps its spectres.</summary>
+    string SetScope(Player player, string value)
+    {
+        if (SpectreBook.ParseScope(value) is not { } scope) return "Usage: /spectres scope character|account";
+        Edit(player, (character, _, _) => character.Change(ScopeKey, _ => scope));
+        Store(player, (_, _, _) => true);
+        return $"The spectre library is now shared by {ScopeText(player)}.";
     }
 
-    void Remember(Player player, string variety) => Store(player).Change(LibraryKey, json => SpectreBook.Remember(json, variety));
+    static List<string> Read(string? json) => SpectreBook.Read(json);
+
+    /// <summary>The library, newest first. The first time a character uses it, the character's game bank is merged in,
+    /// and with the account scope also the character's own library (from the character scope).</summary>
+    List<string> Library(Player player) => Store(player, (store, _, _) => Read(store.Get(LibraryKey)));
+
+    void Remember(Player player, string variety) => Store(player, (store, _, _) =>
+        store.Change(LibraryKey, json => SpectreBook.Remember(json, variety)));
 
     // ---- corpse-item spectres: the library keeps the items themselves ----
     // Raising a spectre from a real corpse item stores that item (count + 1). Laying one takes a stored item out until
@@ -113,27 +137,15 @@ public sealed class SpectreManagerMod : IMod, IDisposable
     static bool IsItemSpectre(string varietyId) =>
         Monsters.Find(varietyId) is { } variety && IsItemisedCorpseBody(variety);
 
-    /// <summary>Stored corpse items by monster type. Before the first write, every corpse-item spectre already in the
-    /// library counts as one stored item (it was raised from one). Shared: every character's items in the account's.</summary>
-    Dictionary<string, int> Stored(Player player)
-    {
-        var store = Store(player);
-        if (Shared(player)) return SpectreBook.SharedStored(store);
-        return SpectreBook.ReadStored(store.Get(ItemsKey))
-            ?? Library(player).Where(IsItemSpectre).ToDictionary(v => v, _ => 1, StringComparer.Ordinal);
-    }
+    Dictionary<string, int> Stored(Player player) => Store(player, (store, shared, _) =>
+        shared ? SpectreBook.SharedStored(store) : SpectreBook.ReadStored(store.Get(ItemsKey)) ?? []);
 
-    void ChangeStored(Player player, string variety, int delta)
+    void ChangeStored(Player player, string variety, int delta) => Store(player, (store, shared, owner) =>
     {
-        var store = Store(player);
-        if (Shared(player))
-        {
-            SpectreBook.ChangeSharedStored(store, Program.CharacterName(player), variety, delta);
-            return;
-        }
-        string json = SpectreBook.ChangeStored(Stored(player), variety, delta);
-        store.Change(ItemsKey, _ => json);
-    }
+        if (shared) SpectreBook.ChangeSharedStored(store, owner, variety, delta);
+        else store.Change(ItemsKey, json => SpectreBook.ChangeStored(SpectreBook.ReadStored(json) ?? [], variety, delta));
+        return true;
+    });
 
     /// <summary>Items of a type in use: its corpse-item spectres alive now plus its corpses laid and not raised yet.</summary>
     int Out(Player player, string variety)
@@ -143,7 +155,7 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         {
             alive = player.Summons.Fighters.Count(f => f.Value.Definition.Kind == "Spectre" && f.Value.Monster.Variety?.Id == variety);
         }
-        catch (InvalidOperationException) { alive = 0; }   // changed while read
+        catch (InvalidOperationException) { return int.MaxValue; }   // changed while read
         lock (Gate) return alive + _laid.GetValueOrDefault(player, []).Count(l => l.Variety == variety);
     }
 
@@ -155,12 +167,12 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         lock (Gate)
         {
             var (since, last) = _watch.GetValueOrDefault(player, (0, null!));
+            if (_disposed || player.LeavingArea || player.Closed) return false;
             since += seconds;
             _watch[player] = (since >= CheckSeconds ? 0 : since, last);
-            if (since < CheckSeconds) return false;
+            if (last is not null && since < CheckSeconds) return false;
             first = last is null;
             seen = last ?? [];
-            // shortcut: entries of closed connections stay until the mod reloads; tiny, upgrade if it ever matters.
         }
         (uint Id, string Variety, bool Carried)[] raised;
         try
@@ -171,7 +183,11 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         catch (InvalidOperationException) { return false; }   // changed while read: the next check sees it
         // Only newly raised spectres, not ones carried into this area: one forgotten while it still stands stays forgotten.
         var freshRaised = raised.Where(r => !r.Carried && !seen.Contains(r.Id)).Select(r => r.Variety).ToList();
-        lock (Gate) _watch[player] = (_watch[player].Since, [.. raised.Select(r => r.Id)]);
+        lock (Gate)
+        {
+            if (!_watch.TryGetValue(player, out var watch)) return false;
+            _watch[player] = (watch.Since, [.. raised.Select(r => r.Id)]);
+        }
         // The first look (after login or a mod reload) only learns what already stands: not raised now, not counted twice.
         if (first) return false;
 
@@ -204,7 +220,7 @@ public sealed class SpectreManagerMod : IMod, IDisposable
             foreach (string variety in items)
             {
                 int mine = laid.FindIndex(l => l.Variety == variety && ReferenceEquals(l.Instance, player.Instance) && l.Corpse.CorpseConsumed);
-                if (mine >= 0) laid.RemoveAt(mine);
+                if (mine >= 0) { _owners.Remove(laid[mine].Corpse); laid.RemoveAt(mine); }
                 else stored.Add(variety);
             }
             foreach (var l in laid.ToList())
@@ -213,6 +229,7 @@ public sealed class SpectreManagerMod : IMod, IDisposable
                 if (here && !l.Corpse.CorpseConsumed) continue;
                 // Left unraised in another area: used up there so it cannot be raised later for a second spectre.
                 if (!here) l.Corpse.CorpseConsumed = true;
+                _owners.Remove(l.Corpse);
                 laid.Remove(l);
                 changed = true;
             }
@@ -228,7 +245,13 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         lock (Gate)
         {
             foreach (var l in _laid.Values.SelectMany(l => l)) l.Corpse.CorpseConsumed = true;
+            _disposed = true;
             _laid.Clear();
+            _owners.Clear();
+            _placing.Clear();
+            _watch.Clear();
+            _raise.Clear();
+            _saves.Clear();
         }
     }
 
@@ -236,7 +259,7 @@ public sealed class SpectreManagerMod : IMod, IDisposable
     /// another) show their type to tell them apart.</summary>
     List<(int Number, string Variety, string Name, bool Item, int Stored, int Available, bool Favorite)> Entries(Player player)
     {
-        var favorites = Read(Store(player).Get(FavoritesKey)).ToHashSet(StringComparer.Ordinal);
+        var favorites = Store(player, (store, _, _) => Read(store.Get(FavoritesKey))).ToHashSet(StringComparer.Ordinal);
         var all = Library(player);
         var library = SpectreBook.Ordered(all, favorites);
         var stored = Stored(player);
@@ -257,10 +280,18 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         var entries = Entries(player);
         if (number < 1 || number > entries.Count) return $"Usage: /spectres forget <number from 1 to {entries.Count}>";
         var gone = entries[number - 1];
-        Store(player).Change(LibraryKey, json => SpectreBook.Without(json, gone.Variety));
-        if (gone.Favorite) Store(player).Change(FavoritesKey, json => SpectreBook.Without(json, gone.Variety));
+        Store(player, (store, shared, owner) =>
+        {
+            store.Change(LibraryKey, json => SpectreBook.Without(json, gone.Variety));
+            if (gone.Favorite) store.Change(FavoritesKey, json => SpectreBook.Without(json, gone.Variety));
+            if (gone.Item && gone.Stored > 0)
+            {
+                if (shared) SpectreBook.ChangeSharedStored(store, owner, gone.Variety, -gone.Stored);
+                else store.Change(ItemsKey, json => SpectreBook.ChangeStored(SpectreBook.ReadStored(json) ?? [], gone.Variety, -gone.Stored));
+            }
+            return true;
+        });
         if (!gone.Item || gone.Stored == 0) return $"Forgot {gone.Name}.";
-        ChangeStored(player, gone.Variety, -gone.Stored);
         return $"Forgot {gone.Name} and its {gone.Stored} stored corpse item(s).";
     }
 
@@ -269,7 +300,7 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         var entries = Entries(player);
         if (number < 1 || number > entries.Count) return $"Usage: /spectres fav <number from 1 to {entries.Count}>";
         var e = entries[number - 1];
-        Store(player).Change(FavoritesKey, json => SpectreBook.ToggleFavorite(json, e.Variety));
+        Store(player, (store, _, _) => store.Change(FavoritesKey, json => SpectreBook.ToggleFavorite(json, e.Variety)));
         return e.Favorite ? $"{e.Name} is no longer a favorite." : $"{e.Name} is a favorite: it is listed first.";
     }
 
@@ -372,10 +403,12 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         if (InTown(player) || player.PlayerLife <= 0) return "Spectres can be raised only outside town, while alive.";
         var summoned = Summoned(player);
         if (SpectreBook.LimitRefusal(summoned.Count, skill.Limit, replace) is { } wait) return wait;
-        if (replace != 0 && summoned.Any(s => s.Id == replace) && !Unsummon(player, replace))
-            return "Could not unsummon the spectre to replace.";
+        if (replace != 0 && (summoned.Count < skill.Limit || !summoned.Any(s => s.Id == replace)))
+            return "The summoned spectres changed. Choose a replacement again.";
         var (message, corpse) = await LayCorpse(player, varietyId);
-        if (corpse == 0) return message;
+        if (corpse == 0 || _disposed || player.Closed || player.LeavingArea) return message;
+        if (replace != 0 && !Unsummon(player, replace))
+            return "The spectre to replace is gone. The corpse is at your feet.";
         await OnUseObject(player, new InstanceTransfer.UseSkillOnObject(corpse, skill.Id, 0, 0x0408), AreaTime(player));
         return "";
     }
@@ -385,7 +418,8 @@ public sealed class SpectreManagerMod : IMod, IDisposable
     {
         using (ProjectileMutation(player, advance: false))
         {
-            if (!player.Summons.Fighters.TryGetValue(id, out var fighter) || fighter.Definition.Kind != "Spectre") return false;
+            if (!player.Summons.Fighters.TryGetValue(id, out var fighter) || fighter.Definition.Kind != "Spectre"
+                || fighter.Monster.Dead || fighter.Monster.SummonerId is { } parent && player.Summons.Fighters.ContainsKey(parent)) return false;
             RetireSummonWithDeathEffectsLocked(player, fighter, AreaTime(player));
         }
         SaveSummons(player);
@@ -447,9 +481,9 @@ public sealed class SpectreManagerMod : IMod, IDisposable
             }
             else info = Unavailable("That spectre is no longer in the library.");
         }
-        catch (Exception e)
+        catch (Exception)
         {
-            info = Unavailable($"Could not work this spectre out ({e.GetType().Name}: {e.Message}).");
+            info = Unavailable("Could not calculate this spectre's stats.");
         }
         await _bridge.SendInfoAsync(player, info);
 
@@ -461,6 +495,17 @@ public sealed class SpectreManagerMod : IMod, IDisposable
     /// <summary>Lays a spectral corpse at the player's feet: the result line, and the corpse's id (0: none laid).</summary>
     async Task<(string Message, uint Id)> LayCorpse(Player player, string varietyId)
     {
+        lock (Gate)
+        {
+            if (_disposed || player.Closed || player.LeavingArea || !_placing.Add(player))
+                return ("Cannot place another corpse right now.", 0);
+        }
+        try { return await Place(player, varietyId); }
+        finally { lock (Gate) _placing.Remove(player); }
+    }
+
+    async Task<(string Message, uint Id)> Place(Player player, string varietyId)
+    {
         if (Monsters.Find(varietyId) is not { Supported: true } variety) return ($"{varietyId} is not a monster this server can place.", 0);
         if (InTown(player) || player.PlayerLife <= 0) return ("Spectral corpses can be spawned only outside town, while alive.", 0);
 
@@ -471,18 +516,28 @@ public sealed class SpectreManagerMod : IMod, IDisposable
                 return (refusal, 0);
         }
 
+        lock (Gate)
+            if (_laid.TryGetValue(player, out var existing) && existing.Count >= 32)
+                return ("Use an existing corpse before placing more.", 0);
         var at = NextToPlayer(player, bodySize: 0);
         byte level = (byte)Math.Clamp(InstancePacks(player)?.AreaLevel ?? 1, 1, 100);
         var instance = player.Instance;
-        Func<bool> current = () => player.PlayerLife > 0 && ReferenceEquals(instance, player.Instance) && player.Layout.WalkableFor(at.X, at.Y, 0);
+        Func<bool> current = () => !_disposed && !player.Closed && !player.LeavingArea && player.PlayerLife > 0 && ReferenceEquals(instance, player.Instance) && player.Layout.WalkableFor(at.X, at.Y, 0);
+        var area = player.Area;
         uint id = await PlaceSpectralCorpse(player, variety, at, level, current);
         if (id == 0) return ($"Could not spawn a {variety.Name} corpse here.", 0);
-        if (item && player.Area.Monsters.TryGetValue(id, out var corpse))
-            lock (Gate)
+        if (!area.Monsters.TryGetValue(id, out var corpse)) return ("The corpse is no longer available.", 0);
+        lock (Gate)
+        {
+            if (_disposed || !_placing.Contains(player) || !ReferenceEquals(instance, player.Instance))
             {
-                if (!_laid.TryGetValue(player, out var laid)) _laid[player] = laid = [];
-                laid.Add(new(varietyId, instance, corpse));
+                corpse.CorpseConsumed = true;
+                return ("The area changed.", 0);
             }
+            _owners[corpse] = player;
+            if (!_laid.TryGetValue(player, out var laid)) _laid[player] = laid = [];
+            laid.Add(new(varietyId, instance, corpse));
+        }
         return (item ? $"Spawned a spectral {variety.Name} corpse at your feet (one stored item in use until its spectre is gone)."
             : $"Spawned a spectral {variety.Name} corpse at your feet.", id);
     }

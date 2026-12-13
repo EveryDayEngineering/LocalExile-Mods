@@ -16,7 +16,13 @@ public sealed class GameFiles(Func<string, byte[]?> read, OodleDecompress oodle)
 
     public static string Norm(string p) => p.Replace('\\', '/').TrimStart('/');
 
-    public byte[]? TryRead(string p) => read(Norm(p)) is { Length: > 0 } b ? b : null;
+    public byte[]? TryRead(string p)
+    {
+        string path = Norm(p);
+        if (path.Length is 0 or > 1024 || path.Contains(':') || path.Any(char.IsControl)
+            || path.Split('/').Any(segment => segment is "." or ".." or "")) return null;
+        return read(path) is { Length: > 0 and <= 134217728 } b ? b : null;
+    }
 
     public byte[] Read(string p) => TryRead(p) ?? throw new FileNotFoundException(p);
 
@@ -38,16 +44,19 @@ public static class Bundle
 {
     public static byte[] Decompress(ReadOnlySpan<byte> b, OodleDecompress oodle)
     {
+        if (b.Length < 60) throw new InvalidDataException("short bundle header");
         int size = BinaryPrimitives.ReadInt32LittleEndian(b);
         int chunks = BinaryPrimitives.ReadInt32LittleEndian(b[36..]);
         int granularity = BinaryPrimitives.ReadInt32LittleEndian(b[40..]);
-        if (size <= 0 || chunks <= 0 || granularity <= 0 || 60 + (chunks * 4) > b.Length) throw new InvalidDataException("bad bundle header");
+        if (size is <= 0 or > 134217728 || granularity <= 0 || chunks != 1 + (size - 1) / granularity
+            || chunks > (b.Length - 60) / 4) throw new InvalidDataException("bad bundle header");
         var output = new byte[size];
         int src = 60 + (chunks * 4), dst = 0;
         for (int i = 0; i < chunks; i++)
         {
             int packed = BinaryPrimitives.ReadInt32LittleEndian(b[(60 + (i * 4))..]);
             int unpacked = i == chunks - 1 ? size - dst : granularity;
+            if (packed <= 0 || packed > b.Length - src) throw new InvalidDataException("bad chunk size");
             var chunk = b.Slice(src, packed);
             if (packed == unpacked) chunk.CopyTo(output.AsSpan(dst));
             else oodle(chunk, output.AsSpan(dst, unpacked));

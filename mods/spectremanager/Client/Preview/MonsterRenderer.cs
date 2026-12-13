@@ -5,7 +5,7 @@ namespace LocalExile.Mods.SpectreManager.Client.Preview;
 /// <summary>Renders a monster's idle loop from its .ao file: a few seconds of CPU work, no game state touched.</summary>
 public static class MonsterRenderer
 {
-    public static List<Image> Render(GameFiles gfs, string ao, int size, int frames, List<string> log)
+    public static List<Image> Render(GameFiles gfs, string ao, int size, int frames, List<string> log, CancellationToken stop = default)
     {
         var r = new Renderer { AzimuthDeg = 215, ElevationDeg = 38, Mirror = true, Size = size }; // PoE space is left-handed
         r.SetupCamera();
@@ -25,12 +25,13 @@ public static class MonsterRenderer
         var inst = new Instance(m, anim, log, clip?.Name);
         for (int f = 0; f < n; f++)
         {
+            stop.ThrowIfCancellationRequested();
             var list = new List<Renderer.Mesh>();
             inst.Pose(clip, clip == null ? 0 : clip.Duration * f / n, Matrix4x4.Identity, list); // [0, duration): frame n == frame 0
             poses.Add(list);
         }
         r.Frame(poses.SelectMany(p => p.Select(x => x.P)));
-        return [.. poses.Select(r.Render)];
+        return [.. poses.Select(pose => { stop.ThrowIfCancellationRequested(); return r.Render(pose); })];
     }
 
     /// <summary>A model plus its attached objects (AttachedAnimatedObject), each posed at a parent bone/socket.</summary>

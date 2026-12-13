@@ -18,6 +18,7 @@ public static class Dds
     {
         if (Encoding.ASCII.GetString(d, 0, 4) != "DDS ") throw new InvalidDataException("not DDS");
         int h = I32(d, 12), w = I32(d, 16);
+        if (w is <= 0 or > 8192 || h is <= 0 or > 8192 || (long)w * h > 2L * d.Length) throw new InvalidDataException("invalid texture size");
         int pfFlags = I32(d, 80);
         string fourcc = Encoding.ASCII.GetString(d, 84, 4);
         int off = 128;

@@ -7,7 +7,7 @@ level, spectre count and replacement rules stay the game's.
 Corpse-item spectres keep the item's cost: raising one from its item stores that item in the library, and each stored
 item gives one spectre at a time. Spawning it puts the item in use; it is free again once that spectre is gone, or once its
 corpse is used otherwise or left unraised in another area. The list shows them as `(item, free/stored)`; forgetting one
-discards its stored items.
+discards its stored items. You may have up to 32 unconsumed library corpses in an area at once.
 
 | Command | |
 |---|---|
@@ -37,20 +37,11 @@ gear and auras), **Skills** and **Modifiers**. Without it the chat commands do e
 The first time a character uses the library, the spectres the game already remembers for it (its last 16, without
 corpse-item spectres) are added; with `account`, that character's own library is added too.
 
-What the client half writes, all in its own folder (`Client\Mods\spectremanager\`, deleted with it):
+The server saves libraries under `data/mods/spectremanager/`, separated by account and league.
+The client reads stock models and textures through LECE and renders previews in memory for the current page.
+It uses the game's World icon for the menu entry. No client files are written.
 
-- `cache\previews\<hash of the model path>\f_NN.dds` (+ `.dds.header`): the card animations, rendered on your machine from your own game
-  files the first time a card shows (a `failed.txt` there marks a model that could not be drawn). Nothing is sent anywhere.
-  The animations are read with the game's own decompressor, through the client extender; on a client where it is not
-  available, new cards have no picture and the window says "No new previews".
-- `files\Art\UIImages1.txt` (the folder the client extender serves from the first frame): the
-  game's own list of UI images, copied from your install with the menu icon's six names added, so the menu entry can
-  show its icon. It is written at the first start (again after each update, or when the game's list changes), so the
-  entry shows the World button's icon until the client is restarted once. The client extender serves this file even
-  when the mod is turned off; delete it before you switch to another game client build. Another mod that also replaces
-  `Art/UIImages1.txt` would conflict with it (one of the two wins).
-
-Works with: LocalExile newer than v0.7.3-beta, with LocalExile#1937 (client half: LECE 1.6.11 or newer, client 3.29.3d).
+Requires LocalExile 0.7.4-beta (LocalExile#1937). The optional client needs LECE 1.6.11 or newer and client 3.29.3d.
 
 ## Credits
 
@@ -59,5 +50,5 @@ Works with: LocalExile newer than v0.7.3-beta, with LocalExile#1937 (client half
   `Client/Preview/Formats.cs`.
 - The deathrecap mod in this repository: `Server/NativeBridgeProtocol.cs` and `Client/SpectreManager.Client.csproj`
   are adapted from it.
-- The menu icon is drawn for this mod. Monster previews are rendered on your machine from your own game files; no game
+- Monster previews are rendered on your machine from your own game files; no game
   files are included.

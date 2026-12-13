@@ -214,13 +214,15 @@ public sealed class SpectreStateAssembler
     /// <summary>The whole state once its last missing part came, else null.</summary>
     public SpectreManagerState? Add(SpectreManagerState part)
     {
-        if (part.Batch < _shown || part.Part < 0 || part.Part >= Math.Max(1, part.Parts)) return null;
+        if (part.Batch < _shown || part.Parts is < 1 or > 256 || part.Part < 0 || part.Part >= part.Parts
+            || part.Entries is null || part.Entries.Count > 1024) return null;
         if (part.Parts <= 1) return Shown(part);
         if (!_batches.TryGetValue(part.Batch, out var parts))
         {
             _batches[part.Batch] = parts = [];
             while (_batches.Count > Pending) _batches.Remove(_batches.Keys.First());
         }
+        if (parts.Count > 0 && parts.Values.First().Parts != part.Parts) return null;
         parts[part.Part] = part;
         if (parts.Count < part.Parts) return null;
         return Shown(part with { Entries = [.. parts.Values.SelectMany(p => p.Entries)], Part = 0, Parts = 1 });
