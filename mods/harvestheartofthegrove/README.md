@@ -34,5 +34,5 @@ newly generated groves. A grove already rolled keeps its result when the mod rel
 ## LocalExile versions
 
 Needs a LocalExile with league mods ([LocalExile #1588](https://github.com/LocalExile/LocalExile/pull/1588)): works with
-LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta, and v0.7.3-beta. It also targets v0.7.4-beta.
+LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta, and v0.7.3-beta. It also targets v0.8.0-beta.
 While a LocalExile still has the Legacy module, that module runs and this mod waits ("LocalExile has a module of that id").

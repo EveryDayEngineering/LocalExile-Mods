@@ -116,7 +116,10 @@ if ($manifest.nativeClient) {
     }
     # Only a named folder: the default, client, is the Client project's own folder on Windows.
     if ($manifest.nativeClient.payloadDir) {
-        Copy-Item -LiteralPath (Join-Path $folder $manifest.nativeClient.payloadDir) -Destination $stage -Recurse
+        $payloadDest = Join-Path $stage $manifest.nativeClient.payloadDir
+        if (-not (Test-Path -LiteralPath $payloadDest)) {
+            Copy-Item -LiteralPath (Join-Path $folder $manifest.nativeClient.payloadDir) -Destination $stage -Recurse
+        }
     } elseif ($manifest.nativeClient.overlays -or $manifest.nativeClient.datPatches) { throw "mods/$Id brings client files: name their folder in nativeClient.payloadDir." }
 }
 

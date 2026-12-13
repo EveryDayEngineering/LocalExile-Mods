@@ -3,10 +3,10 @@
   "name": "Idols",
   "description": "Legacy of Phrecia's Idols: items with map modifiers that affect every map you open while they lie in the Idol inventory, with an optional LECE 32-cell Idol Board.",
   "author": "mrnamwen",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "compatibleClientVersions": [
     "0.7.3-beta",
-    "0.7.4-beta"
+    "0.8.0-beta"
   ],
   "kind": "feature",
   "leagues": "listed",

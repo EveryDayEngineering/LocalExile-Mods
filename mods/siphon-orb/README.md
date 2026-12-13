@@ -65,4 +65,4 @@ Editable in Waypoint or `data/mods/siphon-orb.json`:
 
 ## Compatibility
 
-Targets LocalExile **0.7.4-beta** and requires **LECE 1.6.11 or newer in the 1.x series** through Waypoint. The release build compiles against the SDK 1.5.0 package available in the release workflow. The runtime requirement covers the native UI and bridge features used by the picker.
+Targets LocalExile **0.8.0-beta** and requires **LECE 1.6.11 or newer in the 1.x series** through Waypoint. The release build compiles against the SDK 1.5.0 package available in the release workflow. The runtime requirement covers the native UI and bridge features used by the picker.
