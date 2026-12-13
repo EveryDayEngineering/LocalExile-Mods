@@ -27,7 +27,7 @@ public static class Awakening
     public static Outcome Apply(Item item, ItemCatalog catalog, UniqueCatalog uniques, ItemDrops drops, Rules rules, Random rng)
     {
         if (!rules.Rarities.Contains(item.Rarity.ToString(), StringComparer.OrdinalIgnoreCase))
-            return new(null, "needs a " + string.Join(", ", rules.Rarities.Select(r => r.ToLowerInvariant())) + " item");
+            return new(null, "needs a " + string.Join(", ", rules.Rarities.OfType<string>().Select(r => r.ToLowerInvariant())) + " item");
         if (!item.Identified) return new(null, "the item is unidentified");
         if (item.Corrupted) return new(null, "the item is corrupted");
         if (catalog.ByHash(item.TypeHash) is not { } type || !Target(type))

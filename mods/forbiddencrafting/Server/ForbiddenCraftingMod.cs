@@ -5,8 +5,7 @@ namespace LocalExile.Mods.ForbiddenCrafting;
 /// <summary>
 /// Forbidden Crafting: crafting currencies built on Exciting Items' effects, Siphon Orb's transfer, the Necropolis
 /// league's haunted modifiers, the Settlers league's runesmithing enchantments and the Scourge league's beneficial modifiers.
-/// Stage 0: the four currency items (server overlays here, client rows in client-assets' datpatch), their natural drops
-/// and a test command. The items are registered whatever the settings, so ones already owned stay valid when a currency
+/// The items are registered whatever the settings, so ones already owned stay valid when a currency
 /// is turned off; the settings decide only whether it drops and works.
 /// </summary>
 public sealed class ForbiddenCraftingMod : IMod
@@ -32,15 +31,14 @@ public sealed class ForbiddenCraftingMod : IMod
     {
         string id = mod.Manifest.Id;
         var choices = mod.Settings<Choices>();
-        // Orbs of Siphoning are registered always, even while SiphonIdentity.SeparateModId has the same items too (the same
-        // Id is one row): a character holding one never loads without its type, so removing that mod must not take it away.
         foreach (var c in Currencies.All)
-            if (c == Currencies.Siphon || c == Currencies.ChargedSiphon || Program.Items?.ByHash(c.TypeHash) is null)
-                ItemCatalog.RegisterOverlay(id, Currencies.BaseType(c), new ItemCatalog.BaseTypeOverlayOptions(VisualIdentityId: c.VisualId, CurrencyAction: c.Action));
-        bool separateSiphon = SiphonIdentity.SeparateModId is { } separate && Program.ServerMods.IsLoaded(separate);
-        if (separateSiphon)
-            mod.Log($"CONFLICT: the separate Orb of Siphoning mod ({SiphonIdentity.SeparateModId}) is loaded. Forbidden Crafting includes the Orb of Siphoning and leaves it to {SiphonIdentity.SeparateModId} until that is uninstalled (the client cannot have both).");
-        else if (SiphonDrop(choices) is { } siphonDrop)
+        {
+            var type = Currencies.BaseType(c);
+            if (!type.Supported || Program.Items?.ByHash(c.TypeHash) is not null)
+                throw new InvalidOperationException($"Unsupported or conflicting currency: {c.Id}");
+            ItemCatalog.RegisterOverlay(id, type, new ItemCatalog.BaseTypeOverlayOptions(VisualIdentityId: c.VisualId, CurrencyAction: c.Action));
+        }
+        if (SiphonDrop(choices) is { } siphonDrop)
         {
             DropDataProvider.Default.RegisterOverlay(id, siphonDrop);
             mod.Log($"drops: {Currencies.Siphon.Name} weight {siphonDrop.Weight} from area level {siphonDrop.MinAreaLevel}" + (siphonDrop.MaxAreaLevel is int max and > 0 ? $" to {max}" : ""));
@@ -112,8 +110,7 @@ public sealed class ForbiddenCraftingMod : IMod
         });
 
         // The Orbs of Siphoning, Implicit and Unique Siphoning take their use packets themselves (it waits for a choice); see SiphonSessions.
-        var sessions = new SiphonSessions(() => choices, mod.Log,
-            SiphonIdentity.SeparateModId is { } separateId ? () => Program.ServerMods.IsLoaded(separateId) : null);
+        var sessions = new SiphonSessions(() => choices, mod.Log);
         GameEvents.Packet(InstanceItems.UseItemOnId).Add(id, sessions.OnUseItemOn);
         GameEvents.Packet(InstanceItems.UseItemTypeOnId).Add(id, sessions.OnUseItemTypeOn);
         // The picker window (the client half): its messages arrive on the LECE ruleset packet, as Siphon Orb's do.
@@ -153,9 +150,15 @@ public sealed class ForbiddenCraftingMod : IMod
                     await modPlayer.Tell("Forbidden Crafting: /fc give is off. Turn on \"Test command /fc give\" in the mod's settings.");
                     return;
                 }
+                if (!System.Net.IPEndPoint.TryParse(player.Connection.Remote, out var peer)
+                    || !System.Net.IPAddress.IsLoopback(peer.Address))
+                {
+                    await modPlayer.Tell("Forbidden Crafting: test currency is available only on the server computer.");
+                    return;
+                }
                 string what = args.Length > 1 ? args[1].ToLowerInvariant() : "all";
                 int count = args.Length > 2 && int.TryParse(args[2], out int n) ? Math.Clamp(n, 1, 100) : 10;
-                var which = what == "all" ? Currencies.All.Where(c => !c.HoldsMod) : Currencies.All.Where(c => c.Key == what);
+                var which = what == "all" ? Currencies.All.Where(c => !c.HoldsMod) : Currencies.All.Where(c => !c.HoldsMod && c.Key == what);
                 foreach (var c in which)
                 {
                     int got = await Inventory.Grant(player, c, c.HoldsMod ? 1 : count);
@@ -202,14 +205,14 @@ public sealed class ForbiddenCraftingMod : IMod
         int min = Math.Clamp(c.SiphonMinAreaLevel, 1, 100);
         var sources = DropSourceMask.None;
         foreach (string s in c.SiphonSources ?? [])
-            sources |= s.Trim().ToLowerInvariant() switch
+            sources |= s?.Trim().ToLowerInvariant() switch
             {
                 "monsterkill" => DropSourceMask.MonsterKill, "container" => DropSourceMask.Container, "strongbox" => DropSourceMask.Strongbox,
                 "bossbonus" => DropSourceMask.BossBonus, "mapcurrency" => DropSourceMask.MapCurrency, "all" => DropSourceMask.All, _ => DropSourceMask.None,
             };
         var monsters = DropMonsterFilter.None;
         foreach (string r in c.SiphonMonsterRarity ?? [])
-            monsters |= r.Trim().ToLowerInvariant() switch
+            monsters |= r?.Trim().ToLowerInvariant() switch
             {
                 "normal" => DropMonsterFilter.Normal, "magic" => DropMonsterFilter.Magic, "rare" => DropMonsterFilter.Rare,
                 "unique" => DropMonsterFilter.Unique, "boss" => DropMonsterFilter.Boss, "all" or "any" => DropMonsterFilter.Any, _ => DropMonsterFilter.None,
@@ -237,8 +240,8 @@ public sealed class ForbiddenCraftingMod : IMod
 
     static DropPoolEntry Entry(Currency c, double chance, int minLevel) => new(DropPoolCategory.General, c.Id, 0)
     {
-        Chance = chance,
-        MinAreaLevel = Math.Max(1, minLevel),
+        Chance = Math.Clamp(chance, 0, 1),
+        MinAreaLevel = Math.Clamp(minLevel, 1, 100),
         Sources = DropSourceMask.MonsterKill | DropSourceMask.Container | DropSourceMask.Strongbox,
     };
 

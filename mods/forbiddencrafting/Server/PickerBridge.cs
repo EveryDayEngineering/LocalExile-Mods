@@ -211,7 +211,7 @@ public sealed class PickerBridge
             if (doc.RootElement.ValueKind != JsonValueKind.Object || !TryGetPropertyIgnoreCase(doc.RootElement, "sessionToken", out JsonElement el)
                 || el.ValueKind != JsonValueKind.String) return false;
             token = el.GetString() ?? string.Empty;
-            return true;
+            return token.Length is > 0 and <= 64;
         }
         catch (JsonException) { return false; }
     }
@@ -313,7 +313,7 @@ public sealed class PickerBridge
             return false;
         offset += 4;
 
-        // protocolVersion (u16 BE)
+        if (BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2)) != ProtocolVersion) return false;
         offset += 2;
 
         ushort channelLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
@@ -330,7 +330,7 @@ public sealed class PickerBridge
 
         uint payloadLen = BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4));
         offset += 4;
-        if (offset + (long)payloadLen + 8 > frame.Length) return false;
+        if (offset + (long)payloadLen + 8 != frame.Length) return false;
         payloadJson = Encoding.UTF8.GetString(frame.Slice(offset, (int)payloadLen));
         return true;
     }

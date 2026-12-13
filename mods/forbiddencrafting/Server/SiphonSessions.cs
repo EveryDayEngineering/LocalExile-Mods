@@ -14,21 +14,21 @@ namespace LocalExile.Mods.ForbiddenCrafting;
 /// again and checks the chosen implicit is still there as it was; the orb, the item and the Charged Orb then change in
 /// one save transaction. Nothing is spent until a pick succeeds.
 /// </summary>
-public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, Action<string> log, Func<bool>? separateSiphon = null)
+public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, Action<string> log)
 {
     /// <summary>Which orb: each has its own rules; the sessions, the window, the chat and the transaction are shared.</summary>
     public enum Kind { Implicit, Unique, Standard }
 
-    sealed record Pending(string Token, Kind Kind, bool Imbue, uint CurrencyInventory, uint CurrencyId, uint TargetInventory, uint TargetId, List<Siphoning.Option> Options);
+    sealed record Pending(string Token, Kind Kind, bool Imbue, uint CurrencyInventory, uint CurrencyId, uint TargetInventory, uint TargetId, Item Orb, Item Target, List<Siphoning.Option> Options);
     sealed class Slot { public Pending? Current; }
 
     readonly ConditionalWeakTable<Player, Slot> _pending = new();
-    long _tokens;
+
 
     /// <summary>The picker window's messages; null until the mod has set it up.</summary>
     public PickerBridge? Bridge { get; set; }
 
-    string NextToken() => "fc-" + Interlocked.Increment(ref _tokens).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    static string NextToken() => Guid.NewGuid().ToString("N");
 
     /// <summary>The outcome of a choice: in chat, and to the picker window when one is open.</summary>
     async Task Done(Player player, string? token, bool ok, string text, bool close = true)
@@ -93,18 +93,6 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
     UniqueSiphoning.Rules UniqueRules => ForbiddenCraftingMod.UniqueSiphoningRules(choices());
     StandardSiphoning.Rules StandardRules => ForbiddenCraftingMod.StandardSiphoningRules(choices());
 
-    bool _separateLogged;
-
-    /// <summary>The separate mod owning these items (SiphonIdentity.SeparateModId) is running: it handles its orbs itself, so this mod leaves them be
-    /// (no packet taken twice).</summary>
-    bool SeparateSiphon(uint hash)
-    {
-        if (hash != Currencies.Siphon.TypeHash && hash != Currencies.ChargedSiphon.TypeHash) return false;
-        if (separateSiphon?.Invoke() != true) return false;
-        if (!_separateLogged) { _separateLogged = true; log($"CONFLICT: the separate Orb of Siphoning mod ({SiphonIdentity.SeparateModId}) is loaded; Forbidden Crafting leaves its Orbs of Siphoning to it. Uninstall {SiphonIdentity.SeparateModId}: Forbidden Crafting includes the Orb of Siphoning."); }
-        return true;
-    }
-
     static Kind KindOf(uint hash) =>
         hash == Currencies.UniqueSiphoning.TypeHash || hash == Currencies.ChargedUniqueSiphoning.TypeHash ? Kind.Unique
         : hash == Currencies.Siphon.TypeHash || hash == Currencies.ChargedSiphon.TypeHash ? Kind.Standard
@@ -158,7 +146,7 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
         if (message.Length < InstanceItems.UseItemOnLength) return false;
         var use = InstanceItems.ReadUseItemOn(message);
         if (Inventory.Locate(Game.ItemsOf(player), Game.StashOf(player), use.InventoryId, use.ItemId) is not { } currency) return false;
-        if (!IsOurs(currency.Item.TypeHash) || SeparateSiphon(currency.Item.TypeHash)) return false;
+        if (!IsOurs(currency.Item.TypeHash)) return false;
         await Guarded(player, () => Use(player, currency.Item.TypeHash, use.InventoryId, use.ItemId, use.TargetInventoryId, use.TargetId));
         return true;
     }
@@ -167,10 +155,10 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
     {
         if (message.Length < InstanceItems.UseItemTypeOnLength) return false;
         var use = InstanceItems.ReadUseItemTypeOn(message);
-        if (!IsOurs(use.TypeHash) || SeparateSiphon(use.TypeHash)) return false;
+        if (!IsOurs(use.TypeHash)) return false;
         await Guarded(player, async () =>
         {
-            if (Inventory.LocateStack(Game.ItemsOf(player), Game.StashOf(player), use.TypeHash) is { } stack)
+            if (Inventory.LocateStack(Game.ItemsOf(player), Inventory.CanUseStash(player) ? Game.StashOf(player) : null, use.TypeHash) is { } stack)
                 await Use(player, use.TypeHash, stack.InventoryId, stack.ItemId, use.TargetInventoryId, use.TargetId);
         });
         return true;
@@ -187,7 +175,7 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
         {
             Clear(player);
             log($"Forbidden Crafting siphoning failed: {e}");
-            await Tell(player, "Forbidden Crafting: something went wrong; nothing was spent.");
+            await Tell(player, "Forbidden Crafting: craft interrupted. Check your inventory before retrying.");
         }
     }
 
@@ -202,6 +190,9 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
         var stash = Game.StashOf(player);
         var catalog = Game.ItemsFor(player);
         if (Inventory.Locate(items, stash, tgtInv, tgtId) is not { } target) { await Tell(player, $"{name}: the item could not be found."); return; }
+        if (Inventory.Locate(items, stash, curInv, curId) is not { } orb || orb.Item.TypeHash != typeHash
+            || !Inventory.Accessible(player, items, stash, orb) || !Inventory.Accessible(player, items, stash, target))
+        { await Tell(player, $"{name}: use accessible inventory items or an open private stash tab."); return; }
         if (target.IsWorn) { await Tell(player, $"{name}: take the item off first. Nothing was spent."); return; }
         if (target.ItemId == curId && target.InventoryId == curInv) return;
 
@@ -215,11 +206,11 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
                 Kind.Standard => "which modifier goes into the Charged Orb? (it leaves the item)",
                 _ => "which implicit goes into the Charged Orb?",
             };
-            await Offer(player, new Pending(NextToken(), kind, false, curInv, curId, tgtInv, tgtId, plan.Options), target, name, prompt, null);
+            await Offer(player, new Pending(NextToken(), kind, false, curInv, curId, tgtInv, tgtId, orb.Item, target.Item, plan.Options), target, name, prompt, null);
             return;
         }
 
-        if (Inventory.Locate(items, stash, curInv, curId) is not { } orb || Siphoning.Stored(orb.Item) is not { } stored)
+        if (Siphoning.Stored(orb.Item) is not { } stored)
         { await Tell(player, $"{name}: this orb holds no modifier."); return; }
         var implant = PlanImplant(kind, player, target.Item, stored);
         if (implant.Refusal is { } refusal) { await Tell(player, $"{name}: {refusal}. Nothing was spent."); return; }
@@ -231,7 +222,7 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
             Kind.Standard => "which modifier should the stored one replace?",
             _ => "the item is at its limit; which implicit should the stored modifier replace?",
         };
-        await Offer(player, new Pending(NextToken(), kind, true, curInv, curId, tgtInv, tgtId, implant.Choices), target, name, ask, ModText.Of(stored, catalog.Mods));
+        await Offer(player, new Pending(NextToken(), kind, true, curInv, curId, tgtInv, tgtId, orb.Item, target.Item, implant.Choices), target, name, ask, ModText.Of(stored, catalog.Mods));
     }
 
     static string List(List<Siphoning.Option> options) =>
@@ -241,6 +232,15 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
     {
         if (Get(player) is not { } pending) { await Tell(player, "Forbidden Crafting: there is no choice waiting. Use the orb again."); return; }
         if (number < 1 || number > pending.Options.Count) { await Tell(player, $"Forbidden Crafting: pick 1 to {pending.Options.Count}."); return; }
+        var items = Game.ItemsOf(player);
+        var stash = Game.StashOf(player);
+        if (Inventory.Locate(items, stash, pending.CurrencyInventory, pending.CurrencyId)?.Item != pending.Orb
+            || Inventory.Locate(items, stash, pending.TargetInventory, pending.TargetId)?.Item != pending.Target)
+        {
+            Clear(player);
+            await Done(player, pending.Token, false, "The orb or item changed. Use the orb again.");
+            return;
+        }
         var chosen = pending.Options[number - 1];
         // A locked row (Orb of Siphoning) stays a choice to make: the session and the window stay open.
         if (chosen.Disabled is { } locked) { await Done(player, pending.Token, false, $"Forbidden Crafting: that one cannot be chosen: {locked}.", close: false); return; }
@@ -270,13 +270,14 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
         var target = Inventory.Locate(items, stash, tgtInv, tgtId);
         if (orb is null || orb.Item.TypeHash != orbCurrency.TypeHash || orb.Item.StackSize < 1)
         { await Done(player, token, false, $"{Name}: the orb is no longer there. Nothing was spent."); return; }
-        if (target is null || target.IsWorn) { await Done(player, token, false, $"{Name}: the item is no longer there. Nothing was spent."); return; }
+        if (target is null || target.IsWorn || !Inventory.Accessible(player, items, stash, orb)
+            || !Inventory.Accessible(player, items, stash, target)) { await Done(player, token, false, $"{Name}: the item is no longer there. Nothing was spent."); return; }
         // The item as it is now must still offer this modifier (it may have changed since the choice).
         var plan = PlanSteal(kind, player, target.Item);
         var current = Current(kind, target.Item, chosen, catalog);
         if (current is not { } now || !plan.Options.Any(o => o.Index == now.Index && o.Disabled is null))
         { await Done(player, token, false, $"{Name}: the item changed; use the orb again. Nothing was spent."); return; }
-        if (catalog.ByHash(chargedCurrency.TypeHash) is not { } chargedType)
+        if (catalog.ByHash(chargedCurrency.TypeHash) is not { Supported: true } chargedType || chargedType.Id != chargedCurrency.Id)
         { await Done(player, token, false, $"{Name}: the Charged Orb is not registered."); return; }
         bool orbFrees = orb.Tab is null && orb.Row == PlayerInventories.MainInventory && orb.Item.StackSize <= 1;
         if (!orbFrees && items.FreeCell(PlayerInventories.MainInventory, 1, 1, i => Inventory.ShapeOf(catalog, i)) is null)
@@ -284,10 +285,13 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
 
         var without = Siphoning.Without(target.Item, now);
         var charged = Siphoning.Charged(chargedType, now);
+        _ = without.Payload();
+        _ = charged.Payload();
         InventoryItem? orbLeft = null, changed = null, added = null;
         bool ok = false;
         Inventory.RunAtomically(() =>
         {
+            if (Inventory.Locate(items, stash, curInv, curId) != orb || Inventory.Locate(items, stash, tgtInv, tgtId) != target) return;
             var (consumed, left) = Inventory.ConsumeOne(items, stash, orb);
             if (!consumed) return;
             if (Inventory.Change(items, stash, target, without) is not { } c) throw new InvalidOperationException("the item could not be changed");
@@ -317,9 +321,10 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
         var catalog = Game.ItemsFor(player);
         var orb = Inventory.Locate(items, stash, curInv, curId);
         var target = Inventory.Locate(items, stash, tgtInv, tgtId);
-        if (orb is null || orb.Item.TypeHash != chargedCurrency.TypeHash || Siphoning.Stored(orb.Item) is not { } stored)
+        if (orb is null || orb.Item.StackSize != 1 || orb.Item.TypeHash != chargedCurrency.TypeHash || Siphoning.Stored(orb.Item) is not { } stored)
         { await Done(player, token, false, $"{Name}: the orb is no longer there. Nothing was spent."); return; }
-        if (target is null || target.IsWorn) { await Done(player, token, false, $"{Name}: the item is no longer there. Nothing was spent."); return; }
+        if (target is null || target.IsWorn || !Inventory.Accessible(player, items, stash, orb)
+            || !Inventory.Accessible(player, items, stash, target)) { await Done(player, token, false, $"{Name}: the item is no longer there. Nothing was spent."); return; }
         var plan = PlanImplant(kind, player, target.Item, stored);
         if (plan.Refusal is { } why) { await Done(player, token, false, $"{Name}: {why}. Nothing was spent."); return; }
         Siphoning.Option? now = null;
@@ -335,10 +340,12 @@ public sealed class SiphonSessions(Func<ForbiddenCraftingMod.Choices> choices, A
             Kind.Standard => StandardSiphoning.Implant(target.Item, stored, now!, catalog, StandardRules, Random.Shared),
             _ => Siphoning.Implant(target.Item, stored, now),
         };
+        _ = implanted.Payload();
         InventoryItem? orbLeft = null, changed = null;
         bool ok = false;
         Inventory.RunAtomically(() =>
         {
+            if (Inventory.Locate(items, stash, curInv, curId) != orb || Inventory.Locate(items, stash, tgtInv, tgtId) != target) return;
             var (consumed, left) = Inventory.ConsumeOne(items, stash, orb);
             if (!consumed) return;
             if (Inventory.Change(items, stash, target, implanted) is not { } c) throw new InvalidOperationException("the item could not be changed");

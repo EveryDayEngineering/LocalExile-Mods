@@ -15,7 +15,4 @@ public static class SiphonIdentity
     public const string ChargedVisual = "FcChargedForbiddenOrbOfSiphoning";
     public const ushort EmptyHash16 = 0xFC16;
     public const ushort ChargedHash16 = 0xFC17;
-
-    /// <summary>The separate mod whose items these are: null, they are this mod's own.</summary>
-    public const string? SeparateModId = null;
 }

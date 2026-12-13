@@ -30,7 +30,7 @@ public static class Empowerment
     public static Outcome Apply(Item item, ModCatalog mods, UniqueCatalog.StatRoll? own, Rules rules, Random rng)
     {
         if (!rules.Rarities.Contains(item.Rarity.ToString(), StringComparer.OrdinalIgnoreCase))
-            return new(null, "needs a " + string.Join(", ", rules.Rarities.Select(r => r.ToLowerInvariant())) + " item");
+            return new(null, "needs a " + string.Join(", ", rules.Rarities.OfType<string>().Select(r => r.ToLowerInvariant())) + " item");
         if (!item.Identified) return new(null, "the item is unidentified");
         if (item.Corrupted) return new(null, "the item is corrupted");
 
@@ -67,7 +67,7 @@ public static class Empowerment
         var changed = item.Mods.ToList();
         changed[index] = before with { Values = values };
         var data = item.ContentData is null ? new Dictionary<string, string>(StringComparer.Ordinal) : new Dictionary<string, string>(item.ContentData, StringComparer.Ordinal);
-        data[Key] = JsonSerializer.Serialize(marks);
+        data[Key] = JsonSerializer.Serialize(marks.Select(m => new Dictionary<string, object> { ["H"] = m.H, ["O"] = m.O, ["V"] = m.V }).ToArray());
         var after = item with { Mods = changed, ContentData = data };
         return new(after, $"empowered {how}: {ModText.Of(changed[index], mods)}");
     }
@@ -79,7 +79,18 @@ public static class Empowerment
     public static List<Mark> MarksOf(Item item)
     {
         if (item.ContentData?.GetValueOrDefault(Key) is not { Length: > 0 } json) return [];
-        try { return JsonSerializer.Deserialize<List<Mark>>(json) ?? []; } catch (JsonException) { return []; }
+        // Keep collectible mod types out of the framework serializer cache.
+        try
+        {
+            var result = new List<Mark>();
+            foreach (var row in JsonSerializer.Deserialize<Dictionary<string, JsonElement>?[]>(json) ?? [])
+                if (row is not null && row.TryGetValue("H", out var h) && h.ValueKind == JsonValueKind.Number && h.TryGetUInt16(out var hash)
+                    && row.TryGetValue("O", out var original) && original.Deserialize<int[]>() is { Length: > 0 } before
+                    && row.TryGetValue("V", out var current) && current.Deserialize<int[]>() is { } after && before.Length == after.Length)
+                    result.Add(new Mark(hash, before, after));
+            return result;
+        }
+        catch (JsonException) { return []; }
     }
 
     static bool Same(ItemMod m, Mark k) => m.Hash == k.H && m.Values.SequenceEqual(k.V);

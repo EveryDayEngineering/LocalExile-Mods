@@ -44,14 +44,7 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
             _context.Game.Lifecycle.AreaLeft -= OnAreaLeft;
             _context.Game.Lifecycle.Disconnected -= OnDisconnected;
         }
-        if (_window is { } window)
-        {
-            window.Closed -= OnWindowClosed;
-            window.Close();
-        }
-        _window = null;
-        _active = null;
-        _selected = -1;
+        CloseWindow("unload", touchNative: true);
         _context = null;
     }
 
@@ -155,6 +148,7 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
     void HandleResult(FcPickerResult result)
     {
         if (_unloading || _context is null) return;
+        if (_active?.SessionToken != result.SessionToken) return;
         if (_window is { IsOpen: true }) SetLabel("status_label", result.Message);
         if (result.ClosePicker) HideWindow();
     }

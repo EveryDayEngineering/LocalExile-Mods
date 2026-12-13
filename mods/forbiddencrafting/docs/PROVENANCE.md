@@ -37,14 +37,14 @@ Not part of the mod: the author's tests and icon tools (scaling the generated ar
 | File | Kind | From |
 |---|---|---|
 | `client-assets/Metadata/UI/Mods/forbiddencrafting/ImplicitPicker.ui` | derived | Orb of Siphoning's `SiphonPicker.ui`; game sprites by path |
-| `client-assets/Metadata/Items/Currency/Mods/forbiddencrafting/*.it` | own | extend the game's `StackableCurrency` by path |
+| `client-assets/Metadata/Items/Currency/Mods/forbiddencrafting/*.it` | own + Orb of Siphoning templates | extend the game's `StackableCurrency` by path |
 | `client-assets/patches/forbiddencrafting.datpatch.json` | own + Orb of Siphoning's 6 rows | rows clone the game's rows by id; no game data copied |
 
 ## Icons
 
 | Icon | Made | Rights |
 |---|---|---|
-| All 13: Orbs of Siphoning, Implicit and Unique Siphoning (each empty and charged), Empowerment, Awakening, Necropolis, Rune and Scourge Orbs | generated with OpenAI's ChatGPT from a prompt on Gerden's account, scaled to 78×78 DDS by the author's tool | Gerden claims no rights to them: anyone may use them. Their source is stated here. |
+| All 11: Orbs of Siphoning, Implicit and Unique Siphoning (each empty and charged), Empowerment, Awakening, Necropolis, Rune and Scourge Orbs | generated with OpenAI's ChatGPT from a prompt on Gerden's account, scaled to 78×78 DDS by the author's tool | Gerden claims no rights to them: anyone may use them. Their source is stated here. |
 | The mod's own image, `icon.png` (Waypoint, 0.5.17) | generated with OpenAI's ChatGPT from a prompt on Gerden's account, scaled to 512×512 PNG | Gerden claims no rights to it: anyone may use them. Their source is stated here. |
 
 Replaced in 0.5.15 and no longer in the mod: Orb of Siphoning's own two icons (from its source code); the Orb of

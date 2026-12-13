@@ -19,6 +19,19 @@ public static class Inventory
         || row is >= PlayerInventories.BodyArmour and <= PlayerInventories.Flask
         || row is 54 or 78 or PlayerInventories.Ring3;
 
+    public static bool CanUseStash(Player player) =>
+        Game.StashItemsUsable(player) && !player.GuildStashOpen && !player.TradeStashOpen;
+
+    static bool PrivateTab(AccountStash stash, int tab) =>
+        stash.IsShownTab(tab) && !stash.IsPublic(tab) && stash.TabType(tab) is not (StashRules.Trade or StashRules.Folder);
+
+    public static bool Accessible(Player player, PlayerInventories items, AccountStash stash, Location at) =>
+        !player.Closed && !player.LeavingArea && player.PlayerLife > 0 && !at.Item.MercenaryLocked
+        && Game.ItemsFor(player).ByHash(at.Item.TypeHash) is { Supported: true }
+        && (at.Tab is int tab ? CanUseStash(player) && PrivateTab(stash, tab)
+            : (at.Row == PlayerInventories.MainInventory || at.Row == PlayerInventories.ExpandedInventory && Game.ExpandedInventoryGranted(player))
+                && !items.IsOffered(at.ItemId) && !GameEvents.HoldsItems(player, at.Row));
+
     public static Location? Locate(PlayerInventories inventories, AccountStash? stash, uint inventoryId, uint itemId)
     {
         if (stash is not null && stash.TabOf(inventoryId) is int tab && tab >= 0)
@@ -26,7 +39,7 @@ public static class Inventory
             var (_, items) = stash.Inventory(tab);
             return items.FirstOrDefault(i => i.Id == itemId) is { } found ? new(tab, StashRow, inventoryId, itemId, found.Item, false) : null;
         }
-        if (inventories.RowOf(itemId) is byte row && inventories.Items(row).FirstOrDefault(i => i.Id == itemId) is { } item)
+        if (inventories.RowOf(itemId) is byte row && PlayerInventories.InventoryId(row) == inventoryId && inventories.Items(row).FirstOrDefault(i => i.Id == itemId) is { } item)
             return new(null, row, PlayerInventories.InventoryId(row), itemId, item.Item, IsWornRow(row));
         return null;
     }
@@ -39,7 +52,7 @@ public static class Inventory
         if (stash is null) return null;
         for (int tab = 0; tab < stash.Count; tab++)
         {
-            if (stash.IsPublic(tab)) continue;
+            if (!PrivateTab(stash, tab)) continue;
             foreach (var i in stash.Inventory(tab).Items)
                 if (i.Item.TypeHash == typeHash && i.Item.StackSize > 0) return (stash.InventoryOf(tab), i.Id);
         }
@@ -63,8 +76,7 @@ public static class Inventory
 
     public static void RunAtomically(Action action)
     {
-        if (Saves.IsOpen) Saves.Atomically(action);
-        else action();
+        Saves.Atomically(action);
     }
 
     public static PlayerInventories.Shape? ShapeOf(ItemCatalog catalog, Item item)
@@ -81,7 +93,7 @@ public static class Inventory
     {
         var catalog = Game.ItemsFor(player);
         var inventories = Game.ItemsOf(player);
-        if (catalog.ByHash(currency.TypeHash) is not { } type) return 0;
+        if (catalog.ByHash(currency.TypeHash) is not { Supported: true } type || type.Id != currency.Id) return 0;
         var template = ItemCatalog.Create(type) with { Identified = true };
         var removed = new List<uint>();
         var fresh = new HashSet<uint>();

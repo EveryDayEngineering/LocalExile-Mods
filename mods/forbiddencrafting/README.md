@@ -1,6 +1,6 @@
 # Forbidden Crafting
 
-Crafting currencies for LocalExile 0.7.3-beta, built on Exciting Items' effects, Siphon Orb's transfer and the
+Crafting currencies for LocalExile 0.7.4-beta, built on Exciting Items' effects, Siphon Orb's transfer and the
 Necropolis league's haunted modifiers, the Settlers league's runesmithing enchantments and the Scourge league's modifiers:
 
 - **Forbidden Orb of Siphoning** (Siphon Orb by mrnamwen, as Forbidden Crafting's own orb, beside siphon-orb) moves an
@@ -13,6 +13,8 @@ Necropolis league's haunted modifiers, the Settlers league's runesmithing enchan
 - **Scourge Orb** adds a random beneficial Scourge modifier to an item, in its own Scourge layer.
 - **Orb of Unique Siphoning** takes an explicit modifier out of a unique item into a **Charged Orb of Unique Siphoning**,
   which adds it to a magic or rare item.
+
+Siphoning requires items in your backpack or an open private personal stash tab. Items offered in trade are locked.
 
 ## Forbidden Orb of Siphoning
 
@@ -61,8 +63,7 @@ Right click the orb, then left click a magic, rare or unique piece of gear or je
 modifier as an extra implicit. The pool is Exciting Items' (every unique's modifiers, built from the game's data), with
 its placement modes (`awakeningMode`: wild, thematic, sanity) and its weights (a modifier of a rarer unique comes up
 less often, by the live drop weights, NoMoreT0's included). A mechanical modifier works where LocalExile counts it
-from the modifier rather than the item: Mageblood's does from the release after 0.7.3-beta (LocalExile's `main` since
-2026-12-08); on 0.7.3-beta only on the unique belt itself.
+from the modifier rather than the item: Mageblood's does on this release.
 
 - Explicits, the base's and the unique's own implicits, enchants and Crucible are never touched.
 - An item takes at most `awakeningMaxImplicits` extra implicits (Exciting Items' count too). At the limit the orb
@@ -154,7 +155,7 @@ left click a magic or rare item: the modifier becomes one of its explicits, afte
 ## Commands
 
 - `/fc pick <number>`, `/fc cancel`: answer an Orb of Implicit or Unique Siphoning's choice.
-- `/fc give <empowerment|awakening|siphoning|necropolis|rune|scourge|unique|siphon|all> [count]`: test currency in the inventory (`siphon`: Forbidden Orb of Siphoning, `siphoning`: Orb of Implicit Siphoning); only while `allowGiveCommand` is on.
+- `/fc give <empowerment|awakening|siphoning|necropolis|rune|scourge|unique|siphon|all> [count]`: test currency in the inventory (`siphon`: Forbidden Orb of Siphoning, `siphoning`: Orb of Implicit Siphoning); only on a loopback connection while `allowGiveCommand` is on.
 
 ## Settings
 

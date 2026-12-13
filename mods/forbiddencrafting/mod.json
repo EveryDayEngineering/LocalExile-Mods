@@ -3,9 +3,9 @@
   "name": "Forbidden Crafting",
   "description": "Crafting currencies that move, empower and add modifiers, among them unique items' modifiers, Necropolis, runesmithing and Scourge modifiers, and a Forbidden Orb of Siphoning beside Siphon Orb.",
   "author": "Gerden",
-  "version": "0.5.21",
+  "version": "0.5.22",
   "compatibleClientVersions": [
-    "0.7.3-beta"
+    "0.7.4-beta"
   ],
   "kind": "script",
   "depends": [
