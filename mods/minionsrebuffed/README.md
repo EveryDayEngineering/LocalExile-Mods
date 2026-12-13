@@ -1,49 +1,52 @@
 # Minions Rebuffed
 
-> **Compatibility:** LocalExile `0.7.2-beta`+ (uses `GameEvents.GemLevelStats`, `CorpseRaisable`, `SpellRepeatCount`, and `OwnedKillCountsAsYours`)
+A server script for LocalExile `0.7.3-beta` in all leagues. It requires the Game module.
+For source installs, `0.7.3-beta` adds script discovery in the `Server/` folder.
 
-Reverts major historic Path of Exile Spectre and Minion nerfs, lets minion kills count as your own kills for on-kill effects, and lets you raise **any monster corpse in the game** (including unique monsters and bosses) as a Spectre.
+The default settings approximate earlier minion balance. A level 20 Raise Spectre gem raises
+level 76 spectres, and a level 25 gem raises level 83 spectres. Other minion skills gain 25% more
+life and, except for item-based damage, 25% more damage at every gem level. Regular Minion Damage
+Support scales from 25% to 49% more damage over levels 1–20. Both regular and Awakened Minion
+Damage Support lose the life penalty. Kills by your minions, totems, traps and mines also count
+toward your own on-kill effects.
 
----
+## Commands
 
-## Features
+- `/spectre` targets the nearest eligible corpse within 80 units.
+- `/spectre <name>` limits the search to names containing the supplied text, ignoring case.
+  For example, `/spectre flame sentinel` matches a multi-word name.
 
-- **Raise Any Corpse as a Spectre:** Removes un-raisable corpse restrictions, with separate toggles for unique monsters and map/Atlas/pinnacle bosses.
-- **Pre-3.19 Spectre Levels:** Gem level 20 raises level 76 Spectres (instead of 70), level 25 raises level 83 (instead of 78), plus configurable bonus levels up to 100.
-- **Pre-3.19 Minion Damage & Life:** Restores the ~20% damage and life lost in 3.19 (`+25% more` default, excluding AG/AW/BAMA which weren't nerfed).
-- **Pre-3.15 Minion Damage Support:** Restores 25–49% more damage scaling and removes the `25% less Maximum Life` penalty on Minion Damage / Awakened Minion Damage Support.
-- **Minion Kills Count as Yours:** Kills by your Minions, Totems, Traps, or Mines trigger your on-kill effects, charges on kill, and recovery on kill.
+Use the command while alive and outside town with a usable, self-cast Raise Spectre skill.
+It picks the first eligible base or transfigured version. Totems, traps and mines cannot aim
+at a specific corpse. The corpse must belong to a hostile monster the server supports.
+Shattered and consumed corpses are excluded. Some bosses may behave differently as spectres.
 
----
-
-## Commands (`/spectre`)
-
-| Command | Description |
-| --- | --- |
-| `/spectre` | Raise the nearest corpse as a Spectre (ignores Spell Echo by default so it raises exactly one corpse) |
-| `/spectre <name>` | Raise the nearest corpse whose name matches `<name>` as a Spectre |
-
----
+The command requests a normal cast. Costs, cast restrictions and summon limits still apply.
+Another player can consume the corpse before the cast finishes. By default, the command
+suppresses Spell Echo for that cast only. Manual casts keep their normal repeats.
 
 ## Settings
 
-Every setting applies immediately on save via `ModHost` hot-reload (already-summoned minions keep their current stats until re-summoned):
+Saving changes in Waypoint reloads the mod without a server restart. Invalid values fall back
+to their declared defaults. The game refreshes existing minions when it recalculates their stats.
+Disabling the mod removes its command and modifiers. Spectres raised through the skill follow
+the game's normal persistence rules.
 
-| Setting | Default | Range / Type | Description |
+| Setting | Default | Range / Type | Effect |
 | --- | --- | --- | --- |
-| `enabled` | `true` | bool | Master enable toggle for Minions Rebuffed |
-| `spectres.oldLevel` | `true` | bool | Use pre-3.19 Raise Spectre level scaling (lvl 20 → 76, lvl 25 → 83) |
-| `spectres.extraLevels` | `0` | `-20`..`30` | Flat bonus/penalty levels added to raised Spectres |
-| `spectres.maxLevel` | `100` | `1`..`100` | Maximum raised Spectre monster level cap |
-| `spectres.moreDamage` | `0` | `-90`..`1000` (%) | Extra multiplicative damage bonus for Raise Spectre |
-| `spectres.moreLife` | `0` | `-90`..`1000` (%) | Extra multiplicative life bonus for Raise Spectre |
-| `spectres.anyCorpse` | `true` | bool | Allow raising normally un-raisable corpses as Spectres |
-| `spectres.uniques` | `true` | bool | Allow raising Unique monsters via `CorpseRaisable` and `/spectre` |
-| `spectres.bosses` | `true` | bool | Allow raising map, Atlas, and pinnacle boss corpses as Spectres |
-| `spectres.commandIgnoresSpellEcho` | `true` | bool | Prevent Spell Echo from repeating `/spectre` onto a second corpse |
-| `minions.oldScaling` | `true` | bool | Apply pre-3.19 damage & life restoration to non-Spectre minions |
-| `minions.moreDamage` | `25` | `0`..`1000` (%) | More damage on minions (excludes AG, AW, BAMA and transfigured variants) |
-| `minions.moreLife` | `25` | `0`..`1000` (%) | More life on non-Spectre minions |
-| `supports.oldMinionDamage` | `true` | bool | Restore pre-3.15 Minion Damage Support (`25%`–`49%` more damage) |
-| `supports.noLifePenalty` | `true` | bool | Remove `25% less maximum life` from Minion Damage / Awakened Minion Damage |
-| `kills.minionKillsAreYours` | `true` | bool | Count kills by your minions, totems, traps, or mines as your kills too |
+| `enabled` | `true` | bool | Enable the command and all modifiers. |
+| `spectres.oldLevel` | `true` | bool | Approximate the pre-3.19 level curve for base and transfigured Raise Spectre. |
+| `spectres.extraLevels` | `0` | `-20`..`30` | Adjust the chosen level curve before applying the cap. |
+| `spectres.maxLevel` | `100` | `1`..`100` | Cap the final monster level. The minimum level is 1. |
+| `spectres.moreDamage` | `0` | `-90`..`1000` (%) | Multiply spectre damage by this percentage adjustment. |
+| `spectres.moreLife` | `0` | `-90`..`1000` (%) | Multiply spectre life by this percentage adjustment. |
+| `spectres.anyCorpse` | `true` | bool | Allow normally restricted corpses. Turning this off disables `/spectre` and restores normal corpse rules. |
+| `spectres.uniques` | `true` | bool | Include unique monsters when `anyCorpse` is on. Turning this off also excludes unique bosses. |
+| `spectres.bosses` | `true` | bool | Include unique map, Atlas and pinnacle bosses when `uniques` is on. |
+| `spectres.commandIgnoresSpellEcho` | `true` | bool | Suppress Spell Echo repeats for `/spectre`. |
+| `minions.oldScaling` | `true` | bool | Apply the following two multipliers to non-spectre minion skills. |
+| `minions.moreDamage` | `25` | `0`..`1000` (%) | Increase damage except for Animate Guardian, Animate Weapon, Blink Arrow, Mirror Arrow and their variants. |
+| `minions.moreLife` | `25` | `0`..`1000` (%) | Increase life, including for skills excluded from the damage bonus. |
+| `supports.oldMinionDamage` | `true` | bool | Increase regular Minion Damage Support scaling. Awakened damage stays unchanged. |
+| `supports.noLifePenalty` | `true` | bool | Remove the 25% less maximum life penalty from both versions of Minion Damage Support. |
+| `kills.minionKillsAreYours` | `true` | bool | Apply your on-kill effects to kills by your minions, totems, traps and mines. |

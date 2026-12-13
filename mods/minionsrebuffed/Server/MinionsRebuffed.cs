@@ -1,19 +1,7 @@
-using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.Protocol.Login;
 
-/// <summary>
-/// Minions Rebuffed: undoes some of the spectre and minion nerfs, and lets anything be a spectre.
-/// - Spectre level as before 3.19: a level 20 Raise Spectre makes level 76 spectres (now 70), level 25 makes 83 (now 78).
-/// - Minion damage and life as before 3.19: that patch cut minion damage and life (not spectres') by about 20% at gem
-///   level 20; this gives it back as more damage and more life on the minion skills.
-/// - Minion Damage Support as before 3.15: 25% to 49% more damage at gem levels 1 to 20 (now 39%), and no "25% less
-///   maximum life".
-/// - Any monster's corpse can be raised as a spectre: unique ones and bosses too, and the ones GGG made un-raisable.
-/// - Optionally, your minions' kills count as your kills too (on-kill effects, charges), and still as theirs.
-/// Every part has its own setting. Uses GameEvents.GemLevelStats, CorpseRaisable, SpellRepeatCount, and OwnedKillCountsAsYours.
-/// </summary>
-public sealed class MinionsRebuffedMod : IMod, IDisposable
+public sealed class MinionsRebuffedMod : IMod
 {
     sealed record Choices(bool Enabled = true, SpectreChoices? Spectres = null, MinionChoices? Minions = null, SupportChoices? Supports = null,
         KillChoices? Kills = null);
@@ -24,7 +12,7 @@ public sealed class MinionsRebuffedMod : IMod, IDisposable
     sealed record SupportChoices(bool OldMinionDamage = true, bool NoLifePenalty = true);
 
     Choices _c = new();
-    Action<string> _log = _ => { };
+    CancellationToken _stopping;
     SpectreChoices S => _c.Spectres ?? new();
     MinionChoices M => _c.Minions ?? new();
     SupportChoices G => _c.Supports ?? new();
@@ -32,36 +20,23 @@ public sealed class MinionsRebuffedMod : IMod, IDisposable
 
     // The minion skills 3.19 left out: Raise Spectre wholly, and these for damage only (their damage comes from items).
     static readonly string[] ItemDamagePrefixes =
-        ["AnimateGuardian", "AnimateWeapon", "VaalAnimateWeapon", "BlinkArrow", "MirrorArrow"];
+        ["AnimateGuardian", "AnimateWeapon", "VaalAnimateWeapon", "TriggeredAnimateWeapon", "BlinkArrow", "MirrorArrow"];
 
     static bool IsRaiseSpectre(string? effect) =>
-        effect is not null && effect.StartsWith("RaiseSpectre", StringComparison.Ordinal);
+        effect is "RaiseSpectre" or "RaiseSpectreAltX" or "RaiseSpectreAltY";
 
     static bool IsItemDamageMinion(string effect) =>
         ItemDamagePrefixes.Any(prefix => effect.StartsWith(prefix, StringComparison.Ordinal));
-
-    readonly CancellationTokenSource _cts = new();
-    readonly CancellationToken _unloadToken;
-    int _disposed;
-
-    public MinionsRebuffedMod() => _unloadToken = _cts.Token;
-
-    public void Dispose()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _cts.Cancel();
-        _cts.Dispose();
-    }
 
     public void Load(IModContext mod)
     {
         string id = mod.Manifest.Id;
         _c = mod.Settings<Choices>();
-        _log = mod.Log;
+        _stopping = mod.Lifetime.Stopping;
         if (!_c.Enabled) { mod.Log("off"); return; }
         Subscribe(id);
-        // The game's client will not aim Raise Spectre at some corpses (unique monsters, bosses): this raises one anyway.
-        GameEvents.Command(id, "spectre", "/spectre [name] (raise the nearest corpse, or the nearest one with that name, as a spectre)", RaiseCommand);
+        // The client cannot target some unique monsters and bosses with Raise Spectre.
+        GameEvents.Command(id, "spectre", "/spectre [name] (target the nearest eligible corpse within 80 units matching part of a name)", RaiseCommand);
         mod.Log($"spectre level {(S.OldLevel ? "as before 3.19" : "as now")}{(S.ExtraLevels != 0 ? $" {S.ExtraLevels:+#;-#} levels" : "")}; "
             + $"minions {(M.OldScaling ? $"+{M.MoreDamage}% more damage, +{M.MoreLife}% more life" : "as now")}; "
             + $"Minion Damage Support {(G.OldMinionDamage ? "as before 3.15" : "as now")}; any corpse as a spectre: {(S.AnyCorpse ? "yes" : "no")}; minion kills count as yours: {(K.MinionKillsAreYours ? "yes" : "no")}");
@@ -71,89 +46,68 @@ public sealed class MinionsRebuffedMod : IMod, IDisposable
     {
         GameEvents.GemLevelStats.Add(id, GemStats);
         GameEvents.CorpseRaisable.Add(id, Raisable);
-        // /spectre raises one corpse: its cast does not repeat (Spell Echo), which would raise the next corpse too.
         GameEvents.SpellRepeatCount.Add(id, CommandRepeats);
-        GameEvents.OwnedKillCountsAsYours.Add(id, (_, _) => K.MinionKillsAreYours);
+        GameEvents.OwnedKillCountsAsYours.Add(id, (_, _) => !_stopping.IsCancellationRequested && K.MinionKillsAreYours);
     }
 
     // ---- /spectre ----
 
     async Task RaiseCommand(Player player, string[] args)
     {
-        if (player.Closed || player.LeavingArea) return;
-        var who = Program.PlayerOf(player);
-        if (player.PlayerLife == 0) { await who.Tell("You cannot raise a spectre while dead."); return; }
-        if (!S.AnyCorpse) { await who.Tell("Minions Rebuffed: \"Any monster can be a spectre\" is off."); return; }
+        if (_stopping.IsCancellationRequested || player.Closed || player.LeavingArea) return;
+        var reply = player.Commands!.Reply;
+        if (player.PlayerLife == 0) { await reply("You cannot raise a spectre while dead."); return; }
+        if (!S.AnyCorpse) { await reply("Minions Rebuffed: \"Any monster can be a spectre\" is off."); return; }
+        if (Game.InTown(player)) { await reply("You cannot raise a spectre in town."); return; }
         var skills = Game.SkillsFor(player);
-        var gem = Game.GemSkillEffects(player).FirstOrDefault(g => IsRaiseSpectre(skills.EffectId(g.Effect)));
-        if (gem.Name is null) { await who.Tell("You have no Raise Spectre gem socketed."); return; }
+        var gem = Game.GemSkillEffects(player).FirstOrDefault(g => IsRaiseSpectre(skills.EffectId(g.Effect))
+            && Game.GemSkillInstanceDisabled(player, g.Effect, g.Id) is null
+            && !Game.IsTotemSkill(player, g.Id) && Game.PlacedKind(Game.SupportedSkill(player, g.Id)) == (false, false));
+        if (gem.Name is null) { await reply("You need a usable, self-cast Raise Spectre gem."); return; }
         string want = string.Join(' ', args).Trim();
         double now = Game.AreaTime(player);
         var here = player.Walk.Position(now);
         var corpse = player.Area.Monsters
-            .Where(e => e.Value is { Hostile: true, Dead: true, CorpseConsumed: false } m
-                && !m.Ailments.Shattered
-                && m.Variety is { Supported: true } v
-                && Raisable(player, m, "Spectre") == true
-                && (want.Length == 0 || v.Name.Contains(want, StringComparison.OrdinalIgnoreCase)))
+            .Where(e => e.Value is { Hostile: true, Dead: true, CorpseConsumed: false, Variety: { } v } m
+                && !m.Ailments.Shattered && v.Name.Contains(want, StringComparison.OrdinalIgnoreCase))
             .Select(e => (Id: e.Key, Monster: e.Value, Distance: Game.Dist(e.Value.Walk.Position(now), here)))
             .Where(c => c.Distance <= 80)
-            .OrderBy(c => c.Distance).FirstOrDefault();
+            .OrderBy(c => c.Distance)
+            .FirstOrDefault(c => Raisable(player, c.Monster, "Spectre") == true
+                && GameEvents.RunCorpseRaisable(player, c.Monster, "Spectre") == true);
         if (corpse.Monster is null)
         {
-            await who.Tell(want.Length == 0 ? "No corpse near you." : $"No corpse called \"{want}\" near you.");
+            await reply(want.Length == 0 ? "No eligible corpse near you." : $"No eligible corpse matching \"{want}\" near you.");
             return;
         }
-        // The cast this command sends does not repeat for a moment (CommandRepeats), whatever supports the gem.
-        if (S.CommandIgnoresSpellEcho)
-        {
-            var quiet = _quiet.GetOrCreateValue(player);
-            lock (quiet)
-            {
-                quiet.Skill = gem.Id;
-                quiet.Until = Environment.TickCount64 + 1500;
-            }
-        }
-        // The client's own cast on that corpse (C→S 0x24 with the Raise Spectre skill), in the area's frame after this command.
+        // Chat commands already run in the area's input frame. Dispatch before yielding to avoid
+        // holding a target and gem slot across frames. The game rechecks the corpse at cast release.
         var bytes = new LoginWriter().U16(InstanceTransfer.UseSkillOnObjectId).U32(corpse.Id).U16(gem.Id).U16(0xffff).U16(0x0408).ToArray();
-        var token = _unloadToken;
-        if (token.IsCancellationRequested) return;
-        _ = Task.Run(async () =>
+        if (_stopping.IsCancellationRequested || player.Closed || player.LeavingArea || player.PlayerLife == 0) return;
+        var previous = _commandCast.Value;
+        try
         {
-            try
-            {
-                await Task.Delay(50, token).ConfigureAwait(false);
-                if (token.IsCancellationRequested || player.Closed || player.LeavingArea || player.PlayerLife == 0) return;
-                await player.Frames.Run(async () =>
-                {
-                    if (token.IsCancellationRequested || player.Closed || player.LeavingArea || player.PlayerLife == 0) return;
-                    await Game.OnClientMessages([(InstanceTransfer.UseSkillOnObjectId, bytes)], [], player);
-                }).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { _log($"/spectre dispatch failed: {ex.Message}"); }
-        }, token);
-        await who.Tell($"Raising {corpse.Monster.Variety!.Name} as a spectre.");
-    }
-
-    sealed class QuietWindow { public ushort Skill; public long Until; }
-    readonly ConditionalWeakTable<Player, QuietWindow> _quiet = new();
-
-    int? CommandRepeats(Player player, ushort skill, string effect, int repeats)
-    {
-        if (repeats == 0 || !S.CommandIgnoresSpellEcho) return null;
-        if (!_quiet.TryGetValue(player, out var q)) return null;
-        lock (q)
-        {
-            if (Environment.TickCount64 > q.Until) { q.Until = 0; return null; }
-            return q.Skill == skill ? 0 : null;
+            if (S.CommandIgnoresSpellEcho) _commandCast.Value = (new(player), gem.Id);
+            await Game.OnClientMessages([(InstanceTransfer.UseSkillOnObjectId, bytes)], [], player);
         }
+        finally { _commandCast.Value = previous; }
+        if (!_stopping.IsCancellationRequested && !player.Closed && !player.LeavingArea && player.PlayerLife > 0)
+            await reply($"Requested Raise Spectre on {corpse.Monster.Variety!.Name}.");
     }
+
+    // The game's asynchronous cast inherits this context. A manual cast on the same slot does not.
+    readonly AsyncLocal<(WeakReference<Player> Owner, ushort Skill)?> _commandCast = new();
+
+    int? CommandRepeats(Player player, ushort skill, string effect, int repeats) =>
+        repeats > 0 && !_stopping.IsCancellationRequested && IsRaiseSpectre(effect)
+            && _commandCast.Value is { } cast && cast.Skill == skill
+            && cast.Owner.TryGetTarget(out var owner) && ReferenceEquals(player, owner) ? 0 : null;
 
     // ---- gem stats ----
 
     void GemStats(string effect, int level, Dictionary<uint, int> stats)
     {
+        if (_stopping.IsCancellationRequested) return;
         if (IsRaiseSpectre(effect))
         {
             if (stats.TryGetValue(Stat.RaisedSpectreLevel, out int spectre))
@@ -165,18 +119,14 @@ public sealed class MinionsRebuffedMod : IMod, IDisposable
             More(stats, Stat.ActiveSkillMinionLifePlusPctFinal, S.MoreLife);
             return;
         }
-        if (effect == "SupportMinionDamage" && G.OldMinionDamage)
+        if (effect is "SupportMinionDamage" or "SupportAwakenedMinionDamage")
         {
-            uint more = Stat.Of("support_minion_damage_+%_final");
-            if (more != 0 && stats.ContainsKey(more)) stats[more] = 25 + (int)Math.Round((Math.Max(1, level) - 1) * 24 / 19.0);
-        }
-        if (effect.StartsWith("SupportMinionDamage", StringComparison.Ordinal) || effect.StartsWith("SupportAwakenedMinionDamage", StringComparison.Ordinal))
-        {
-            uint penalty = Stat.Of("support_minion_damage_minion_life_+%_final");
-            if (G.NoLifePenalty && penalty != 0) stats.Remove(penalty);
+            if (effect == "SupportMinionDamage" && G.OldMinionDamage && stats.ContainsKey(Stat.SupportMinionDamagePlusPctFinal))
+                stats[Stat.SupportMinionDamagePlusPctFinal] = 25 + (int)Math.Round((Math.Max(1, level) - 1) * 24 / 19.0);
+            if (G.NoLifePenalty) stats.Remove(Stat.SupportMinionDamageMinionLifePlusPctFinal);
             return;
         }
-        if (!M.OldScaling || IsRaiseSpectre(effect) || !CreatesMinions(effect)) return;
+        if (!M.OldScaling || !CreatesMinions(effect)) return;
         if (!IsItemDamageMinion(effect)) More(stats, Stat.ActiveSkillMinionDamagePlusPctFinal, M.MoreDamage);
         More(stats, Stat.ActiveSkillMinionLifePlusPctFinal, M.MoreLife);
     }
@@ -204,18 +154,20 @@ public sealed class MinionsRebuffedMod : IMod, IDisposable
 
     bool? Raisable(Player player, SpawnedMonster corpse, string family)
     {
-        if (!S.AnyCorpse || family != "Spectre" || corpse.Variety is not { Supported: true } variety) return null;
+        if (_stopping.IsCancellationRequested || !S.AnyCorpse || family != "Spectre"
+            || corpse.Variety is not { Supported: true } variety) return null;
         if (corpse.Rarity == MonsterRarity.Unique)
         {
             if (!S.Uniques) return null;
-            if (!S.Bosses && IsBoss(variety.Id)) return null;
+            if (!S.Bosses && (IsBoss(variety.Id) || AtlasKeystoneMechanics.IsMapBoss(player, corpse))) return null;
         }
         return true;
     }
 
-    // The endgame's pinnacle and map bosses, by their monster paths.
+    // Encounter paths supplement the game's map-specific check outside the boss's original map.
     static bool IsBoss(string id) =>
         id.Contains("/AtlasBosses/", StringComparison.Ordinal) || id.Contains("/AtlasExiles/", StringComparison.Ordinal)
+        || id.Contains("/MavenBoss/", StringComparison.Ordinal) || id.Contains("/AtlasMemory/", StringComparison.Ordinal)
         || id.Contains("/Maven/", StringComparison.Ordinal) || id.Contains("/UberMaven", StringComparison.Ordinal)
         || id.Contains("/AtlasInvaders/", StringComparison.Ordinal) || id.Contains("/Cleansing/", StringComparison.Ordinal)
         || id.Contains("/Searing/", StringComparison.Ordinal) || id.Contains("/Labyrinth/", StringComparison.Ordinal) && id.Contains("Boss", StringComparison.Ordinal)

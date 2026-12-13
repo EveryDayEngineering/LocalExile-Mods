@@ -1,14 +1,15 @@
 {
   "id": "minionsrebuffed",
   "name": "Minions Rebuffed",
-  "description": "Restores pre-3.19 Spectre levels and Minion damage/life scaling, pre-3.15 Minion Damage Support, lets minion kills count as yours, and lets you raise any monster corpse (including uniques and bosses) with /spectre.",
+  "description": "Boosts minion stats and Raise Spectre levels, restores Minion Damage Support bonuses, grants on-kill effects for owned kills and adds /spectre for normally restricted corpses.",
   "author": "marshmellion",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "compatibleClientVersions": [
-    "0.7.2-beta"
+    "0.7.3-beta"
   ],
-  "kind": "feature",
+  "kind": "script",
   "depends": [
     "Game"
-  ]
+  ],
+  "leagues": "all"
 }

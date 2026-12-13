@@ -10,13 +10,13 @@
     "spectres": {
       "type": "group",
       "label": "Spectres",
-      "description": "Applies immediately (already-summoned spectres keep their stats until re-summoned).",
+      "description": "Changes apply on reload. The game refreshes existing spectres when it recalculates their stats.",
       "settings": {
         "oldLevel": {
           "type": "bool",
           "default": true,
           "label": "Spectre level as before 3.19",
-          "description": "Gem level 20 makes level 76 spectres (now 70), gem level 25 makes 83 (now 78).",
+          "description": "Approximate the old level curve. Gem level 20 raises level 76 spectres and gem level 25 raises level 83 spectres.",
           "applies": "now"
         },
         "extraLevels": {
@@ -25,7 +25,7 @@
           "min": -20,
           "max": 30,
           "label": "Extra spectre levels",
-          "description": "Added to the spectre level after that.",
+          "description": "Added after choosing the level curve and before applying the level cap.",
           "applies": "now"
         },
         "maxLevel": {
@@ -59,28 +59,28 @@
           "type": "bool",
           "default": true,
           "label": "Any monster can be a spectre",
-          "description": "Every corpse can be raised, including monsters GGG made un-raisable.",
+          "description": "Allow supported corpses that normally cannot be raised. Turning this off disables /spectre and restores normal targeting rules.",
           "applies": "now"
         },
         "uniques": {
           "type": "bool",
           "default": true,
           "label": "Unique monsters too",
-          "description": "Unique monsters and bosses can be raised. A few bosses may not act right as spectres.",
+          "description": "Include unique monsters when unrestricted raising is enabled. Turning this off also excludes unique bosses.",
           "applies": "now"
         },
         "bosses": {
           "type": "bool",
           "default": true,
           "label": "Map and pinnacle bosses too",
-          "description": "Off: unique monsters can be raised, but not map, Atlas or pinnacle bosses.",
+          "description": "Include unique map, Atlas and pinnacle bosses when unique monsters are enabled. Some bosses may behave differently as spectres.",
           "applies": "now"
         },
         "commandIgnoresSpellEcho": {
           "type": "bool",
           "default": true,
-          "label": "/spectre raises one spectre",
-          "description": "The /spectre command's cast does not repeat with Spell Echo (which would raise a second corpse). Your own Raise Spectre casts are unchanged.",
+          "label": "Suppress Spell Echo for /spectre",
+          "description": "Suppress Spell Echo for /spectre only. Manual Raise Spectre casts keep their normal repeats.",
           "applies": "now"
         }
       }
@@ -88,13 +88,13 @@
     "minions": {
       "type": "group",
       "label": "Other minions",
-      "description": "Applies immediately (already-summoned minions keep their stats until re-summoned).",
+      "description": "Changes apply on reload. The game refreshes existing minions when it recalculates their stats.",
       "settings": {
         "oldScaling": {
           "type": "bool",
           "default": true,
           "label": "Minion damage and life as before 3.19",
-          "description": "3.19 cut the damage and life of minions (not spectres) by about 20% at gem level 20. This gives it back.",
+          "description": "Apply the damage and life multipliers below to other minions at every gem level.",
           "applies": "now"
         },
         "moreDamage": {
@@ -126,7 +126,7 @@
           "type": "bool",
           "default": true,
           "label": "Minion Damage Support as before 3.15",
-          "description": "25% to 49% more damage at gem levels 1 to 20 (now 25% to 39%).",
+          "description": "Scale regular Minion Damage Support from 25% to 49% more damage at gem levels 1 to 20. Awakened damage is unchanged.",
           "applies": "now"
         },
         "noLifePenalty": {
