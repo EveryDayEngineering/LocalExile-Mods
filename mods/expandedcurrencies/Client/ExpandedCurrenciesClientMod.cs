@@ -6,7 +6,7 @@ using LocalExile.Client.Sdk.Engine;
 namespace LocalExile.Mods.ExpandedCurrencies.Client;
 
 /// <summary>
-/// LECE native client half of <c>expandedcurrencies</c> targeting <c>LocalExile.Client.Sdk</c> (<c>&gt;=1.2.3 &lt;2.0.0</c>).
+/// LECE native client half of <c>expandedcurrencies</c> targeting <c>LocalExile.Client.Sdk</c> (<c>&gt;=1.6.0 &lt;2.0.0</c>).
 /// Mounts an <c>Expanded</c> button in the Currency Stash tab and renders a fast, zero-hover-overhead pop-out panel
 /// with real <c>.dds</c> orb icons, search/category/held filters, pixel-exact hit-testing, and push-driven sync over
 /// LECE <c>HostRuleset</c> (<c>0xA0</c>).
@@ -43,6 +43,9 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     static readonly string[] Categories =
         ["All", "Mod Orbs", "Ducats", "Special", "Reports", "Runes", "Omens", "Tattoos"];
 
+    static readonly string[] CategoryLabelsZh =
+        ["全部", "模组通货", "达卡币", "特殊通货", "侦察报告", "符文", "预兆", "纹身"];
+
     sealed record DisplaySlot(
         string Id,
         string Name,
@@ -51,10 +54,38 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         string Icon,
         string Description,
         int MaxStack,
-        long Count);
+        long Count,
+        string RawName,
+        string RawDescription);
+
+    // Built and used on the game thread. LECE owns the tables and indexes BaseItemTypes by Id.
+    IDatTable? _baseTypes;
+    IDatTable? _currencyItems;
+    Dictionary<ulong, string> _descriptions = [];
+    bool _isZh;
+    bool _currencyTabVisible;
+    bool _refreshLocalization;
+
+    string L(string en, string zh) => _isZh ? zh : en;
+
+    string CategoryDisplay(int index) => _isZh ? CategoryLabelsZh[index] : Categories[index];
+
+    string CategoryDisplayByName(string category)
+    {
+        if (_isZh)
+        {
+            if (category.Equals("Stored", StringComparison.OrdinalIgnoreCase)) return "已存";
+            for (int i = 0; i < Categories.Length; i++)
+            {
+                if (string.Equals(Categories[i], category, StringComparison.OrdinalIgnoreCase))
+                    return CategoryLabelsZh[i];
+            }
+        }
+        return category;
+    }
 
     IClientContext? _ctx;
-    bool _unloading;
+    volatile bool _unloading;
     bool _areaTransition;
     bool _dirty = true;
     bool _renderDirty = true;
@@ -139,11 +170,11 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _unloading = false;
         IGameServices game = context.Game;
 
-        _btnUiTemplate = BuildButtonTemplate("Expanded", BtnW, BtnH);
+        RefreshLocalization();
 
         context.TrackDisposable(game.Input.Keybinds.Register(
             "expandedcurrencies.toggle",
-            "Expanded Currencies: toggle panel",
+            L("Expanded Currencies: toggle panel", "扩展通货：切换面板"),
             KeyChord.None,
             TogglePanel,
             allowWhenTextInputFocused: false,
@@ -199,6 +230,10 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _btnParentHandle = 0;
         ReplaceReg(ref _btnFileReg, null);
         _ctx = null;
+        _baseTypes = _currencyItems = null;
+        _descriptions = [];
+        _filteredScratch.Clear();
+        _isZh = _currencyTabVisible = _refreshLocalization = false;
     }
 
     static void ReplaceReg(ref IDisposable? slot, IDisposable? next)
@@ -228,7 +263,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     {
         _areaTransition = true;
         _showPanel = false;
-        _stashOpen = false;
+        _stashOpen = _currencyTabVisible = false;
         _searchFocused = false;
         _dirty = true;
     }
@@ -243,7 +278,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     void OnDisconnected(string? _)
     {
         _showPanel = false;
-        _stashOpen = false;
+        _stashOpen = _currencyTabVisible = false;
         ClosePanel();
         lock (_dataLock)
         {
@@ -278,7 +313,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
     void OnCatalogChunk(ExpandedCatalogChunk chunk)
     {
-        if (_unloading || chunk.TotalChunks <= 0) return;
+        if (_unloading || chunk.TotalChunks <= 0 || (uint)chunk.ChunkIndex >= (uint)chunk.TotalChunks) return;
 
         bool assembled = false;
         lock (_dataLock)
@@ -292,13 +327,14 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
             if (_pendingChunks.Count >= chunk.TotalChunks)
             {
-                var merged = new List<ExpandedSlotMeta>(chunk.TotalChunks * 30);
+                var merged = new List<ExpandedSlotMeta>();
                 var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < chunk.TotalChunks; i++)
                 {
                     if (!_pendingChunks.TryGetValue(i, out var part)) continue;
                     foreach (var s in part)
                     {
+                        if (s is null || string.IsNullOrWhiteSpace(s.Id)) continue;
                         merged.Add(s);
                         ids.Add(s.Id);
                     }
@@ -350,7 +386,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     void OnToastNotice(ExpandedToastNotice toast)
     {
         if (_unloading || _ctx is null || string.IsNullOrWhiteSpace(toast.Message)) return;
-        ToastSeverity sev = toast.Severity.ToLowerInvariant() switch
+        ToastSeverity sev = toast.Severity?.ToLowerInvariant() switch
         {
             "warning" => ToastSeverity.Warning,
             "error" => ToastSeverity.Error,
@@ -385,7 +421,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         _sinceApply += dt;
         _sinceHeartbeat += dt;
-        bool needWork = _dirty || _renderDirty || _areaTransition || _settle > 0 || _uiFailed || _rectSettleTicks > 0;
+        bool needWork = _dirty || (_showPanel && _renderDirty) || _areaTransition || _settle > 0 || _uiFailed || _rectSettleTicks > 0;
         if (!needWork)
         {
             if (_sinceHeartbeat < 1.5) return;
@@ -408,6 +444,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _uiFailed = false;
         _btnWindow = null;
         _btnFace = null;
+        ReplaceReg(ref _btnFileReg, null);
         _btnParentHandle = 0;
         _btnSetX = _btnSetY = float.NaN;
         ForgetPanelRefs();
@@ -547,10 +584,19 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         bool currencyTab = stashPanelOpen && activeTab?.Type == StashTabType.Currency;
         _stashOpen = stashPanelOpen;
+        // Retry unavailable tables on open or manual sync, never on every frame.
+        bool openingPanel = _showPanel && stashPanelOpen && _panelWindow is not { IsOpen: true };
+        if (openingPanel || _refreshLocalization || (currencyTab && !_currencyTabVisible))
+        {
+            _refreshLocalization = false;
+            RefreshLocalization();
+        }
+        _currencyTabVisible = currencyTab;
 
         int storedKinds;
         lock (_dataLock) storedKinds = _storedKinds;
-        string btnLabel = storedKinds > 0 ? $"Expanded ({storedKinds})" : "Expanded";
+        string btnBase = L("Expanded", "扩展通货");
+        string btnLabel = storedKinds > 0 ? $"{btnBase} ({storedKinds})" : btnBase;
         SyncCurrencyTabButton(currencyTab, stashPanel, stashRect, btnLabel);
 
         if (!stashPanelOpen)
@@ -653,7 +699,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
                 _btnFace.Clicked += TogglePanel;
                 _btnParentHandle = stashPanel.NativeHandle;
                 _btnSetX = _btnSetY = float.NaN;
-                _btnText = "Expanded";
+                _btnText = L("Expanded", "扩展通货");
             }
             catch (Exception e)
             {
@@ -801,14 +847,57 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         return mx >= r.X && my >= r.Y && mx < r.X + r.Width && my < r.Y + r.Height;
     }
 
+    // LECE labels have fixed bounds and no glyph metrics. Keep full text for filtering,
+    // and budget roughly two Latin characters for each wide glyph in the visible label.
+    static int FittingLength(ReadOnlySpan<char> text, int columns)
+    {
+        int offset = 0;
+        while (offset < text.Length)
+        {
+            columns -= text[offset] >= '\u2e80' ? 2 : 1;
+            if (columns < 0) break;
+            offset += StringInfo.GetNextTextElementLength(text[offset..]);
+        }
+        return offset;
+    }
+
+    static string FitLine(string text, int columns) =>
+        FittingLength(text, columns) == text.Length ? text : text[..FittingLength(text, columns - 2)] + "…";
+
+    static string FitDescription(string text)
+    {
+        const int columns = 64;
+        int split = FittingLength(text, columns);
+        if (split == text.Length) return text;
+        int space = text.LastIndexOf(' ', split);
+        if (space > split / 2) split = space;
+        return text[..split] + "\n" + FitLine(text[split..].TrimStart(), columns);
+    }
+
+    string SearchDisplay()
+    {
+        if (!_searchFocused && _searchPending.Length == 0)
+            return L("Click or Ctrl+F to search...", "点击或按 Ctrl+F 搜索...");
+
+        string text = _searchPending + (_searchFocused ? "|" : "");
+        int columns = _isZh ? 30 : 26;
+        if (FittingLength(text, columns) == text.Length) return text;
+        var starts = StringInfo.ParseCombiningCharacters(text);
+        int start = text.Length;
+        columns -= 2;
+        for (int i = starts.Length - 1; i >= 0; i--)
+        {
+            columns -= text[starts[i]] >= '\u2e80' ? 2 : 1;
+            if (columns < 0) break;
+            start = starts[i];
+        }
+        return "…" + text[start..];
+    }
+
     void UpdateSearchDisplay()
     {
         if (_searchLabel is null) return;
-        string text = _searchFocused
-            ? $"{_searchPending}|"
-            : string.IsNullOrEmpty(_searchPending)
-                ? "Click or Ctrl+F to search..."
-                : _searchPending;
+        string text = SearchDisplay();
         if (_searchLabel.Text != text)
             _searchLabel.Text = text;
     }
@@ -935,7 +1024,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             if (ctrl)
                 _searchPending = "";
             else if (_searchPending.Length > 0)
-                _searchPending = _searchPending[..^1];
+                _searchPending = _searchPending[..StringInfo.ParseCombiningCharacters(_searchPending)[^1]];
             ScheduleSearchUpdate();
             return;
         }
@@ -957,11 +1046,12 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
                     if (!string.IsNullOrEmpty(clip))
                     {
                         var sb = new StringBuilder(_searchPending, 64);
-                        for (int i = 0; i < clip.Length && sb.Length < 64; i++)
+                        foreach (var rune in clip.EnumerateRunes())
                         {
-                            char c = clip[i];
-                            if (c is >= ' ' and <= '~')
-                                sb.Append(c);
+                            if (sb.Length + rune.Utf16SequenceLength > 64) break;
+                            if (Rune.IsWhiteSpace(rune)) sb.Append(' ');
+                            else if (!Rune.IsControl(rune) && rune != Rune.ReplacementChar)
+                                sb.Append(rune.ToString());
                         }
                         _searchPending = sb.ToString();
                         ScheduleSearchUpdate();
@@ -1108,7 +1198,10 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         if (slot.Count <= 0)
         {
-            SetInfo($"{slot.Name}  (0 stored)", "None stored yet — right-click this slot (or Shift+RMB in inventory) to deposit.");
+            SetInfo(
+                L($"{slot.Name}  (0 stored)", $"{slot.Name} (未持有)"),
+                L("None stored yet — right-click this slot (or Shift+RMB in inventory) to deposit.",
+                  "暂无库存 —— 右键点击此槽位（或在背包中 Shift+右键）即可存入。"));
             return;
         }
 
@@ -1125,15 +1218,23 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
     void ShowSlotInfo(DisplaySlot slot)
     {
-        string title = $"{slot.Name}  —  {slot.Count:N0} stored  ({slot.Category})";
+        string suffix = L($"  —  {slot.Count:N0} stored", $" - 库存 {slot.Count:N0}");
+        int columns = _isZh ? 62 : 54;
+        string title = FitLine(slot.Name, columns - suffix.Length - (_isZh ? 2 : 0)) + suffix;
+        string category = $" ({CategoryDisplayByName(slot.Category)})";
+        if (FittingLength(title + category, columns) == title.Length + category.Length)
+            title += category;
         string desc = !string.IsNullOrWhiteSpace(slot.Description)
             ? slot.Description
-            : "Right-click to deposit from inventory, or left-click to withdraw into inventory.";
+            : L("Right-click to deposit from inventory, or left-click to withdraw into inventory.",
+                "右键可从背包存入，左键可取出到背包。");
         SetInfo(title, desc);
     }
 
     void SetInfo(string title, string desc)
     {
+        title = FitLine(CleanText(title) ?? "", _isZh ? 62 : 54);
+        desc = FitDescription(CleanText(desc) ?? "");
         if (_infoTitle is not null && _infoTitle.Text != title) _infoTitle.Text = title;
         if (_infoDesc is not null && _infoDesc.Text != desc) _infoDesc.Text = desc;
     }
@@ -1151,14 +1252,133 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         return count.ToString(CultureInfo.InvariantCulture);
     }
 
-    static bool MatchesSearch(DisplaySlot s, string[] terms)
+    static bool UseChineseUi(string? language, IDatTable? items)
     {
+        // Community patches can replace the English tables. Han characters alone also
+        // occur in Japanese and in custom items, so probe specific stock translations.
+        string locale = (language ?? "").Trim().Replace('_', '-').ToLowerInvariant();
+        if (locale == "zh" || locale.StartsWith("zh-", StringComparison.Ordinal)
+            || locale is "chinese" or "simplified chinese" or "traditional chinese"
+                or "chinesesimplified" or "chinesetraditional" or "simplifiedchinese" or "traditionalchinese"
+                or "chinese (simplified)" or "chinese (traditional)" or "中文" or "简体中文" or "繁體中文")
+            return true;
+        if (locale is not ("" or "english" or "en") && !locale.StartsWith("en-", StringComparison.Ordinal))
+            return false;
+
+        if (items is null) return false;
+
+        string? Probe(string id)
+        {
+            try { return items.FindById("Metadata/Items/Currency/" + id)?.GetString("Name")?.Trim(); }
+            catch (Exception) { return null; }
+        }
+
+        return Probe("CurrencyRerollRare")
+                is "混沌石" or "混沌宝珠" or "混沌寶珠"
+            || Probe("CurrencyIdentification")
+                is "知识卷轴" or "知識卷軸" or "智慧卷軸" or "智慧卷轴";
+    }
+
+    void RefreshLocalization()
+    {
+        if (_unloading || _ctx is not { } ctx) return;
+        IDatTable? items = null;
+        IDatTable? currencies = null;
+        bool zh = false;
+        Dictionary<ulong, string> descriptions = [];
+        try
+        {
+            var tables = ctx.Game.DatTables;
+            string? language = tables.ActiveLanguage;
+            zh = UseChineseUi(language, null);
+            items = tables.GetTable("BaseItemTypes", language);
+            if (items is not null)
+            {
+                zh = UseChineseUi(string.IsNullOrWhiteSpace(language) ? items.Language : language, items);
+                currencies = tables.GetTable("CurrencyItems", language);
+                if (currencies is not null)
+                    descriptions = ReferenceEquals(currencies, _currencyItems)
+                        ? _descriptions : ReadDescriptions(currencies);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Keep names available even if CurrencyItems failed. Retry on the next open.
+            currencies = null;
+            descriptions = [];
+            ctx.Logger.Warn($"expandedcurrencies: client localization unavailable: {ex.Message}");
+        }
+
+        if (_unloading || _ctx != ctx) return;
+        _baseTypes = items;
+        _currencyItems = currencies;
+        _descriptions = descriptions;
+        if (_isZh != zh && _panelWindow is not null)
+            ClosePanel(); // Static labels and control widths belong to the previous language.
+        _isZh = zh;
+        _btnUiTemplate = BuildButtonTemplate(L("Expanded", "扩展通货"), BtnW, BtnH);
+        _renderDirty = true;
+    }
+
+    static Dictionary<ulong, string> ReadDescriptions(IDatTable currencies)
+    {
+        Dictionary<ulong, string> descriptions = [];
+        foreach (var row in currencies.Rows)
+        {
+            try
+            {
+                if (row?.GetForeignRow("BaseItemTypesKey") is not ulong index) continue;
+                string? text = CleanText(row.GetString("Description"));
+                if (text is not null) descriptions[index] = text;
+            }
+            catch (Exception) { /* A bad row only loses its own translation. */ }
+        }
+        return descriptions;
+    }
+
+    static string? CleanText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        string text = value.ReplaceLineEndings(" ").Replace('\0', ' ').Trim();
+        return text.Length == 0 ? null : text;
+    }
+
+    DisplaySlot MakeDisplaySlot(ExpandedSlotMeta s, long count)
+    {
+        string rawName = string.IsNullOrWhiteSpace(s.Name) ? s.Id : s.Name;
+        string rawDesc = s.Desc ?? "";
+        string name = rawName, desc = rawDesc;
+        // A registered mod may override a stock base type with its own name and effect.
+        if (string.Equals(s.Mod, "vanilla", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(s.Mod, "saved", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (_baseTypes?.FindById(s.Id) is { } row)
+                {
+                    if (_descriptions.TryGetValue((ulong)row.RowIndex, out string? localized))
+                        desc = localized;
+                    name = CleanText(row.GetString("Name")) ?? rawName;
+                }
+            }
+            catch (Exception) { /* Fall back to the synced fields for this item. */ }
+        }
+        return new DisplaySlot(s.Id, name, s.Cat ?? "", s.Mod ?? "", s.Icon ?? "", desc,
+            s.MaxStack, count, rawName, rawDesc);
+    }
+
+    bool MatchesSearch(DisplaySlot s, string[] terms)
+    {
+        string catLabel = CategoryDisplayByName(s.Category);
         for (int i = 0; i < terms.Length; i++)
         {
             string t = terms[i];
             if (!s.Name.Contains(t, StringComparison.OrdinalIgnoreCase)
-                && !s.Category.Contains(t, StringComparison.OrdinalIgnoreCase)
                 && !s.Description.Contains(t, StringComparison.OrdinalIgnoreCase)
+                && !catLabel.Contains(t, StringComparison.OrdinalIgnoreCase)
+                && !s.RawName.Contains(t, StringComparison.OrdinalIgnoreCase)
+                && !s.RawDescription.Contains(t, StringComparison.OrdinalIgnoreCase)
+                && !s.Category.Contains(t, StringComparison.OrdinalIgnoreCase)
                 && !s.Mod.Contains(t, StringComparison.OrdinalIgnoreCase))
                 return false;
         }
@@ -1196,17 +1416,56 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         return path;
     }
 
+    string SummaryText(int totalKinds, int storedKinds, long totalUnits)
+    {
+        string summary = L($"{storedKinds} / {totalKinds} kinds ({totalUnits:N0} total)",
+            $"已存 {storedKinds} / {totalKinds} 种（共 {totalUnits:N0} 个）");
+        int columns = _isZh ? 40 : 32;
+        if (FittingLength(summary, columns) == summary.Length) return summary;
+        string compact = $"{storedKinds}/{totalKinds} ({totalUnits})";
+        return compact.Length <= columns ? compact : $"{storedKinds}/{totalKinds}";
+    }
+
     string BuildPanelShellUi(int totalKinds, int storedKinds, long totalUnits, int totalPages, int filteredCount)
     {
         var sb = new StringBuilder(8192);
-        string sumText = EscapeUiString($"{storedKinds} / {totalKinds} kinds ({totalUnits:N0} total)");
-        string pageText = EscapeUiString($"Page {_page + 1} of {totalPages} ({filteredCount})");
-        string heldText = _heldOnly ? "Held: On" : "Held: Off";
-        string searchText = EscapeUiString(_searchFocused
-            ? $"{_searchPending}|"
-            : string.IsNullOrEmpty(_searchPending)
-                ? "Click or Ctrl+F to search..."
-                : _searchPending);
+        string sumText = EscapeUiString(SummaryText(totalKinds, storedKinds, totalUnits));
+        string pageText = EscapeUiString(L(
+            $"Page {_page + 1} of {totalPages} ({filteredCount})",
+            $"第 {_page + 1} / {totalPages} 页（共 {filteredCount} 项）"));
+        string heldText = L(
+            _heldOnly ? "Held: On" : "Held: Off",
+            _heldOnly ? "仅看持有：开" : "仅看持有：关");
+        string searchText = EscapeUiString(SearchDisplay());
+
+        int titleW = _isZh ? 290 : 390;
+        string titleFont = _isZh ? "Fonts.NormalSC" : "Fonts.LargeSC";
+        int sumX = _isZh ? 294 : 394;
+        int sumW = _isZh ? 438 : 338;
+        string sumFont = _isZh ? "Fonts.Small" : "Fonts.SmallNormal";
+        int searchLabelW = _isZh ? 76 : 114;
+        string searchLabelFont = _isZh ? "Fonts.SmallNormal" : "Fonts.NormalSC";
+        int searchBoxX = _isZh ? 80 : 118;
+        int searchBoxW = _isZh ? 402 : 382;
+        int searchTextW = _isZh ? 382 : 362;
+        string searchTextFont = _isZh ? "Fonts.SmallNormal" : "Fonts.Normal";
+        int clearX = _isZh ? 492 : 510;
+        int clearW = _isZh ? 100 : 120;
+        int heldX = _isZh ? 602 : 640;
+        int heldW = _isZh ? 178 : 140;
+        string infoTitleFont = _isZh ? "Fonts.SmallNormal" : "Fonts.Normal";
+        int infoDescY = _isZh ? 38 : 36;
+        int prevW = _isZh ? 104 : 130;
+        int pageX = _isZh ? 108 : 136;
+        int pageW = _isZh ? 300 : 216;
+        string pageFont = _isZh ? "Fonts.Small" : "Fonts.Normal";
+        int nextX = _isZh ? 412 : 358;
+        int nextW = _isZh ? 104 : 130;
+        int depX = _isZh ? 532 : 508;
+        int depW = _isZh ? 148 : 160;
+        int refX = _isZh ? 690 : 678;
+        int refW = _isZh ? 90 : 102;
+        string hintFont = _isZh ? "Fonts.Small" : "Fonts.SmallNormal";
 
         sb.Append("// Expanded Currencies static panel shell\r\n");
         sb.Append("<DEFINITIONS>\r\n\r\n");
@@ -1231,8 +1490,8 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         // Title bar
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_title_bar;\r\n\t\t\tsize = 780, 42;\r\n");
-        sb.Append("\t\t\tbegin Label\r\n\t\t\t\tid = title_label;\r\n\t\t\t\tlocation = 0, 0;\r\n\t\t\t\tsize = 390, 42;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\tfont = Fonts.LargeSC;\r\n\t\t\t\tforeground_colour = rgb( 236, 202, 142 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"Expanded Currencies\";\r\n\t\t\tend\r\n");
-        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = summary_label;\r\n\t\t\t\tlocation = 394, 0;\r\n\t\t\t\tsize = 338, 42;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleRight;\r\n\t\t\t\tfont = Fonts.SmallNormal;\r\n\t\t\t\tforeground_colour = rgb( 196, 212, 224 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{sumText}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = title_label;\r\n\t\t\t\tlocation = 0, 0;\r\n\t\t\t\tsize = {titleW}, 42;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\tfont = {titleFont};\r\n\t\t\t\tforeground_colour = rgb( 236, 202, 142 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{EscapeUiString(L("Expanded Currencies", "扩展通货仓库"))}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = summary_label;\r\n\t\t\t\tlocation = {sumX}, 0;\r\n\t\t\t\tsize = {sumW}, 42;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleRight;\r\n\t\t\t\tfont = {sumFont};\r\n\t\t\t\tforeground_colour = rgb( 196, 212, 224 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{sumText}\";\r\n\t\t\tend\r\n");
         sb.Append("\t\t\tbegin BasicButton\r\n\t\t\t\tid = close_button;\r\n\t\t\t\tlocation = 740, 1;\r\n\t\t\t\tsize = 40, 40;\r\n\t\t\t\tmouse_enabled = true;\r\n\t\t\t\tbackground = \"Art/2DArt/UIImages/Common/ButtonCloseNormal\", stretch;\r\n\t\t\tend\r\n");
         sb.Append("\t\tend\r\n");
 
@@ -1242,12 +1501,12 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         // Search bar (managed keybind-proof input box backed by IInputService.OnKey)
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_search_bar;\r\n\t\t\tsize = 780, 42;\r\n");
-        sb.Append("\t\t\tbegin Label\r\n\t\t\t\tid = search_label;\r\n\t\t\t\tlocation = 0, 0;\r\n\t\t\t\tsize = 114, 40;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\tfont = Fonts.NormalSC;\r\n\t\t\t\tforeground_colour = rgb( 227, 194, 146 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"Search:\";\r\n\t\t\tend\r\n");
-        sb.Append("\t\t\tbegin Frame\r\n\t\t\t\tid = search_box;\r\n\t\t\t\tlocation = 118, 2;\r\n\t\t\t\tsize = 382, 38;\r\n\t\t\t\tbackground_colour = argb( 235, 8, 9, 13 );\r\n\t\t\t\tpixel_border_colour = rgb( 148, 118, 78 );\r\n");
-        sb.Append($"\t\t\t\tbegin Label\r\n\t\t\t\t\tid = search_text;\r\n\t\t\t\t\tlocation = 10, 0;\r\n\t\t\t\t\tsize = 362, 38;\r\n\t\t\t\t\tauto_size = false;\r\n\t\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\t\tfont = Fonts.Normal;\r\n\t\t\t\t\tforeground_colour = rgb( 245, 245, 245 );\r\n\t\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\t\ttext = \"{searchText}\";\r\n\t\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = search_label;\r\n\t\t\t\tlocation = 0, 0;\r\n\t\t\t\tsize = {searchLabelW}, 40;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\tfont = {searchLabelFont};\r\n\t\t\t\tforeground_colour = rgb( 227, 194, 146 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{EscapeUiString(L("Search:", "搜索："))}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Frame\r\n\t\t\t\tid = search_box;\r\n\t\t\t\tlocation = {searchBoxX}, 2;\r\n\t\t\t\tsize = {searchBoxW}, 38;\r\n\t\t\t\tbackground_colour = argb( 235, 8, 9, 13 );\r\n\t\t\t\tpixel_border_colour = rgb( 148, 118, 78 );\r\n");
+        sb.Append($"\t\t\t\tbegin Label\r\n\t\t\t\t\tid = search_text;\r\n\t\t\t\t\tlocation = 10, 0;\r\n\t\t\t\t\tsize = {searchTextW}, 38;\r\n\t\t\t\t\tauto_size = false;\r\n\t\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\t\tfont = {searchTextFont};\r\n\t\t\t\t\tforeground_colour = rgb( 245, 245, 245 );\r\n\t\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\t\ttext = \"{searchText}\";\r\n\t\t\t\tend\r\n");
         sb.Append("\t\t\tend\r\n");
-        sb.Append("\t\t\tbegin Button\r\n\t\t\t\tid = clear_button;\r\n\t\t\t\tlocation = 510, 1;\r\n\t\t\t\tsize = 120, 40;\r\n\t\t\t\ttext = \"Clear\";\r\n\t\t\tend\r\n");
-        sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = held_button;\r\n\t\t\t\tlocation = 640, 1;\r\n\t\t\t\tsize = 140, 40;\r\n\t\t\t\ttext = \"{heldText}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = clear_button;\r\n\t\t\t\tlocation = {clearX}, 1;\r\n\t\t\t\tsize = {clearW}, 40;\r\n\t\t\t\ttext = \"{EscapeUiString(L("Clear", "清空"))}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = held_button;\r\n\t\t\t\tlocation = {heldX}, 1;\r\n\t\t\t\tsize = {heldW}, 40;\r\n\t\t\t\ttext = \"{heldText}\";\r\n\t\t\tend\r\n");
         sb.Append("\t\tend\r\n");
 
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_sp_3;\r\n\t\t\tsize = 10, 8;\r\n\t\tend\r\n");
@@ -1256,7 +1515,8 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_cat_row1;\r\n\t\t\tsize = 780, 38;\r\n");
         for (int i = 0; i < 4; i++)
         {
-            string lbl = i == _categoryIndex ? $"[{Categories[i]}]" : Categories[i];
+            string cat = CategoryDisplay(i);
+            string lbl = i == _categoryIndex ? $"[{cat}]" : cat;
             sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = cat_{i};\r\n\t\t\t\tlocation = {i * 198}, 0;\r\n\t\t\t\tsize = 186, 38;\r\n\t\t\t\ttext = \"{lbl}\";\r\n\t\t\tend\r\n");
         }
         sb.Append("\t\tend\r\n");
@@ -1267,7 +1527,8 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_cat_row2;\r\n\t\t\tsize = 780, 38;\r\n");
         for (int i = 4; i < 8; i++)
         {
-            string lbl = i == _categoryIndex ? $"[{Categories[i]}]" : Categories[i];
+            string cat = CategoryDisplay(i);
+            string lbl = i == _categoryIndex ? $"[{cat}]" : cat;
             sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = cat_{i};\r\n\t\t\t\tlocation = {(i - 4) * 198}, 0;\r\n\t\t\t\tsize = 186, 38;\r\n\t\t\t\ttext = \"{lbl}\";\r\n\t\t\tend\r\n");
         }
         sb.Append("\t\tend\r\n");
@@ -1281,27 +1542,27 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         // Info box (108px high)
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_info_box;\r\n\t\t\tsize = 780, 108;\r\n\t\t\tbackground_colour = argb( 228, 14, 16, 23 );\r\n\t\t\tpixel_border_colour = rgb( 92, 74, 52 );\r\n");
-        sb.Append("\t\t\tbegin Label\r\n\t\t\t\tid = info_title;\r\n\t\t\t\tlocation = 12, 6;\r\n\t\t\t\tsize = 756, 28;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\tfont = Fonts.Normal;\r\n\t\t\t\tforeground_colour = rgb( 242, 212, 142 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"Hover any currency slot to inspect\";\r\n\t\t\tend\r\n");
-        sb.Append("\t\t\tbegin Label\r\n\t\t\t\tid = info_desc;\r\n\t\t\t\tlocation = 12, 36;\r\n\t\t\t\tsize = 756, 66;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = TopLeft;\r\n\t\t\t\tfont = Fonts.SmallNormal;\r\n\t\t\t\tforeground_colour = rgb( 192, 208, 224 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"Right-click a slot to deposit from inventory, or Shift+RMB any registered orb in inventory.\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = info_title;\r\n\t\t\t\tlocation = 12, 6;\r\n\t\t\t\tsize = 756, 28;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleLeft;\r\n\t\t\t\tfont = {infoTitleFont};\r\n\t\t\t\tforeground_colour = rgb( 242, 212, 142 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{EscapeUiString(L("Hover any currency slot to inspect", "将鼠标悬停在任意通货槽位上查看详情"))}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = info_desc;\r\n\t\t\t\tlocation = 12, {infoDescY};\r\n\t\t\t\tsize = 756, 66;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = TopLeft;\r\n\t\t\t\tfont = Fonts.SmallNormal;\r\n\t\t\t\tforeground_colour = rgb( 192, 208, 224 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{EscapeUiString(L("Right-click a slot or Shift+RMB an orb in your inventory.", "右键槽位或在背包中按 Shift+右键存入通货。"))}\";\r\n\t\t\tend\r\n");
         sb.Append("\t\tend\r\n");
 
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_sp_7;\r\n\t\t\tsize = 10, 8;\r\n\t\tend\r\n");
 
         // Footer buttons
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_footer;\r\n\t\t\tsize = 780, 42;\r\n");
-        sb.Append("\t\t\tbegin Button\r\n\t\t\t\tid = prev_button;\r\n\t\t\t\tlocation = 0, 1;\r\n\t\t\t\tsize = 130, 40;\r\n\t\t\t\ttext = \"Prev\";\r\n\t\t\tend\r\n");
-        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = page_label;\r\n\t\t\t\tlocation = 136, 1;\r\n\t\t\t\tsize = 216, 40;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleCentre;\r\n\t\t\t\tfont = Fonts.Normal;\r\n\t\t\t\tforeground_colour = rgb( 212, 198, 168 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{pageText}\";\r\n\t\t\tend\r\n");
-        sb.Append("\t\t\tbegin Button\r\n\t\t\t\tid = next_button;\r\n\t\t\t\tlocation = 358, 1;\r\n\t\t\t\tsize = 130, 40;\r\n\t\t\t\ttext = \"Next\";\r\n\t\t\tend\r\n");
-        sb.Append("\t\t\tbegin Button\r\n\t\t\t\tid = deposit_button;\r\n\t\t\t\tlocation = 508, 1;\r\n\t\t\t\tsize = 160, 40;\r\n\t\t\t\ttext = \"Deposit All\";\r\n\t\t\tend\r\n");
-        sb.Append("\t\t\tbegin Button\r\n\t\t\t\tid = refresh_button;\r\n\t\t\t\tlocation = 678, 1;\r\n\t\t\t\tsize = 102, 40;\r\n\t\t\t\ttext = \"Sync\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = prev_button;\r\n\t\t\t\tlocation = 0, 1;\r\n\t\t\t\tsize = {prevW}, 40;\r\n\t\t\t\ttext = \"{EscapeUiString(L("Prev", "上一页"))}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = page_label;\r\n\t\t\t\tlocation = {pageX}, 1;\r\n\t\t\t\tsize = {pageW}, 40;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleCentre;\r\n\t\t\t\tfont = {pageFont};\r\n\t\t\t\tforeground_colour = rgb( 212, 198, 168 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{pageText}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = next_button;\r\n\t\t\t\tlocation = {nextX}, 1;\r\n\t\t\t\tsize = {nextW}, 40;\r\n\t\t\t\ttext = \"{EscapeUiString(L("Next", "下一页"))}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = deposit_button;\r\n\t\t\t\tlocation = {depX}, 1;\r\n\t\t\t\tsize = {depW}, 40;\r\n\t\t\t\ttext = \"{EscapeUiString(L("Deposit All", "全部存入"))}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Button\r\n\t\t\t\tid = refresh_button;\r\n\t\t\t\tlocation = {refX}, 1;\r\n\t\t\t\tsize = {refW}, 40;\r\n\t\t\t\ttext = \"{EscapeUiString(L("Sync", "刷新"))}\";\r\n\t\t\tend\r\n");
         sb.Append("\t\tend\r\n");
 
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_sp_8;\r\n\t\t\tsize = 10, 6;\r\n\t\tend\r\n");
 
         // Controls hint bar cleanly below footer (generous 34px spacing between lines)
         sb.Append("\t\tbegin Frame\r\n\t\t\tid = ec_controls_bar;\r\n\t\t\tsize = 780, 74;\r\n");
-        sb.Append("\t\t\tbegin Label\r\n\t\t\t\tid = info_hint_1;\r\n\t\t\t\tlocation = 0, 4;\r\n\t\t\t\tsize = 780, 30;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleCentre;\r\n\t\t\t\tfont = Fonts.SmallNormal;\r\n\t\t\t\tforeground_colour = rgb( 150, 208, 162 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"LMB: Take 1   |   Shift+LMB: Take 10   |   Ctrl+LMB: Take 20\";\r\n\t\t\tend\r\n");
-        sb.Append("\t\t\tbegin Label\r\n\t\t\t\tid = info_hint_2;\r\n\t\t\t\tlocation = 0, 38;\r\n\t\t\t\tsize = 780, 30;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleCentre;\r\n\t\t\t\tfont = Fonts.SmallNormal;\r\n\t\t\t\tforeground_colour = rgb( 150, 208, 162 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"RMB: Deposit Stack   |   Shift+RMB: Deposit All (Slot / Inv)\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = info_hint_1;\r\n\t\t\t\tlocation = 0, 4;\r\n\t\t\t\tsize = 780, 30;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleCentre;\r\n\t\t\t\tfont = {hintFont};\r\n\t\t\t\tforeground_colour = rgb( 150, 208, 162 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{EscapeUiString(L("LMB: Take 1   |   Shift+LMB: Take 10   |   Ctrl+LMB: Take 20", "左键: 取出1个 | Shift+左键: 取出10个 | Ctrl+左键: 取出20个"))}\";\r\n\t\t\tend\r\n");
+        sb.Append($"\t\t\tbegin Label\r\n\t\t\t\tid = info_hint_2;\r\n\t\t\t\tlocation = 0, 38;\r\n\t\t\t\tsize = 780, 30;\r\n\t\t\t\tauto_size = false;\r\n\t\t\t\ttext_align = MiddleCentre;\r\n\t\t\t\tfont = {hintFont};\r\n\t\t\t\tforeground_colour = rgb( 150, 208, 162 );\r\n\t\t\t\toutline_colour = rgb( 0, 0, 0 );\r\n\t\t\t\ttext = \"{EscapeUiString(L("RMB: Deposit Stack   |   Shift+RMB: Deposit All (Slot / Inv)", "右键: 存入一组 | Shift+右键: 全部存入（槽位/背包）"))}\";\r\n\t\t\tend\r\n");
         sb.Append("\t\tend\r\n");
 
         sb.Append("\t\tend\r\n");
@@ -1353,14 +1614,15 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             {
                 var s = _catalogSlots[i];
                 long c = _countsById.GetValueOrDefault(s.Id);
-                all.Add(new DisplaySlot(s.Id, s.Name, s.Cat, s.Mod, s.Icon, s.Desc, s.MaxStack, c));
+                all.Add(MakeDisplaySlot(s, c));
             }
             for (int i = 0; i < _extraSlots.Count; i++)
             {
                 var s = _extraSlots[i];
+                if (s is null || string.IsNullOrWhiteSpace(s.Id)) continue;
                 long c = _countsById.GetValueOrDefault(s.Id);
                 if (c > 0)
-                    all.Add(new DisplaySlot(s.Id, s.Name, s.Cat, s.Mod, s.Icon, s.Desc, s.MaxStack, c));
+                    all.Add(MakeDisplaySlot(s, c));
             }
             storedKinds = _storedKinds;
             totalUnits = _totalUnits;
@@ -1419,24 +1681,29 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         // Update static shell labels & filter button states in place (zero flicker, preserves search focus).
         if (_summaryLabel is not null)
         {
-            string sum = $"{storedKinds} / {all.Count} kinds ({totalUnits:N0} total)";
+            string sum = SummaryText(all.Count, storedKinds, totalUnits);
             if (_summaryLabel.Text != sum) _summaryLabel.Text = sum;
         }
         if (_pageLabel is not null)
         {
-            string pt = $"Page {_page + 1} of {totalPages} ({_filteredScratch.Count})";
+            string pt = L(
+                $"Page {_page + 1} of {totalPages} ({_filteredScratch.Count})",
+                $"第 {_page + 1} / {totalPages} 页（共 {_filteredScratch.Count} 项）");
             if (_pageLabel.Text != pt) _pageLabel.Text = pt;
         }
         if (_heldBtn is not null)
         {
-            string ht = _heldOnly ? "Held: On" : "Held: Off";
+            string ht = L(
+                _heldOnly ? "Held: On" : "Held: Off",
+                _heldOnly ? "仅看持有：开" : "仅看持有：关");
             if (_heldBtn.Text != ht) _heldBtn.Text = ht;
         }
         for (int i = 0; i < Categories.Length; i++)
         {
             if (_catBtns[i] is { } cb)
             {
-                string lbl = i == _categoryIndex ? $"[{Categories[i]}]" : Categories[i];
+                string cat = CategoryDisplay(i);
+                string lbl = i == _categoryIndex ? $"[{cat}]" : cat;
                 if (cb.Text != lbl) cb.Text = lbl;
             }
         }
@@ -1533,7 +1800,11 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             depBtn.Clicked += () => SendAction(new ExpandedActionRequest("deposit"));
 
         if (w.Find<IButton>("refresh_button") is { } refBtn)
-            refBtn.Clicked += () => RequestSync(forceCatalog: true);
+            refBtn.Clicked += () =>
+            {
+                _refreshLocalization = _dirty = true;
+                RequestSync(forceCatalog: true);
+            };
 
         if (w.Find<IButton>("prev_button") is { } prevBtn)
             prevBtn.Clicked += () =>
