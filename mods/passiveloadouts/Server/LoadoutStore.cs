@@ -1,4 +1,5 @@
 using System.Text;
+using LocalExile.Mods.PassiveLoadouts;
 using System.Text.Json;
 
 /// <summary>A jewel saved in a passive tree socket (<c>PassiveJewels1</c> cell 0..56) as raw <see cref="CharacterSaves.SavedItem"/> JSON.</summary>
@@ -30,74 +31,67 @@ sealed class Loadout
     public int Count => Passives.Count + AscendancyNodes.Count + DescendancyNodes.Count + ClusterPassives.Count;
 }
 
-/// <summary>A character's loadouts, kept in its save's module data (one JSON value, written with the passives it changes).
+/// <summary>A character's loadouts, stored in the file selected by its save.
 /// Read and written with <see cref="JsonDocument"/> and <see cref="Utf8JsonWriter"/>: no serializer caches this mod's
 /// types, so an unloaded version leaves nothing behind.</summary>
 sealed class LoadoutStore
 {
-    public const string Key = "passiveloadouts";
+    public const string Key = PassiveLoadoutsProtocol.ModId;
+    public string? Reference;
 
     /// <summary>The loadout the character's own tree is: its stored copy is refreshed from the tree when it is left.</summary>
     public int Active;
     public List<Loadout> Trees = [];
 
-    public static LoadoutStore? Parse(string? json)
+    public static LoadoutStore Parse(string json)
     {
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        try
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        var root = doc.RootElement;
+        var store = new LoadoutStore { Active = root.GetProperty("active").GetInt32() };
+        var trees = root.GetProperty("trees");
+        if (trees.GetArrayLength() != PassiveLoadoutsProtocol.Count || (uint)store.Active >= PassiveLoadoutsProtocol.Count)
+            throw new InvalidDataException("Invalid loadout slots.");
+        foreach (var t in trees.EnumerateArray())
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            var store = new LoadoutStore { Active = root.TryGetProperty("active", out var a) ? a.GetInt32() : 0 };
-            if (root.TryGetProperty("trees", out var trees))
-                foreach (var t in trees.EnumerateArray())
-                {
-                    var tree = new Loadout
-                    {
-                        Name = t.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
-                        Passives = Nodes(t, "passives"),
-                        Ascendancy = t.TryGetProperty("ascendancy", out var asc) ? asc.GetString() ?? "" : "",
-                        AscendancyNodes = Nodes(t, "ascendancyNodes"),
-                        DescendancyRow = t.TryGetProperty("descendancyRow", out var row) ? row.GetByte() : (byte)0,
-                        DescendancyNodes = Nodes(t, "descendancyNodes"),
-                        ClusterPassives = Nodes(t, "clusterPassives"),
-                    };
-                    if (t.TryGetProperty("masteries", out var m))
-                        foreach (var p in m.EnumerateObject())
-                            if (ushort.TryParse(p.Name, out ushort node)) tree.Masteries[node] = p.Value.GetUInt16();
-                    if (t.TryGetProperty("jewels", out var jewels))
-                        foreach (var j in jewels.EnumerateArray())
-                            if (j.TryGetProperty("slot", out var slot) && j.TryGetProperty("item", out var item))
-                                tree.Jewels.Add(new SavedJewel(slot.GetByte(), item.GetRawText()));
-                    if (t.TryGetProperty("gear", out var gear))
-                        foreach (var g in gear.EnumerateArray())
-                            if (g.TryGetProperty("row", out var gr) && g.TryGetProperty("x", out var gx)
-                                && g.TryGetProperty("y", out var gy) && g.TryGetProperty("item", out var gi))
-                                tree.Gear.Add(new SavedGear(gr.GetByte(), gx.GetByte(), gy.GetByte(), gi.GetRawText()));
-                    if (t.TryGetProperty("skillBar", out var sb))
-                        foreach (var p in sb.EnumerateObject())
-                            if (int.TryParse(p.Name, out int slot)) tree.SkillBar[slot] = p.Value.GetString() ?? "";
-                    if (t.TryGetProperty("attackInPlaceSlots", out var aip) && aip.ValueKind == JsonValueKind.Number)
-                        tree.AttackInPlaceSlots = aip.GetUInt16();
-                    if (t.TryGetProperty("skillBarMask52", out var m52) && m52.ValueKind == JsonValueKind.Number)
-                        tree.SkillBarMask52 = m52.GetUInt16();
-                    if (t.TryGetProperty("skillBarMeta", out var meta))
-                        foreach (var p in meta.EnumerateObject())
-                            if (p.Value.GetString() is { } mv) tree.SkillBarMeta[p.Name] = mv;
-                    store.Trees.Add(tree);
-                }
-            if (store.Trees.Count == 0) return null;
-            store.Active = Math.Clamp(store.Active, 0, store.Trees.Count - 1);
-            return store;
+            var tree = new Loadout
+            {
+                Name = t.GetProperty("name").GetString() ?? "",
+                Passives = Nodes(t, "passives"),
+                Ascendancy = t.GetProperty("ascendancy").GetString() ?? "",
+                AscendancyNodes = Nodes(t, "ascendancyNodes"),
+                DescendancyRow = t.GetProperty("descendancyRow").GetByte(),
+                DescendancyNodes = Nodes(t, "descendancyNodes"),
+                ClusterPassives = Nodes(t, "clusterPassives"),
+            };
+            if (!PassiveLoadoutsProtocol.ValidName(tree.Name)
+                || store.Trees.Any(other => other.Name.Equals(tree.Name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Invalid loadout name.");
+            foreach (var p in t.GetProperty("masteries").EnumerateObject())
+                tree.Masteries.Add(ushort.Parse(p.Name), p.Value.GetUInt16());
+            foreach (var j in t.GetProperty("jewels").EnumerateArray())
+                tree.Jewels.Add(new(j.GetProperty("slot").GetByte(), j.GetProperty("item").GetRawText()));
+            foreach (var g in t.GetProperty("gear").EnumerateArray())
+                tree.Gear.Add(new(g.GetProperty("row").GetByte(), g.GetProperty("x").GetByte(),
+                    g.GetProperty("y").GetByte(), g.GetProperty("item").GetRawText()));
+            if (t.TryGetProperty("skillBar", out var sb))
+                foreach (var p in sb.EnumerateObject())
+                    tree.SkillBar.Add(int.Parse(p.Name), p.Value.GetString() ?? "");
+            if (t.TryGetProperty("attackInPlaceSlots", out var aip)) tree.AttackInPlaceSlots = aip.GetUInt16();
+            if (t.TryGetProperty("skillBarMask52", out var m52)) tree.SkillBarMask52 = m52.GetUInt16();
+            if (t.TryGetProperty("skillBarMeta", out var meta))
+                foreach (var p in meta.EnumerateObject())
+                    tree.SkillBarMeta.Add(p.Name, p.Value.GetString() ?? "");
+            store.Trees.Add(tree);
         }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
-        {
-            return null;
-        }
+        return store;
     }
 
-    static List<ushort> Nodes(JsonElement tree, string name) =>
-        tree.TryGetProperty(name, out var list) ? [.. list.EnumerateArray().Select(e => e.GetUInt16())] : [];
+    static List<ushort> Nodes(JsonElement tree, string name)
+    {
+        var nodes = tree.GetProperty(name).EnumerateArray().Select(e => e.GetUInt16()).ToList();
+        if (nodes.Distinct().Count() != nodes.Count) throw new InvalidDataException("Duplicate passive.");
+        return nodes;
+    }
 
     public string ToJson()
     {

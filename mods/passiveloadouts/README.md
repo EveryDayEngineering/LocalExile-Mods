@@ -1,61 +1,56 @@
 # Passive Loadouts
 
-Keep several named passive skill trees per character and switch between them, the way the Atlas keeps its trees.
-
-The active loadout is the character's own passive tree: allocate, refund and respec it as always, and its nodes give
-the character's stats. Switching to another loadout stores the current tree in its loadout, then puts the chosen one's
-nodes in its place. The new tree is checked as an allocation is (the character's passive points, a connected path
-from the class start, ascendancy points) and saved with the loadouts in one write. Then the stats are rebuilt and the
-client's passive tree is redrawn. Switching is free and works anywhere.
-
-The client has no passive tree selector of its own (its tree selector belongs to the Atlas). With the optional LECE
-client half installed, loadout tabs appear in the passive skill tree header; without it (or for renaming and removing
-loadouts), the `/tree` chat command does the same.
-
-## Passive tree & inventory tabs (LECE)
-
-When the LECE client half (`passiveloadouts.Client.dll`) is loaded:
-
-- Opening the **passive skill tree** shows 3 fixed loadout buttons (`Tree 1`, `Tree 2`, `Tree 3`) centred across the
-  bottom of the tree header, with the active loadout marked in brackets (`[ Tree 1 ]`).
-  - Click another loadout's tab to switch to it immediately; the server saves, swaps your gear and tree, and updates the tabs.
-  - Click the active loadout's tab to rename it inline (type the new name and press Enter or click `Save`).
-- Opening the **inventory** shows the 3 loadout buttons stacked vertically between the helmet and offhand slots (above
-  the amulet) so you can switch gear and passive tree loadouts directly from the inventory screen.
+Each character has three named loadouts. Tree 1 starts with your current build. Trees 2 and 3 start with empty
+equipment slots and no allocated nodes. Switching is free. You still pay the normal costs when you refund nodes
+on the active tree. A switch never awards passive or refund points. Restoring an allocated tree consumes an unused
+one-time free reset, as allocating a passive would.
 
 ## Commands
 
-| Command | Does |
+| Command | Effect |
 |---|---|
-| `/tree` (or `/tree list`) | lists the 3 loadouts, their passive/jewel/gear counts and which is active |
-| `/tree <n\|name>` | switches to loadout `n` (1–3) or the one with that name |
-| `/tree rename [<n\|name>] <name>` | renames a loadout (without the first argument, the active one) |
+| `/tree` or `/tree list` | Show the active loadout and passive, jewel and gear counts for all three. |
+| `/tree <number or name>` | Switch by number (1–3) or case-insensitive name. |
+| `/tree rename <new name>` | Rename the active loadout. |
+| `/tree rename <number or name> <new name>` | Rename a specific loadout, for example `/tree rename 2 Bossing`. |
 
-A loadout's name is up to 32 characters long. It cannot be only a number, because numbers pick loadouts by position.
-Each character has 3 loadouts (`Tree 1`, `Tree 2`, `Tree 3`), with `Tree 1` starting as its current tree.
+Names must be unique and contain at least one letter. Use up to 32 letters, digits, spaces, hyphens or underscores.
+The first word cannot be `list` or `rename`. Use the slot number to disambiguate a name that starts with another
+loadout's name.
 
-## What a loadout holds
+## Optional LECE client
 
-- The allocated passives and their mastery effects.
-- Socketed passive tree jewels (including cluster jewels) and their cluster passives, plus all equipped gear (armour,
-  weapons including weapon swap, jewellery, and flasks, with their socketed gems). Each loadout keeps its own items so
-  you can switch without unequipping anything; unused loadouts start with empty gear slots.
-- Skill bar bindings, so each loadout keeps your skills in their assigned hotbar slots when switching back and forth.
-- The ascendancy class and its allocated ascendancy passives. New loadouts start with your character's current
-  ascendancy; if you change ascendancy in the Labyrinth on one loadout, your other loadouts keep theirs. Switching
-  between loadouts with different ascendancies reloads the current area in place so the client updates your ascendancy
-  tree. Earned Labyrinth ascendancy points stay on the character.
-- The second ascendancy layer's passives (a Wildwood or Bloodline choice), under the same rule.
+The passive tree header and inventory show three buttons. Brackets mark the active loadout. Click another button
+to switch. To rename a loadout, click the active button in the passive tree header, then press Enter or click Save.
+The commands work without LECE. There are no settings.
 
-These are the character's and stay the same in every loadout: the level and passive points, refund points, Wildwood
-charms, and tattoos. A loadout that no longer fits the character (fewer points, say) is refused with the reason, and the
-active tree stays as it was.
+## What switches
+
+- Ordinary passives, mastery effects, passive tree jewels and supported cluster allocations.
+- Equipped items, including both weapon sets, flasks and socketed gems. Each loadout keeps its own items.
+- Skill bar bindings and slot options for both weapon sets.
+- The main ascendancy class and its nodes. A slot saved before your first ascendancy uses your current class.
+  Switching between different classes reloads the current area in place. Labyrinth awards stay on the character.
+- Second ascendancy nodes. If their Wildwood or Bloodline choice has changed, switch back to that choice first.
+
+Level, point awards, refund points, tattoos, Wildwood charms and the second ascendancy choice stay on the character.
+Remove charms first if their sockets would become unavailable. A loadout must fit the current point budgets,
+class and socket graph. Unsupported cluster layouts and disconnected allocations block switching.
+
+Switch while alive with an empty cursor and no open trade or vendor offers. Remove unidentified, reserved, stolen, locked or
+transformed items first. If a switch is refused, your active build stays in place.
 
 ## Saves
 
-A character's loadouts are saved in its character save, under the module data key `passiveloadouts`. They are written
-in the same transaction as the passives a switch changes. Removing the mod leaves the character's current tree as it is.
+Back up `data/mods/passiveloadouts/` together with your character database. Each character ID has a separate
+folder scoped to its account and league. Names never become paths. The two alternating files contain the inactive
+loadouts and all three names. The character save holds the committed slot and checksum under `passiveloadouts`.
+A missing, corrupt or incompatible save blocks changes. Restore a matching backup instead of swapping files
+manually. Earlier development builds that kept the entire loadout in the character save are unsupported.
 
-## LocalExile versions
+Disabling the mod leaves the active build equipped. Switch back and move items out of inactive loadouts before
+removing the mod if you need those items without it.
 
-Built and tested against LocalExile `main` after v0.7.3-beta. It needs no change in LocalExile.
+## Compatibility
+
+Targets LocalExile `0.7.4-beta`. The server uses APIs added after `0.7.3-beta`.

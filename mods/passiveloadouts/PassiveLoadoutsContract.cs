@@ -5,7 +5,14 @@ namespace LocalExile.Mods.PassiveLoadouts;
 public static class PassiveLoadoutsProtocol
 {
     public const string ModId = "passiveloadouts";
-    public const string ChannelName = "passiveloadouts";
+    public const string ChannelName = ModId;
+    public const int Count = 3;
+    public const int MaxNameLength = 32;
+
+    public static bool ValidName(string name) =>
+        name.Length is > 0 and <= MaxNameLength && name == name.Trim()
+        && name.Any(char.IsLetter) && name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')
+        && name.Split(' ')[0].ToLowerInvariant() is not ("list" or "rename");
 }
 
 /// <summary>Client to server: send me the loadouts (the passive tree window opened).</summary>
@@ -13,12 +20,6 @@ public sealed record LoadoutsRequest;
 
 /// <summary>Client to server: switch to loadout <see cref="Index"/> (0-based).</summary>
 public sealed record LoadoutSwitch(int Index);
-
-/// <summary>Client to server: add a loadout, a copy of the active tree or an empty one, named by the server.</summary>
-public sealed record LoadoutAdd(bool Copy);
-
-/// <summary>Client to server: remove inactive loadout <see cref="Index"/> (0-based).</summary>
-public sealed record LoadoutRemove(int Index);
 
 /// <summary>Client to server: rename loadout <see cref="Index"/> (0-based) to <see cref="Name"/>.</summary>
 public sealed record LoadoutRename(int Index, string Name);

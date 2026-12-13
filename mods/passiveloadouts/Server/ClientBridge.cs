@@ -22,7 +22,12 @@ sealed class ClientBridge
     const string Channel = PassiveLoadoutsProtocol.ChannelName;
     const string GatewayBusDomainKey = "LocalExile.NativeMods.GatewayBus.v1";
 
-    sealed class Seen;
+    static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    sealed class Seen
+    {
+        public long LastRequest = -1000;
+        public long LastChange = -1000;
+    }
     readonly ConditionalWeakTable<Player, Seen> _clients = new();
     long _sequence;
 
@@ -33,6 +38,7 @@ sealed class ClientBridge
     /// answered (when no other bridge answers it) and left to the others.</summary>
     public async Task<(string Type, JsonElement Payload)?> Read(Player player, byte[] message)
     {
+        if (message.Length > 16 * 1024 || InstanceRulesets.ActionLength(message) != message.Length) return null;
         byte row;
         byte[] payload;
         try { (row, payload) = InstanceRulesets.ReadAction(message); }
@@ -45,13 +51,37 @@ sealed class ClientBridge
             return null;
         }
         if (channel != Channel) return null;
-        _clients.GetOrCreateValue(player);
+        if (type is not (nameof(LoadoutsRequest) or nameof(LoadoutSwitch) or nameof(LoadoutRename))
+            || json.Length > 1024) return null;
         try
         {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
-            return (type, doc.RootElement.Clone());
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 2, AllowDuplicateProperties = false });
+            var root = doc.RootElement;
+            int expected = type == nameof(LoadoutsRequest) ? 0 : type == nameof(LoadoutSwitch) ? 1 : 2;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != expected) return null;
+            if (type != nameof(LoadoutsRequest) && (!root.TryGetProperty("index", out var i)
+                || i.ValueKind != JsonValueKind.Number || !i.TryGetInt32(out int index)
+                || (uint)index >= PassiveLoadoutsProtocol.Count)) return null;
+            if (type == nameof(LoadoutRename) && (!root.TryGetProperty("name", out var n)
+                || n.ValueKind != JsonValueKind.String || n.GetString() is not { Length: <= 128 })) return null;
+            var seen = _clients.GetOrCreateValue(player);
+            long now = Environment.TickCount64;
+            lock (seen)
+            {
+                if (type == nameof(LoadoutsRequest))
+                {
+                    if (now - seen.LastRequest < 100) return null;
+                    seen.LastRequest = now;
+                }
+                else
+                {
+                    if (now - seen.LastChange < 100) return null;
+                    seen.LastChange = now;
+                }
+            }
+            return (type, root.Clone());
         }
-        catch (JsonException) { return (type, default); }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
     }
 
     public Task SendState(Player player, int active, IEnumerable<string> names, string? message)
@@ -127,17 +157,19 @@ sealed class ClientBridge
     static bool TryDecode(ReadOnlySpan<byte> frame, out string channel, out string type, out string json)
     {
         channel = type = json = "";
-        if (frame.Length < 22 || BinaryPrimitives.ReadUInt32BigEndian(frame) != EnvelopeMagic) return false;
+        if (frame.Length < 22 || BinaryPrimitives.ReadUInt32BigEndian(frame) != EnvelopeMagic
+            || BinaryPrimitives.ReadUInt16BigEndian(frame[4..]) != ProtocolVersion) return false;
         int o = 6;
         int cl = BinaryPrimitives.ReadUInt16BigEndian(frame[o..]); o += 2;
-        if (o + cl + 2 > frame.Length) return false;
+        if (cl is 0 or > 128 || o + cl + 2 > frame.Length) return false;
         channel = Encoding.UTF8.GetString(frame.Slice(o, cl)); o += cl;
         int tl = BinaryPrimitives.ReadUInt16BigEndian(frame[o..]); o += 2;
-        if (o + tl + 4 > frame.Length) return false;
+        if (tl is 0 or > 128 || o + tl + 4 > frame.Length) return false;
         type = Encoding.UTF8.GetString(frame.Slice(o, tl)); o += tl;
         long pl = BinaryPrimitives.ReadUInt32BigEndian(frame[o..]); o += 4;
-        if (o + pl + 8 > frame.Length) return false;
-        json = Encoding.UTF8.GetString(frame.Slice(o, (int)pl));
+        if (o + pl + 8 != frame.Length || channel is not (Channel or SystemChannel)) return false;
+        try { json = StrictUtf8.GetString(frame.Slice(o, (int)pl)); }
+        catch (DecoderFallbackException) { return false; }
         return true;
     }
 }

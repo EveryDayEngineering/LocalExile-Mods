@@ -5,14 +5,14 @@ namespace LocalExile.Mods.PassiveLoadouts.Client;
 
 /// <summary>
 /// LECE client half of <c>passiveloadouts</c>: a tab per loadout across the top of the passive skill tree window
-/// (<see cref="ScreenSlot.PassiveTreeHeader"/>), the active one in brackets, and a "+" that adds a copy of the active tree.
+/// (<see cref="ScreenSlot.PassiveTreeHeader"/>), the active one in brackets, and an inline rename control.
 /// A click asks the server (the mod's channel); the server switches, saves, redraws the tree and answers with the
 /// loadouts again. Without this half the server's /tree command does the same.
 /// </summary>
 public sealed class PassiveLoadoutsClientMod : IClientMod
 {
-    const int MaxTabs = 3;
-    const int MaxNameLength = 32;
+    const int MaxTabs = PassiveLoadoutsProtocol.Count;
+    const int MaxNameLength = PassiveLoadoutsProtocol.MaxNameLength;
     const float Spacing = 6f;
     const int RenameBoxWidth = 240;
     // SetPosition places each tab's centre relative to PassiveTitleBar's centre (1600-high virtual space; the title
@@ -34,6 +34,7 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
     int? _renaming;
     IDisposable? _renameOverlay;
     ITextBox? _renameBox;
+    Action<string>? _onSubmitted;
     long _renameSeq;
     bool _unloading;
 
@@ -55,6 +56,8 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
         if (_context is { } ctx) ctx.Game.Screens.ScreenChanged -= OnScreenChanged;
         Clear();
         ClearInventoryTabs();
+        _state = null;
+        _renaming = null;
         _context = null;
     }
 
@@ -85,11 +88,18 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
         ctx.Scheduler.RunOnGameThread(() => { if (!_unloading) action(); });
     }
 
+    void UnbindBox()
+    {
+        if (_renameBox is not null && _onSubmitted is not null) _renameBox.Submitted -= _onSubmitted;
+        _onSubmitted = null;
+        _renameBox = null;
+    }
+
     void Clear()
     {
+        UnbindBox();
         foreach (var tab in _tabs) tab.Dispose();
         _tabs.Clear();
-        _renameBox = null;
         _renameOverlay?.Dispose();
         _renameOverlay = null;
     }
@@ -106,9 +116,10 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
     /// mark always match it.</summary>
     void Show(LoadoutsState state)
     {
-        if (_context is null) return;
+        if (_context is null || state?.Names is not { Count: MaxTabs } || (uint)state.Active >= MaxTabs
+            || state.Names.Any(n => n is null || !PassiveLoadoutsProtocol.ValidName(n))) return;
         bool same = _state is { } old && old.Active == state.Active && old.Names.SequenceEqual(state.Names);
-        if (same && _renaming is null && _tabs.Count > 0 && _invTabs.Count > 0) return;
+        if (same && _renameOverlay is null && _renaming is null && _tabs.Count > 0 && _invTabs.Count > 0) return;
         _state = state;
         _renaming = null;
         Render();
@@ -117,7 +128,7 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
 
     void SubmitRename(int index, string? rawText)
     {
-        if (_context is not { } ctx || _state is not { } state) return;
+        if (_context is not { } ctx || _state is not { } state || _renaming != index) return;
         string trimmed = (rawText ?? "").Trim();
         _renaming = null;
         if (trimmed.Length == 0 || (index >= 0 && index < state.Names.Count && trimmed == state.Names[index]))
@@ -126,6 +137,7 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
             return;
         }
         ctx.Net.Send(new LoadoutRename(index, trimmed));
+        ctx.Scheduler.RunOnGameThread(() => { if (!_unloading && _renameOverlay is not null) Render(); });
     }
 
     void Render()
@@ -136,7 +148,6 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
 
         if (_renaming is int ren && ren >= 0 && ren < state.Names.Count)
         {
-            string current = state.Names[ren].Replace('"', '\'').Replace('\n', ' ').Replace('\r', ' ');
             long seq = ++_renameSeq;
             string virtualPath = $"Metadata/UI/Mods/PassiveLoadouts/Rename_{seq}.ui";
             string uiSource =
@@ -156,7 +167,6 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
                 "\t\tbackground_colour = argb( 230, 8, 9, 13 );\n" +
                 "\t\tpixel_border_colour = rgb( 120, 96, 68 );\n" +
                 "\t\tcaret_colour = Colours.White;\n" +
-                $"\t\ttext = \"{current}\";\n" +
                 "\tend\n" +
                 "end\n";
             _renameOverlay = ctx.Game.Files.RegisterVirtualTextFile(virtualPath, uiSource, priority: 100);
@@ -170,9 +180,12 @@ public sealed class PassiveLoadoutsClientMod : IClientMod
                 control.SetPosition(left + RenameBoxWidth / 2f, RowY);
                 if (control.Find<ITextBox>("name_box") is { } box)
                 {
+                    UnbindBox();
                     box.MaxLength = MaxNameLength;
+                    box.Text = state.Names[ren];
                     _renameBox = box;
-                    box.Submitted += text => SubmitRename(ren, text);
+                    _onSubmitted = text => SubmitRename(ren, text);
+                    box.Submitted += _onSubmitted;
                 }
             }
 
