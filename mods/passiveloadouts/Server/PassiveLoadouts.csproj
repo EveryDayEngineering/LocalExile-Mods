@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Passive Loadouts: several named passive trees per character, switched with /tree (README.md). Everything else is in
+       Directory.Build.props. -->
+
+</Project>
