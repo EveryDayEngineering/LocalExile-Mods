@@ -15,6 +15,7 @@ static partial class GmCommandsRules
     // chance) or clears them. The ticker applies the change within a step.
     internal static async Task ChargesCommand(Player player, string[] args)
     {
+        if (args.Length == 1 && Charges.Parse(args[0]) is not null) throw new ArgumentException("a charge count");
         var session = ChargesOf(player);
         if (args.Length == 0)
         {

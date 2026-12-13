@@ -14,6 +14,7 @@ static partial class GmCommandsRules
     // happens), the server's position estimate jumps to the cell, and S→C 0x1b7 moves the client's player there.
     internal static async Task DevTeleport(Player player, string[] args)
     {
+        if (args.Length == 0) throw new ArgumentException("a cell, target or list");
         // The interactive objects and ground items too (by the ids /state reports), after the others so that the
         // indices of equal names stay as they were; then the room and tile objects the quest engine watches without
         // creating them (On.Near, On.SpawnsNear), by type.
