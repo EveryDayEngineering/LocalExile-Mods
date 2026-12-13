@@ -1,5 +1,8 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 
 namespace LocalExile.Mods.SkipCampaign;
 
@@ -66,22 +69,26 @@ public interface ISkipCampaignPlayerWorld
     string CharacterName { get; }
     string Account { get; }
     string League { get; }
+    string CurrentAreaId { get; }
     int Level { get; }
-    uint Gold { get; }
-    ushort RefundPoints { get; }
+    int AscendancyPointsEarned { get; }
 
-    bool HasQuestFlag(string flag, bool earnedOnly = false);
+    bool IsTown(string areaId);
+    bool CanApplyProgression(out string? refusalReason);
+    bool CanTravelTo(string areaId, out string? refusalReason);
     Task<bool> SetLevelAsync(int level, string? reason = null, CancellationToken cancellationToken = default);
-    Task GrantCampaignFlagsAsync(IEnumerable<string> flags, bool reconcileImportedPoints, CancellationToken cancellationToken = default);
+    Task<int> GrantCampaignFlagsAsync(IEnumerable<string> flags, bool reconcileImportedPoints, CancellationToken cancellationToken = default);
+    Task SetLeagueQuestFlagsAsync(IEnumerable<int> flags, CancellationToken cancellationToken = default);
     Task<int> GrantWaypointsAsync(IEnumerable<string> areaIds, string? reason = null, CancellationToken cancellationToken = default);
-    Task<ushort> SetRefundPointsAsync(ushort points, CancellationToken cancellationToken = default);
     Task<int> AwardAscendancyAsync(IEnumerable<string> awardKeys, CancellationToken cancellationToken = default);
-    Task<uint> AddGoldAsync(long delta, string? reason = null, CancellationToken cancellationToken = default);
+    bool TrySavePending(string encoded);
+    Task<SkipCampaignCommit?> CommitGrantAsync(string expectedPending, SkipCampaignSettings settings, string? pendingTravel);
     Task<bool> TravelToAsync(string areaId, string reason, CancellationToken cancellationToken = default);
     string? GetCharacterData(string key);
-    bool ChangeCharacterData(string key, Func<string?, string?> change);
     bool RemoveCharacterData(string key);
 }
+
+public sealed record SkipCampaignCommit(long GoldGranted, uint TotalGold, ushort RefundPoints);
 
 /// <summary>
 /// Pending one-time post-entry grant queued during <c>GameEvents.CharacterCreated</c> and consumed on first login.
@@ -104,20 +111,29 @@ public sealed record SkipCampaignFirstEnterResult(
     bool AlreadyFinalized,
     SkipCampaignAppliedNotice? Notice = null,
     string? DenialReason = null,
-    string? TravelFailure = null);
+    string? TravelFailure = null,
+    bool TravelInitiated = false,
+    bool TravelRetried = false,
+    string? TravelTargetAreaId = null);
 
 /// <summary>
 /// Core domain handler implementing opt-in Skip Campaign eligibility checks, <c>CharacterCreated</c>
-/// starting-state overrides, durable pending-grant handoff, and idempotent first-enter progression grants.
+/// starting-state overrides, versioned durable pending-grant snapshots, and staged idempotent
+/// progression / atomic gold / retryable travel execution.
 /// </summary>
 public sealed class SkipCampaignHandler
 {
+    private sealed record DeniedEntry(string Reason, DateTimeOffset CreatedUtc);
+
+    private const int CachePruneThreshold = 256;
+    private static readonly TimeSpan CacheEntryTtl = TimeSpan.FromHours(24);
+
     private readonly ISkipCampaignEligibilitySource _eligibilitySource;
-    private readonly Action<string, string, int>? _persistPending;
+    private readonly Func<SkipCampaignPendingGrant, bool>? _persistPending;
+    private readonly Func<string, string>? _resolveAreaDisplayName;
     private readonly Action<string>? _log;
-    private readonly ConcurrentDictionary<Guid, SkipCampaignPendingGrant> _pendingById = new();
-    private readonly ConcurrentDictionary<Guid, string> _deniedById = new();
-    private readonly ConcurrentDictionary<string, byte> _finalizedKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<Guid, DeniedEntry> _deniedById = new();
+    private readonly ConcurrentDictionary<Guid, byte> _inProgress = new();
 
     public SkipCampaignSettings Settings { get; }
 
@@ -125,24 +141,24 @@ public sealed class SkipCampaignHandler
         SkipCampaignSettings settings,
         ISkipCampaignEligibilitySource eligibilitySource,
         Action<string>? log = null,
-        Action<string, string, int>? persistPending = null)
+        Func<SkipCampaignPendingGrant, bool>? persistPending = null,
+        Func<string, string>? resolveAreaDisplayName = null)
     {
         Settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _eligibilitySource = eligibilitySource ?? throw new ArgumentNullException(nameof(eligibilitySource));
         _log = log;
         _persistPending = persistPending;
+        _resolveAreaDisplayName = resolveAreaDisplayName;
     }
-
-    public bool HasPendingGrant(Guid characterId) => _pendingById.ContainsKey(characterId);
 
     /// <summary>Why a character that opted in was denied, once: for its first in-game arrival.</summary>
     public string? TakeDenial(Guid characterId) =>
-        _deniedById.TryRemove(characterId, out string? reason) ? reason : null;
+        _deniedById.TryRemove(characterId, out DeniedEntry? entry) ? entry.Reason : null;
 
     /// <summary>
     /// Evaluates <c>GameEvents.CharacterCreated</c> options and league eligibility. When approved,
-    /// records a pending one-time post-entry grant (both in memory and via <c>persistPending</c>) and returns
-    /// <c>StartingAreaId</c>, <c>StartingLevel</c>, and <c>SuppressStartKit = true</c>.
+    /// records a versioned pending one-time post-entry grant snapshot via <c>persistPending</c>
+    /// and returns <c>StartingAreaId</c>, <c>StartingLevel</c>, and <c>SuppressStartKit = true</c>.
     /// </summary>
     public SkipCampaignCharacterCreatedEffect OnCharacterCreated(SkipCampaignCharacterCreatedInput input)
     {
@@ -153,6 +169,9 @@ public sealed class SkipCampaignHandler
             return new SkipCampaignCharacterCreatedEffect(Applied: false);
         }
 
+        if (!ValidIdentity(input.CharacterId, input.CharacterName, input.Account, input.League))
+            return Deny(input, "Character identity is unavailable.");
+
         if (!Settings.Enabled)
         {
             return Deny(input, "Skip Campaign is disabled.");
@@ -160,11 +179,18 @@ public sealed class SkipCampaignHandler
 
         if (Settings.RequireLeagueCompletion && !HasCompletedCampaignInLeague(input.Account, input.CharacterId, input.CharacterName, input.League))
         {
-            return Deny(input, $"Requires a living campaign-completed character (level {Settings.CompletionMinLevel}+ or in Karui Shores) in league '{input.League}'.");
+            return Deny(input, $"Requires a living campaign-completed character (level {Settings.CompletionMinLevel}+, in Karui Shores, or in endgame maps) in league '{input.League}'.");
         }
 
         string startingArea = ResolveStartingArea(Settings);
         int startingLevel = Math.Clamp(Settings.StartingLevel, 1, 100);
+        SkipCampaignSettings immutableSnapshot = Settings with
+        {
+            StartingAreaId = startingArea,
+            StartingLevel = startingLevel,
+            StartingGold = Math.Clamp(Settings.StartingGold, 0, 10_000_000),
+            RefundPoints = (ushort)Math.Clamp(Settings.RefundPoints, (ushort)0, (ushort)255),
+        };
 
         var grant = new SkipCampaignPendingGrant(
             CharacterId: input.CharacterId,
@@ -173,18 +199,11 @@ public sealed class SkipCampaignHandler
             League: input.League,
             StartingAreaId: startingArea,
             StartingLevel: startingLevel,
-            SettingsSnapshot: Settings,
+            SettingsSnapshot: immutableSnapshot,
             CreatedUtc: DateTimeOffset.UtcNow);
 
-        if (!string.IsNullOrWhiteSpace(input.CharacterName))
-        {
-            _persistPending?.Invoke(input.CharacterName.Trim(), startingArea, startingLevel);
-        }
-
-        if (input.CharacterId != Guid.Empty)
-        {
-            _pendingById[input.CharacterId] = grant;
-        }
+        if (_persistPending?.Invoke(grant) != true)
+            return Deny(input, "Could not save campaign skip approval.");
 
         _log?.Invoke($"[skip-campaign] Approved for '{input.CharacterName}' ({input.Account}/{input.League}) -> {startingArea} Lv.{startingLevel} (SuppressStartKit=true).");
         return new SkipCampaignCharacterCreatedEffect(
@@ -199,215 +218,446 @@ public sealed class SkipCampaignHandler
         _log?.Invoke($"[skip-campaign] Denied for '{input.CharacterName}' ({input.Account}/{input.League}): {reason}");
         if (input.CharacterId != Guid.Empty)
         {
-            _deniedById[input.CharacterId] = reason;
+            PruneStaleCachesIfNeeded();
+            if (_deniedById.Count < CachePruneThreshold)
+                _deniedById[input.CharacterId] = new DeniedEntry(reason, DateTimeOffset.UtcNow);
         }
 
         return new SkipCampaignCharacterCreatedEffect(Applied: false, DenialReason: reason);
     }
 
     /// <summary>
+    /// Clears any persisted pending-travel marker once the character enters the approved destination area.
+    /// </summary>
+    public static bool ClearPendingTravelIfArrived(ISkipCampaignPlayerWorld world)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        string? pendingArea = GetPendingTravelArea(world);
+        if (pendingArea is null)
+        {
+            return false;
+        }
+
+        if (string.Equals(world.CurrentAreaId, pendingArea, StringComparison.OrdinalIgnoreCase))
+        {
+            return world.RemoveCharacterData(SkipCampaignProtocol.PendingTravelCharacterDataKey);
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Applies one-time campaign progression on the character's first in-game arrival.
-    /// Checks both in-memory queued grants and persisted <see cref="SkipCampaignProtocol.PendingCharacterDataKey"/>
-    /// so grants survive a Gateway restart or mod reload between creation and first login.
+    /// Checks persisted versioned JSON <see cref="SkipCampaignProtocol.PendingCharacterDataKey"/>
+    /// so grants survive a Gateway restart or mod reload using the immutable approved snapshot.
     /// </summary>
     public async Task<SkipCampaignFirstEnterResult> OnFirstEnterAsync(
         ISkipCampaignPlayerWorld world,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(world);
+        ClearPendingTravelIfArrived(world);
 
-        SkipCampaignPendingGrant? pending = ResolvePendingGrant(world);
-        if (pending is null)
-        {
-            bool persisted = IsPersistedFinalized(world);
-            return new SkipCampaignFirstEnterResult(Applied: false, AlreadyFinalized: persisted);
-        }
+        string? raw = world.GetCharacterData(SkipCampaignProtocol.PendingCharacterDataKey);
+        bool finalized = IsPersistedFinalized(world);
+        if (raw is null || finalized) return new(false, finalized);
 
-        return await ApplyGrantAsync(world, pending, raiseLevelAndTravel: false, cancellationToken).ConfigureAwait(false);
+        if (!TryDecodePendingRecord(raw, world, out var pending))
+            return InvalidSnapshot();
+
+        return await ApplyGrantAsync(world, pending, raw, travelNow: false, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Vanilla-client fallback (<c>/skipcampaign apply</c>): checks settings and league eligibility, applies
-    /// the exact same campaign skip progression, raises character level if below <c>StartingLevel</c>, and
-    /// travels the player to <c>StartingAreaId</c>. Strictly one-time per character.
+    /// Vanilla-client fallback (<c>/skipcampaign apply</c>): validates travel eligibility before any mutation,
+    /// applies the exact same staged idempotent progression and atomic gold credit, raises character level if below
+    /// <c>StartingLevel</c>, and travels the player to <c>StartingAreaId</c>. If progression already finalized but
+    /// travel previously failed or was interrupted, retries travel ONLY without re-granting progression or gold.
     /// </summary>
     public async Task<SkipCampaignFirstEnterResult> ApplyDirectAsync(
         ISkipCampaignPlayerWorld world,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(world);
-
-        if (!Settings.Enabled)
-        {
-            return new SkipCampaignFirstEnterResult(Applied: false, AlreadyFinalized: false, DenialReason: "Skip Campaign is disabled in settings.");
-        }
+        ClearPendingTravelIfArrived(world);
 
         if (IsPersistedFinalized(world))
         {
-            return new SkipCampaignFirstEnterResult(Applied: false, AlreadyFinalized: true, DenialReason: "Campaign skip has already been applied to this character.");
+            string? pendingTravelArea = GetPendingTravelArea(world);
+            if (pendingTravelArea is null)
+            {
+                return new SkipCampaignFirstEnterResult(
+                    Applied: false,
+                    AlreadyFinalized: true,
+                    DenialReason: "Campaign skip has already been applied to this character.");
+            }
+
+            return await RetryPendingTravelAsync(world, pendingTravelArea, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!Settings.Enabled)
+        {
+            return new SkipCampaignFirstEnterResult(
+                Applied: false,
+                AlreadyFinalized: false,
+                DenialReason: "Skip Campaign is disabled in settings.");
         }
 
         if (Settings.RequireLeagueCompletion &&
             !HasCompletedCampaignInLeague(world.Account, world.CharacterId, world.CharacterName, world.League))
         {
-            string reason = $"Requires a living campaign-completed character (level {Settings.CompletionMinLevel}+ or in Karui Shores) in league '{world.League}'.";
+            string reason = $"Requires a living campaign-completed character (level {Settings.CompletionMinLevel}+, in Karui Shores, or in endgame maps) in league '{world.League}'.";
             return new SkipCampaignFirstEnterResult(Applied: false, AlreadyFinalized: false, DenialReason: reason);
         }
 
-        string startingArea = ResolveStartingArea(Settings);
-        int startingLevel = Math.Clamp(Settings.StartingLevel, 1, 100);
-        var grant = new SkipCampaignPendingGrant(
+        if (!ValidIdentity(world.CharacterId, world.CharacterName, world.Account, world.League))
+            return new(false, false, DenialReason: "Character identity is unavailable.");
+
+        string? raw = world.GetCharacterData(SkipCampaignProtocol.PendingCharacterDataKey);
+        SkipCampaignPendingGrant? existingPending = null;
+        if (raw is not null && !TryDecodePendingRecord(raw, world, out existingPending))
+            return InvalidSnapshot();
+        string startingArea = existingPending is not null
+            ? existingPending.StartingAreaId
+            : ResolveStartingArea(Settings);
+        int startingLevel = existingPending is not null
+            ? Math.Clamp(existingPending.StartingLevel, 1, 100)
+            : Math.Clamp(Settings.StartingLevel, 1, 100);
+
+        SkipCampaignPendingGrant grant = existingPending ?? new SkipCampaignPendingGrant(
             CharacterId: world.CharacterId,
             CharacterName: world.CharacterName,
             Account: world.Account,
             League: world.League,
             StartingAreaId: startingArea,
             StartingLevel: startingLevel,
-            SettingsSnapshot: Settings,
+            SettingsSnapshot: Settings with
+            {
+                StartingAreaId = startingArea,
+                StartingLevel = startingLevel,
+                StartingGold = Math.Clamp(Settings.StartingGold, 0, 10_000_000),
+                RefundPoints = (ushort)Math.Clamp(Settings.RefundPoints, (ushort)0, (ushort)255),
+            },
             CreatedUtc: DateTimeOffset.UtcNow);
 
-        return await ApplyGrantAsync(world, grant, raiseLevelAndTravel: true, cancellationToken).ConfigureAwait(false);
+        return await ApplyGrantAsync(world, grant, raw, travelNow: true, cancellationToken).ConfigureAwait(false);
     }
 
-    public static string EncodePendingMarker(string startingAreaId, int startingLevel) =>
-        string.Create(CultureInfo.InvariantCulture, $"{startingAreaId}|{startingLevel}");
-
-    public static bool TryDecodePendingMarker(string? raw, out string startingAreaId, out int startingLevel)
+    private async Task<SkipCampaignFirstEnterResult> RetryPendingTravelAsync(
+        ISkipCampaignPlayerWorld world,
+        string targetAreaId,
+        CancellationToken cancellationToken)
     {
-        startingAreaId = SkipCampaignProtocol.DefaultStartingAreaId;
-        startingLevel = SkipCampaignProtocol.DefaultStartingLevel;
-        if (string.IsNullOrWhiteSpace(raw))
+        Guid lockKey = world.CharacterId;
+        if (!_inProgress.TryAdd(lockKey, 1))
         {
-            return false;
+            return new SkipCampaignFirstEnterResult(
+                Applied: false,
+                AlreadyFinalized: true,
+                DenialReason: "Campaign skip travel is already in progress for this character.");
         }
 
-        string trimmed = raw.Trim();
-        int sep = trimmed.IndexOf('|');
-        if (sep < 0)
+        try
         {
-            startingAreaId = trimmed;
+            if (string.Equals(world.CurrentAreaId, targetAreaId, StringComparison.OrdinalIgnoreCase))
+            {
+                world.RemoveCharacterData(SkipCampaignProtocol.PendingTravelCharacterDataKey);
+                return new SkipCampaignFirstEnterResult(
+                    Applied: false,
+                    AlreadyFinalized: true,
+                    DenialReason: "Campaign skip has already been applied to this character.");
+            }
+
+            if (!world.CanTravelTo(targetAreaId, out string? refusal))
+            {
+                string detail = string.IsNullOrWhiteSpace(refusal) ? "cannot travel right now" : refusal;
+                return new SkipCampaignFirstEnterResult(
+                    Applied: false,
+                    AlreadyFinalized: true,
+                    TravelFailure: $"Cannot travel to '{FormatAreaName(targetAreaId)}' yet: {detail}. Run /skipcampaign apply again once ready.",
+                    TravelTargetAreaId: targetAreaId);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            bool travelled = await world.TravelToAsync(targetAreaId, "skip-campaign", cancellationToken).ConfigureAwait(false);
+            if (!travelled)
+            {
+                return new SkipCampaignFirstEnterResult(
+                    Applied: false,
+                    AlreadyFinalized: true,
+                    TravelFailure: $"Could not travel to '{FormatAreaName(targetAreaId)}'. Run /skipcampaign apply again once ready.",
+                    TravelTargetAreaId: targetAreaId);
+            }
+
+            return new SkipCampaignFirstEnterResult(
+                Applied: false,
+                AlreadyFinalized: true,
+                TravelInitiated: true,
+                TravelRetried: true,
+                TravelTargetAreaId: targetAreaId);
+        }
+        finally
+        {
+            _inProgress.TryRemove(lockKey, out _);
+        }
+    }
+
+    /// <summary>
+    /// Encodes a versioned JSON pending-grant snapshot using <see cref="Utf8JsonWriter"/> (zero STJ type cache).
+    /// </summary>
+    public static string EncodePendingRecord(SkipCampaignPendingGrant grant)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        SkipCampaignSettings cfg = grant.SettingsSnapshot;
+        var buffer = new ArrayBufferWriter<byte>(384);
+        using (var w = new Utf8JsonWriter(buffer))
+        {
+            w.WriteStartObject();
+            w.WriteNumber("schemaVersion", SkipCampaignProtocol.PendingRecordSchemaVersion);
+            w.WriteString("characterId", grant.CharacterId == Guid.Empty ? string.Empty : grant.CharacterId.ToString("D"));
+            w.WriteString("characterName", grant.CharacterName ?? string.Empty);
+            w.WriteString("account", grant.Account ?? string.Empty);
+            w.WriteString("league", grant.League ?? string.Empty);
+            w.WriteString("startingAreaId", grant.StartingAreaId);
+            w.WriteNumber("startingLevel", Math.Clamp(grant.StartingLevel, 1, 100));
+            w.WriteBoolean("grantCampaignPassiveBooks", cfg.GrantCampaignPassiveBooks);
+            w.WriteBoolean("grantAscendancyTrials", cfg.GrantAscendancyTrials);
+            w.WriteNumber("startingGold", Math.Clamp(cfg.StartingGold, 0, 10_000_000));
+            w.WriteNumber("refundPoints", Math.Clamp(cfg.RefundPoints, (ushort)0, (ushort)255));
+            w.WriteString("createdUtc", grant.CreatedUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            w.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>
+    /// Encodes a durable per-character starting-gold deposit receipt written atomically alongside gold credit.
+    /// </summary>
+    public static string EncodeGoldReceipt(Guid characterId, long amountGranted, DateTimeOffset grantedUtc)
+    {
+        var buffer = new ArrayBufferWriter<byte>(160);
+        using (var w = new Utf8JsonWriter(buffer))
+        {
+            w.WriteStartObject();
+            w.WriteNumber("schemaVersion", 1);
+            w.WriteString("characterId", characterId == Guid.Empty ? string.Empty : characterId.ToString("D"));
+            w.WriteNumber("amount", amountGranted);
+            w.WriteString("utc", grantedUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            w.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static bool ValidIdentity(Guid id, string name, string account, string league) =>
+        id != Guid.Empty && !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(account)
+        && !string.IsNullOrWhiteSpace(league);
+
+    private static SkipCampaignFirstEnterResult InvalidSnapshot() =>
+        new(false, false, DenialReason: "Pending skip data is invalid or belongs to another character or league.");
+
+    private bool TryDecodePendingRecord(string raw, ISkipCampaignPlayerWorld world, out SkipCampaignPendingGrant grant)
+    {
+        grant = null!;
+        if (!ValidIdentity(world.CharacterId, world.CharacterName, world.Account, world.League)
+            || string.IsNullOrWhiteSpace(raw) || raw.Length > 8192) return false;
+
+        // Versions before 1.2 stored only "area|level". Never interpret arbitrary text as approval.
+        if (!raw.TrimStart().StartsWith('{'))
+        {
+            string[] parts = raw.Split('|');
+            if (parts.Length != 2 || !world.IsTown(parts[0])
+                || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int legacyLevel)
+                || legacyLevel is < 1 or > 100) return false;
+            grant = new(world.CharacterId, world.CharacterName, world.Account, world.League, parts[0], legacyLevel,
+                Settings with { StartingAreaId = parts[0], StartingLevel = legacyLevel }, DateTimeOffset.UtcNow);
             return true;
         }
 
-        string area = trimmed[..sep].Trim();
-        if (area.Length > 0)
+        try
         {
-            startingAreaId = area;
-        }
+            using JsonDocument doc = JsonDocument.Parse(raw, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || root.GetProperty("schemaVersion").GetInt32() != SkipCampaignProtocol.PendingRecordSchemaVersion
+                || root.GetProperty("characterId").GetGuid() != world.CharacterId
+                || !string.Equals(root.GetProperty("characterName").GetString(), world.CharacterName, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(root.GetProperty("account").GetString(), world.Account, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(root.GetProperty("league").GetString(), world.League, StringComparison.OrdinalIgnoreCase)
+                || root.GetProperty("startingAreaId").GetString() is not { Length: > 0 } area || !world.IsTown(area))
+                return false;
 
-        if (int.TryParse(trimmed[(sep + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+            var cfg = Settings with
+            {
+                StartingAreaId = area,
+                StartingLevel = root.GetProperty("startingLevel").GetInt32(),
+                GrantCampaignPassiveBooks = root.GetProperty("grantCampaignPassiveBooks").GetBoolean(),
+                GrantAscendancyTrials = root.GetProperty("grantAscendancyTrials").GetBoolean(),
+                StartingGold = root.GetProperty("startingGold").GetInt64(),
+                RefundPoints = root.GetProperty("refundPoints").GetUInt16(),
+            };
+            if (cfg.StartingLevel is < 1 or > 100 || cfg.StartingGold is < 0 or > 10_000_000 || cfg.RefundPoints > 255)
+                return false;
+
+            grant = new(world.CharacterId, world.CharacterName, world.Account, world.League, area, cfg.StartingLevel,
+                cfg, root.GetProperty("createdUtc").GetDateTimeOffset());
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or FormatException or InvalidOperationException)
         {
-            startingLevel = Math.Clamp(parsed, 1, 100);
+            return false;
         }
-
-        return true;
     }
 
     private async Task<SkipCampaignFirstEnterResult> ApplyGrantAsync(
         ISkipCampaignPlayerWorld world,
         SkipCampaignPendingGrant pending,
-        bool raiseLevelAndTravel,
+        string? expectedPending,
+        bool travelNow,
         CancellationToken cancellationToken)
     {
-        string finalizeKey = BuildFinalizationKey(world.CharacterId, world.CharacterName);
-        if (IsPersistedFinalized(world) || !_finalizedKeys.TryAdd(finalizeKey, 1))
+        Guid lockKey = world.CharacterId;
+        if (!_inProgress.TryAdd(lockKey, 1))
         {
-            _pendingById.TryRemove(pending.CharacterId, out _);
-            world.RemoveCharacterData(SkipCampaignProtocol.PendingCharacterDataKey);
-            return new SkipCampaignFirstEnterResult(Applied: false, AlreadyFinalized: true);
+            return new SkipCampaignFirstEnterResult(
+                Applied: false,
+                AlreadyFinalized: IsPersistedFinalized(world),
+                DenialReason: "Campaign skip is already in progress for this character.");
         }
 
         try
         {
-            SkipCampaignSettings cfg = pending.SettingsSnapshot;
-
-            if (raiseLevelAndTravel && world.Level < pending.StartingLevel)
+            if (IsPersistedFinalized(world))
             {
-                await world.SetLevelAsync(pending.StartingLevel, "skip-campaign", cancellationToken).ConfigureAwait(false);
+                return new SkipCampaignFirstEnterResult(Applied: false, AlreadyFinalized: true);
             }
 
+            SkipCampaignSettings cfg = pending.SettingsSnapshot;
+            bool needsTravel =
+                !string.Equals(world.CurrentAreaId, pending.StartingAreaId, StringComparison.OrdinalIgnoreCase);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            // The same preflight applies to fresh requests and interrupted approvals.
+            if (!world.CanApplyProgression(out string? eligibilityError))
+            {
+                return new SkipCampaignFirstEnterResult(
+                    Applied: false,
+                    AlreadyFinalized: false,
+                    DenialReason: $"Campaign skip paused ({eligibilityError ?? "character unavailable"}).");
+            }
+
+            if (needsTravel && !world.CanTravelTo(pending.StartingAreaId, out string? refusal))
+                return new(false, false, DenialReason: $"Cannot apply campaign skip right now: {refusal ?? "travel refused"}.");
+
+            if (expectedPending is null)
+            {
+                expectedPending = EncodePendingRecord(pending);
+                if (!world.TrySavePending(expectedPending))
+                    return new(false, false, DenialReason: "Could not save campaign skip approval.");
+            }
+            else if (world.GetCharacterData(SkipCampaignProtocol.PendingCharacterDataKey) != expectedPending)
+                return InvalidSnapshot();
+
+            if (world.Level < pending.StartingLevel)
+            {
+                bool leveled = await world.SetLevelAsync(pending.StartingLevel, "skip-campaign", cancellationToken).ConfigureAwait(false);
+                if (!leveled || world.Level < pending.StartingLevel)
+                {
+                    _log?.Invoke($"[skip-campaign] SetLevelAsync({pending.StartingLevel}) failed for '{world.CharacterName}' (actual level={world.Level}); retaining pending recovery.");
+                    return new SkipCampaignFirstEnterResult(
+                        Applied: false,
+                        AlreadyFinalized: false,
+                        DenialReason: $"Could not set character level to {pending.StartingLevel}; pending skip retained for retry.");
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
             List<string> questFlags = BuildQuestFlagList(cfg);
+            int flagsApplied = 0;
             if (questFlags.Count > 0)
             {
                 // Waypoint's passive budget is consumed at login. Its source marker survives normalization.
                 bool imported = world.GetCharacterData("pob.source") is not null;
-                await world.GrantCampaignFlagsAsync(questFlags, imported, cancellationToken).ConfigureAwait(false);
+                flagsApplied = await world.GrantCampaignFlagsAsync(questFlags, imported, cancellationToken).ConfigureAwait(false);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            List<int> leagueFlags = BuildLeagueQuestFlagList(cfg);
+            if (leagueFlags.Count > 0)
+            {
+                await world.SetLeagueQuestFlagsAsync(leagueFlags, cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
             IReadOnlyList<string> waypoints = cfg.CampaignWaypoints ?? SkipCampaignProtocol.DefaultCampaignWaypoints;
             int waypointsGranted = waypoints.Count > 0
                 ? await world.GrantWaypointsAsync(waypoints, "skip-campaign", cancellationToken).ConfigureAwait(false)
                 : 0;
 
-            ushort desiredRefunds = Math.Max(world.RefundPoints, cfg.RefundPoints);
-            ushort refundPoints = desiredRefunds != world.RefundPoints
-                ? await world.SetRefundPointsAsync(desiredRefunds, cancellationToken).ConfigureAwait(false)
-                : world.RefundPoints;
-
-            int ascendancyPoints = 0;
+            cancellationToken.ThrowIfCancellationRequested();
+            int ascendancyBefore = world.AscendancyPointsEarned;
+            int ascendancyDelta = 0;
             IReadOnlyList<string> awardKeys = cfg.AscendancyAwardKeys ?? SkipCampaignProtocol.DefaultAscendancyAwardKeys;
             if (cfg.GrantAscendancyTrials && awardKeys.Count > 0)
             {
-                ascendancyPoints = await world.AwardAscendancyAsync(awardKeys, cancellationToken).ConfigureAwait(false);
+                int ascendancyAfter = await world.AwardAscendancyAsync(awardKeys, cancellationToken).ConfigureAwait(false);
+                ascendancyDelta = Math.Max(0, ascendancyAfter - ascendancyBefore);
             }
 
-            uint totalGold = cfg.StartingGold > 0
-                ? await world.AddGoldAsync(cfg.StartingGold, "skip-campaign", cancellationToken).ConfigureAwait(false)
-                : world.Gold;
+            // The refund minimum can be spent. Commit it with gold and completion so a retry
+            // can never refill an already spent balance, even across a module reload.
+            cancellationToken.ThrowIfCancellationRequested();
+            SkipCampaignCommit? commit = await world.CommitGrantAsync(expectedPending, cfg,
+                needsTravel ? pending.StartingAreaId : null).ConfigureAwait(false);
+            if (commit is null)
+                return new(false, IsPersistedFinalized(world), DenialReason: "Campaign skip could not be committed. Check status and retry.");
+            var (goldGranted, totalGold, refundPoints) = commit;
 
-            world.ChangeCharacterData(SkipCampaignProtocol.FinalizedCharacterDataKey, _ => "1");
-            world.RemoveCharacterData(SkipCampaignProtocol.PendingCharacterDataKey);
-            _pendingById.TryRemove(pending.CharacterId, out _);
-
+            string areaName = FormatAreaName(pending.StartingAreaId);
             var notice = new SkipCampaignAppliedNotice(
                 CharacterName: world.CharacterName,
                 League: string.IsNullOrWhiteSpace(world.League) ? pending.League : world.League,
                 StartingAreaId: pending.StartingAreaId,
-                StartingLevel: Math.Max(world.Level, pending.StartingLevel),
+                StartingLevel: world.Level,
                 WaypointsGranted: waypointsGranted,
-                QuestFlagsApplied: questFlags.Count,
+                QuestFlagsApplied: flagsApplied,
                 RefundPoints: refundPoints,
-                AscendancyPointsEarned: ascendancyPoints,
-                GoldGranted: cfg.StartingGold,
-                TotalGold: totalGold);
+                AscendancyPointsEarned: ascendancyDelta,
+                GoldGranted: goldGranted,
+                TotalGold: totalGold,
+                StartingAreaName: areaName,
+                CharacterId: world.CharacterId == Guid.Empty ? null : world.CharacterId.ToString("D"));
 
-            _log?.Invoke($"[skip-campaign] Applied progression for '{world.CharacterName}': {questFlags.Count} flags, {waypointsGranted} waypoints, {refundPoints} refund pts, {ascendancyPoints} ascendancy pts, +{cfg.StartingGold} gold (total {totalGold}).");
+            _log?.Invoke($"[skip-campaign] Applied progression for '{world.CharacterName}' (Lv.{world.Level}): {flagsApplied} quest flags, {waypointsGranted} waypoints, {refundPoints} refund pts, +{ascendancyDelta} ascendancy pts, +{goldGranted} gold (total {totalGold}).");
 
-            bool stayed = raiseLevelAndTravel &&
-                !await world.TravelToAsync(pending.StartingAreaId, "skip-campaign", cancellationToken).ConfigureAwait(false);
+            // Travel (separately tracked; failed travel keeps PendingTravelCharacterDataKey for safe retry)
+            bool travelInitiated = false;
+            string? travelFailure = null;
+            if (needsTravel && !travelNow)
+                travelFailure = $"Run /skipcampaign apply to finish travel to {areaName}.";
+            else if (needsTravel)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                travelInitiated = await world.TravelToAsync(pending.StartingAreaId, "skip-campaign", cancellationToken).ConfigureAwait(false);
+                if (!travelInitiated)
+                {
+                    travelFailure = $"Could not travel to '{areaName}'. Run /skipcampaign apply again once ready to retry travel (progression and gold will not be granted again).";
+                }
+            }
 
-            return new SkipCampaignFirstEnterResult(Applied: true, AlreadyFinalized: false, Notice: notice,
-                TravelFailure: stayed ? $"Could not travel to '{pending.StartingAreaId}'." : null);
+            return new SkipCampaignFirstEnterResult(
+                Applied: true,
+                AlreadyFinalized: false,
+                Notice: notice,
+                TravelFailure: travelFailure,
+                TravelInitiated: travelInitiated,
+                TravelTargetAreaId: needsTravel ? pending.StartingAreaId : null);
         }
-        catch
+        finally
         {
-            _finalizedKeys.TryRemove(finalizeKey, out _);
-            throw;
+            _inProgress.TryRemove(lockKey, out _);
         }
-    }
-
-    private SkipCampaignPendingGrant? ResolvePendingGrant(ISkipCampaignPlayerWorld world)
-    {
-        if (_pendingById.TryGetValue(world.CharacterId, out SkipCampaignPendingGrant? pending))
-        {
-            return pending;
-        }
-
-        string? persisted = world.GetCharacterData(SkipCampaignProtocol.PendingCharacterDataKey);
-        if (TryDecodePendingMarker(persisted, out string areaId, out int level))
-        {
-            return new SkipCampaignPendingGrant(
-                CharacterId: world.CharacterId,
-                CharacterName: world.CharacterName,
-                Account: world.Account,
-                League: world.League,
-                StartingAreaId: areaId,
-                StartingLevel: level,
-                SettingsSnapshot: Settings,
-                CreatedUtc: DateTimeOffset.UtcNow);
-        }
-
-        return null;
     }
 
     private static List<string> BuildQuestFlagList(SkipCampaignSettings cfg)
@@ -415,15 +665,24 @@ public sealed class SkipCampaignHandler
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var flags = new List<string>();
 
+        void Add(string? flag)
+        {
+            if (!string.IsNullOrWhiteSpace(flag))
+            {
+                string trimmed = flag.Trim();
+                if (seen.Add(trimmed))
+                {
+                    flags.Add(trimmed);
+                }
+            }
+        }
+
         void AddRange(IEnumerable<string>? source)
         {
             if (source is null) return;
             foreach (string flag in source)
             {
-                if (!string.IsNullOrWhiteSpace(flag) && seen.Add(flag.Trim()))
-                {
-                    flags.Add(flag.Trim());
-                }
+                Add(flag);
             }
         }
 
@@ -431,11 +690,43 @@ public sealed class SkipCampaignHandler
         if (cfg.GrantCampaignPassiveBooks)
         {
             AddRange(cfg.CampaignPassiveBookQuestFlags ?? SkipCampaignProtocol.DefaultCampaignPassiveBookQuestFlags);
+            AddRange(cfg.CampaignRefundBookQuestFlags ?? SkipCampaignProtocol.DefaultCampaignRefundBookQuestFlags);
         }
 
         if (cfg.GrantAscendancyTrials)
         {
             AddRange(cfg.LabyrinthTrialQuestFlags ?? SkipCampaignProtocol.DefaultLabyrinthTrialQuestFlags);
+            AddRange(SkipCampaignProtocol.DefaultLabyrinthTrackerQuestFlags);
+            IReadOnlyList<string> awardKeys = cfg.AscendancyAwardKeys ?? SkipCampaignProtocol.DefaultAscendancyAwardKeys;
+            foreach (string awardKey in awardKeys)
+            {
+                Add(SkipCampaignProtocol.LabyrinthCompletionFlagForAwardKey(awardKey));
+            }
+        }
+
+        return flags;
+    }
+
+    private static List<int> BuildLeagueQuestFlagList(SkipCampaignSettings cfg)
+    {
+        var seen = new HashSet<int>();
+        var flags = new List<int>();
+
+        void Add(int flag)
+        {
+            if (flag > 0 && seen.Add(flag))
+            {
+                flags.Add(flag);
+            }
+        }
+
+        Add(SkipCampaignProtocol.LillyHideoutLeagueQuestFlag);
+        if (cfg.GrantAscendancyTrials)
+        {
+            foreach (int trialFlag in SkipCampaignProtocol.DefaultLabyrinthTrialLeagueQuestFlags)
+            {
+                Add(trialFlag);
+            }
         }
 
         return flags;
@@ -489,7 +780,7 @@ public sealed class SkipCampaignHandler
         return IsEndgameAreaId(character.LastTown) || IsEndgameAreaId(character.AreaId);
     }
 
-    private bool IsEndgameAreaId(string? areaId)
+    private static bool IsEndgameAreaId(string? areaId)
     {
         if (string.IsNullOrWhiteSpace(areaId))
         {
@@ -501,6 +792,35 @@ public sealed class SkipCampaignHandler
             || trimmed.StartsWith("MapWorlds", StringComparison.OrdinalIgnoreCase);
     }
 
+    private void PruneStaleCachesIfNeeded()
+    {
+        if (_deniedById.Count >= CachePruneThreshold)
+        {
+            DateTimeOffset cutoff = DateTimeOffset.UtcNow - CacheEntryTtl;
+            foreach (KeyValuePair<Guid, DeniedEntry> kv in _deniedById)
+            {
+                if (kv.Value.CreatedUtc < cutoff)
+                {
+                    _deniedById.TryRemove(kv.Key, out _);
+                }
+            }
+        }
+    }
+
+    private string FormatAreaName(string areaId)
+    {
+        if (_resolveAreaDisplayName is not null)
+        {
+            string resolved = _resolveAreaDisplayName(areaId);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
+        return SkipCampaignProtocol.FormatAreaDisplayName(areaId);
+    }
+
     private static string ResolveStartingArea(SkipCampaignSettings settings) =>
         string.IsNullOrWhiteSpace(settings.StartingAreaId)
             ? SkipCampaignProtocol.DefaultStartingAreaId
@@ -509,8 +829,9 @@ public sealed class SkipCampaignHandler
     public static bool IsPersistedFinalized(ISkipCampaignPlayerWorld world) =>
         string.Equals(world.GetCharacterData(SkipCampaignProtocol.FinalizedCharacterDataKey), "1", StringComparison.Ordinal);
 
-    private static string BuildFinalizationKey(Guid characterId, string characterName) =>
-        characterId != Guid.Empty
-            ? characterId.ToString("N")
-            : characterName.Trim();
+    public static string? GetPendingTravelArea(ISkipCampaignPlayerWorld world)
+    {
+        string? raw = world.GetCharacterData(SkipCampaignProtocol.PendingTravelCharacterDataKey);
+        return string.IsNullOrWhiteSpace(raw) || !world.IsTown(raw.Trim()) ? null : raw.Trim();
+    }
 }
