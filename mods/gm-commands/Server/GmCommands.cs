@@ -59,7 +59,7 @@ static class GmCommands
         int x, int y, float degrees, int blockerSize, string what)
     {
         player.SetBlocker(id, x, y, blockerSize);
-        await Send(player, InstanceProtocol.Teleport(id, x, y, 0x7fffffff), $"{what} 0x{id:x} to ({x}, {y})");
+        await Send(player, TeleportPacket(id, x, y), $"{what} 0x{id:x} to ({x}, {y})");
         await Send(player, InstanceHideoutEditing.Rotation(id, degrees * MathF.PI / 180), $"{what} turned {degrees}°");
         await player.Commands!.Reply($"{what} at ({x}, {y}), {degrees}°");
     }
@@ -336,7 +336,7 @@ static class GmCommands
                 throw new ArgumentException("/wp_place [x y degrees]");
             float radians = degrees * MathF.PI / 180;
             player.MoveWaypoint(waypoint with { GridX = x, GridY = y, Rotation = radians });
-            await Send(player, InstanceProtocol.Teleport(WaypointCatalog.ObjectId, x, y, 0x7fffffff), $"waypoint to ({x}, {y})");
+            await Send(player, TeleportPacket(WaypointCatalog.ObjectId, x, y), $"waypoint to ({x}, {y})");
             await Send(player, InstanceHideoutEditing.Rotation(WaypointCatalog.ObjectId, radians), $"waypoint turned {degrees}°");
             await player.Commands!.Reply($"Waypoint at ({x}, {y}), {degrees}°");
         })
@@ -1717,7 +1717,7 @@ static class GmCommands
         {
             if (MonsterArg(player, args, 0) is not { } id) { await player.Commands!.Reply("No such monster."); return; }
             var (x, y) = NextToPlayer(player);
-            await Send(player, InstanceProtocol.Teleport(id, x, y), $"0x01b7 teleport monster 0x{id:x} to ({x}, {y})");
+            await Send(player, TeleportPacket(id, x, y), $"0x01b7 teleport monster 0x{id:x} to ({x}, {y})");
             player.Area.Monsters[id].Walk = player.NewMonsterWalk(id, x, y, player.Area.Monsters[id].Walk.Speed,
                 LivingCollision.Size(player.Area.Monsters[id]), player.Area.Monsters[id].Rarity == MonsterRarity.Unique);
         })
