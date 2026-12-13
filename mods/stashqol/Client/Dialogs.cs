@@ -8,7 +8,6 @@ public sealed partial class StashQolClientMod
 {
     private IUiWindow? dialog;
     private string? feature;
-    private readonly List<(IUiControl Control, UiRect Local)> children = [];
     private bool choosing;
     private CaptureRequest? capturedTarget;
     private CaptureNotification? approval;
@@ -18,19 +17,9 @@ public sealed partial class StashQolClientMod
     private string? pending;
     private bool pasting;
 
-    private static (float, float) Pair(IUiControl control, string key)
-    {
-        var parts = control.GetProperty(key)?.Split(',') ?? [];
-        if (parts.Length != 2) throw new InvalidOperationException($"Missing {key} on {control.Id}.");
-        return (float.Parse(parts[0], CultureInfo.InvariantCulture), float.Parse(parts[1], CultureInfo.InvariantCulture));
-    }
-
     private void PositionDialog(IUiWindow window, Layout layout)
     {
-        Place(window, layout.DialogX, 420, 800, 760);
-        // Retain original .ui offsets. MoveTo changes the live location property on centred controls.
-        foreach (var (child, r) in children)
-            Place(child, layout.DialogX + r.X, 420 + r.Y, r.Width, r.Height);
+        Place(window, MathF.Round(layout.DialogX), 420f, 800f, 760f);
     }
 
     private void OpenDialog(Layout layout, bool regex)
@@ -46,12 +35,6 @@ public sealed partial class StashQolClientMod
             var win = Mount(layout, path, regex ? StashQolProtocol.RegexRollerWindowId : StashQolProtocol.PobImportWindowId);
             dialog = win;
             win.Closed += () => { if (dialog == win) CloseDialog(); };
-            foreach (var child in win.Children)
-            {
-                var (x, y) = Pair(child, "location");
-                var (w, h) = Pair(child, "size");
-                children.Add((child, new(x, y, w, h)));
-            }
             win.Require<IButton>("close").Clicked += CloseDialog;
             if (regex) ConfigureRegex(win);
             else ConfigurePlan(win);
@@ -66,7 +49,6 @@ public sealed partial class StashQolClientMod
         var old = dialog;
         dialog = null;
         feature = pending = null;
-        children.Clear();
         ClearCapture();
         payload = "";
         previewOffset = 0;

@@ -66,9 +66,10 @@ public sealed partial class StashQolClientMod
         if (screens.GetPanelControl(GamePanel.Stash) is not { Visible: true, NativeHandle: not 0 } panel ||
             screens.GetPanelControl(GamePanel.Hud) is not { Visible: true, NativeHandle: not 0 } hud) return null;
         var viewport = Game.Camera.GetState();
+        if (viewport.ViewportWidth < 320 || viewport.ViewportHeight < 200) return null;
         float scale = viewport.ViewportHeight / 1600f;
         var stash = panel.Rect;
-        if (!(scale > 0 && viewport.ViewportWidth > 0 && stash.Width > 0 && stash.Height > 0 &&
+        if (!(scale > 0 && stash.Width > 0 && stash.Height > 0 &&
             stash.X >= -1 && stash.Y >= -1)) return null;
         float left = ExteriorEdge(panel, stash), right = viewport.ViewportWidth / scale;
         if (screens.IsPanelOpen(GamePanel.Inventory))
@@ -119,7 +120,7 @@ public sealed partial class StashQolClientMod
             if (dialog is { IsOpen: true } window)
             {
                 if (!layout.FitsDialog) { CloseDialog(); Warn("Collapse the tab list to make room."); }
-                else if (placed != layout || !At(window.Rect, layout.DialogX, 420))
+                else if (placed != layout || !At(window.Rect, MathF.Round(layout.DialogX), 420))
                 {
                     PositionDialog(window, layout);
                     placed = layout;
@@ -128,9 +129,9 @@ public sealed partial class StashQolClientMod
             }
             if (rail is not { IsOpen: true }) CreateRail(layout);
             if (rail is null) return;
-            if (placed != layout || !At(rail.Rect, (layout.X - 6) / layout.Scale, (layout.Y - 3) / layout.Scale) ||
-                !At(rail.Require<IButton>("Deposit").Rect, layout.X / layout.Scale, layout.Y / layout.Scale) ||
-                !At(rail.Require<IButton>("Vendor").Rect, layout.X / layout.Scale, layout.Row(5) / layout.Scale))
+            if (placed != layout || !At(rail.Rect, MathF.Round((layout.X - 6) / layout.Scale), MathF.Round((layout.Y - 3) / layout.Scale)) ||
+                !At(rail.Require<IButton>("Deposit").Rect, MathF.Round(layout.X / layout.Scale), MathF.Round(layout.Y / layout.Scale)) ||
+                !At(rail.Require<IButton>("Vendor").Rect, MathF.Round(layout.X / layout.Scale), MathF.Round(layout.Row(5) / layout.Scale)))
             {
                 PlaceRail(rail, active, layout);
                 placed = layout;
@@ -144,7 +145,7 @@ public sealed partial class StashQolClientMod
         failed.Add(path);
         context.Logger.Error($"Could not mount {path}", ex);
         ResetUi();
-        Warn("Stash panel unavailable. Chat commands are still available via /stashqol help.");
+        Warn("Stash rail unavailable. Use /stashqol help.");
     }
 
     private IUiWindow Mount(Layout layout, string path, string id)
@@ -162,16 +163,17 @@ public sealed partial class StashQolClientMod
     }
 
     private static bool At(UiRect rect, float x, float y) => rect.Width > 0 && rect.Height > 0 &&
-        Math.Abs(rect.X - x) < .5f && Math.Abs(rect.Y - y) < .5f;
+        Math.Abs(rect.X - x) <= 1.5f && Math.Abs(rect.Y - y) <= 1.5f;
 
     private static void Place(IUiControl control, float x, float y, float width, float height)
     {
+        float rx = MathF.Round(x), ry = MathF.Round(y), rw = MathF.Round(width), rh = MathF.Round(height);
         control.Visible = true;
-        control.SetSize(width, height);
+        control.SetSize(rw, rh);
         control.UpdateLayout();
-        if (!control.MoveTo(x, y) || !At(control.Rect, x, y) ||
-            Math.Abs(control.Rect.Width - width) > 1 || Math.Abs(control.Rect.Height - height) > 1)
-            throw new InvalidOperationException($"Cannot position {control.Id} safely.");
+        if (!control.MoveTo(rx, ry) || !At(control.Rect, rx, ry) ||
+            Math.Abs(control.Rect.Width - rw) > 2f || Math.Abs(control.Rect.Height - rh) > 2f)
+            throw new InvalidOperationException($"Cannot position {control.Id} safely (target=({rx},{ry},{rw},{rh}), actual={control.Rect}).");
     }
 
     private static readonly (string Id, int Row, string Title, string Detail)[] Actions =
@@ -222,7 +224,7 @@ public sealed partial class StashQolClientMod
     private void PlaceRail(IUiWindow root, StashIdentity selected, Layout l)
     {
         void Pixel(IUiControl c, float x, float y, float w, float h) =>
-            Place(c, x / l.Scale, y / l.Scale, w / l.Scale, h / l.Scale);
+            Place(c, MathF.Round(x / l.Scale), MathF.Round(y / l.Scale), MathF.Round(w / l.Scale), MathF.Round(h / l.Scale));
         float b = l.Face, height = l.Row(5) - l.Y + b + 6;
         Pixel(root, l.X - 6, l.Y - 3, b + 9, height);
         Pixel(root.Require<IUiControl>("join"), l.X - 6, l.Y + b / 4, 8, b / 2);
