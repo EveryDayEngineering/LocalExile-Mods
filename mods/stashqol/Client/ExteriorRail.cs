@@ -4,115 +4,29 @@ namespace LocalExile.Mods.StashQol.Client;
 
 public sealed partial class StashQolClientMod
 {
-    private IUiWindow? rail;
-    private readonly List<IDisposable> tips = [];
+    private readonly Dictionary<string, ISlotAttachment> railSlots = new(StringComparer.Ordinal);
+    private ISlotAttachment? vendorSlot;
+    private IUiControl? vendorRoot;
+    private IButton? vendorButton;
+    private IDisposable? vendorTip;
+    private UiRect vendorPlacedRect;
     private readonly HashSet<string> failed = [];
     private Guid? saleRequest;
     private long saleExpiry;
     private string? saleToken, salePreview;
-    private readonly record struct Layout(nint Hud, nint Stash, float Scale, float Left, float Right, float Top, float Face)
+
+    private readonly record struct Layout(nint Hud, nint Stash, float Scale, float Left, float Right)
     {
-        public float X => MathF.Round(Left * Scale) + 6;
-        public float Y => MathF.Round((Top + 200) * Scale);
-        public float Row(int index) => Y + index * (Face + 6) + (index == 5 ? 8 : 0);
-        public bool Fits => X + Face + 6 <= Right * Scale && Row(5) + Face + 6 <= 1300 * Scale;
         public bool FitsDialog => Right - Left >= 848;
         public float DialogX => (Left + Right - 800) * .5f;
     }
+
     private Layout? measured, placed;
 
     private void Invalidate()
     {
         measured = placed = null;
-        if (rail is { IsOpen: true }) rail.Visible = false;
         if (dialog is { IsOpen: true }) dialog.Visible = false;
-    }
-
-    // The drawer isn't a GamePanel. Inspect live stock children inside StashPanel and sibling/HUD
-    // popups geometrically adjoining Stash's right edge, never item grids or our own controls.
-    private static bool IsModOrIgnored(IUiControl control, HashSet<nint> ignored)
-    {
-        if (control.NativeHandle == 0 || ignored.Contains(control.NativeHandle)) return true;
-        string id = control.Id;
-        return id.Length > 0 && (
-            id.StartsWith("stashqol_", StringComparison.OrdinalIgnoreCase) ||
-            id.StartsWith("loottools_", StringComparison.OrdinalIgnoreCase) ||
-            id.StartsWith("idols_", StringComparison.OrdinalIgnoreCase) ||
-            id.StartsWith("__slot_", StringComparison.OrdinalIgnoreCase) ||
-            id.Contains("toast", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private float ExteriorEdge(IUiControl panel, IUiControl hud, UiRect stash)
-    {
-        float edge = stash.X + stash.Width, right = edge;
-        var children = panel.GetChildren();
-        if (children.Count == 0) return float.NaN;
-
-        var ignored = new HashSet<nint>();
-        if (rail is { NativeHandle: not 0 }) ignored.Add(rail.NativeHandle);
-        if (dialog is { NativeHandle: not 0 }) ignored.Add(dialog.NativeHandle);
-        foreach (var other in new[] { GamePanel.Inventory, GamePanel.RightSide, GamePanel.Minimap })
-            if (Game.Screens.GetPanelControl(other) is { NativeHandle: not 0 } ctrl && ctrl.NativeHandle != panel.NativeHandle)
-                ignored.Add(ctrl.NativeHandle);
-
-        var visited = new HashSet<nint> { panel.NativeHandle };
-        int budget = 800;
-
-        void WalkInside(IUiControl child, int depth)
-        {
-            if (budget <= 0 || IsModOrIgnored(child, ignored) || !visited.Add(child.NativeHandle) || !child.Visible) return;
-            budget--;
-            var r = child.Rect;
-            float end = r.X + r.Width;
-            bool overlapsVertically = r.Height >= 150 && r.Y < stash.Y + stash.Height && r.Y + r.Height > stash.Y;
-            bool rightAttached = r.Width is >= 80 and <= 640 && r.X >= edge - 64 && r.X <= edge + 96 && end > edge + 24 && end <= edge + 640;
-            bool extendedWrapper = r.X >= stash.X - 8 && r.Width <= stash.Width + 640 && r.Height <= stash.Height + 64 && end > edge + 24 && end <= edge + 640;
-            if (overlapsVertically && (rightAttached || extendedWrapper))
-                right = Math.Max(right, end);
-
-            if (depth <= 0 || child.Tag == 0xc004u) return;
-            string id = child.Id;
-            if (id.Contains("inventory", StringComparison.OrdinalIgnoreCase) || id.Contains("grid", StringComparison.OrdinalIgnoreCase))
-                return;
-            foreach (var part in child.GetChildren())
-                WalkInside(part, depth - 1);
-        }
-
-        foreach (var child in children) WalkInside(child, 8);
-
-        // Some stock layouts mount the expanded tab list drawer as a sibling of StashPanel or on InGameUI / UI root.
-        int extBudget = 600;
-        void WalkExternal(IUiControl node, int depth)
-        {
-            if (extBudget <= 0 || IsModOrIgnored(node, ignored) || !visited.Add(node.NativeHandle) || !node.Visible) return;
-            extBudget--;
-            var r = node.Rect;
-            float end = r.X + r.Width;
-            if (r.Width is >= 80 and <= 560 && r.Height >= 150 &&
-                r.Y >= stash.Y - 24 && r.Y < stash.Y + stash.Height &&
-                r.X >= edge - 48 && r.X <= edge + 64 &&
-                end > edge + 24 && end <= edge + 600)
-            {
-                right = Math.Max(right, end);
-            }
-            if (depth <= 0 || node.Tag == 0xc004u) return;
-            string id = node.Id;
-            if (id.Contains("inventory", StringComparison.OrdinalIgnoreCase) || id.Contains("grid", StringComparison.OrdinalIgnoreCase) ||
-                id.Contains("chat", StringComparison.OrdinalIgnoreCase))
-                return;
-            foreach (var part in node.GetChildren())
-                WalkExternal(part, depth - 1);
-        }
-
-        var roots = new List<IUiControl>(3);
-        if (panel.Parent is { NativeHandle: not 0 } parent) roots.Add(parent);
-        if (hud.NativeHandle != 0 && roots.All(x => x.NativeHandle != hud.NativeHandle)) roots.Add(hud);
-        if (hud.Parent is { NativeHandle: not 0 } hudParent && roots.All(x => x.NativeHandle != hudParent.NativeHandle)) roots.Add(hudParent);
-        foreach (var root in roots)
-            foreach (var sibling in root.GetChildren())
-                WalkExternal(sibling, 4);
-
-        return right;
     }
 
     private Layout? Measure()
@@ -123,10 +37,11 @@ public sealed partial class StashQolClientMod
         var viewport = Game.Camera.GetState();
         if (viewport.ViewportWidth < 320 || viewport.ViewportHeight < 200) return null;
         float scale = viewport.ViewportHeight / 1600f;
-        var stash = panel.Rect;
-        if (!(scale > 0 && stash.Width > 0 && stash.Height > 0 &&
-            stash.X >= -1 && stash.Y >= -1)) return null;
-        float left = ExteriorEdge(panel, hud, stash), right = viewport.ViewportWidth / scale;
+        if (!(scale > 0)) return null;
+        if (!screens.TryGetPanelExteriorBounds(GamePanel.Stash, out var extBounds) ||
+            extBounds.Width <= 0 || extBounds.Height <= 0 || extBounds.X < -1 || extBounds.Y < -1) return null;
+        float left = extBounds.X + extBounds.Width;
+        float right = viewport.ViewportWidth / scale;
         if (screens.IsPanelOpen(GamePanel.Inventory))
         {
             if (screens.GetPanelControl(GamePanel.Inventory) is not { Visible: true, Rect: var inventory } ||
@@ -134,8 +49,7 @@ public sealed partial class StashQolClientMod
             right = Math.Min(right, inventory.X);
         }
         if (!(right > left)) return null;
-        return new(hud.NativeHandle, panel.NativeHandle, scale, left, right, stash.Y,
-            Math.Clamp(MathF.Round(40 + viewport.ViewportHeight / 180), 44, 48));
+        return new(hud.NativeHandle, panel.NativeHandle, scale, left, right);
     }
 
     private void Frame(float elapsed)
@@ -144,6 +58,7 @@ public sealed partial class StashQolClientMod
         if (settings is null || Selected() is not { } active)
         {
             if (tab is not null) ResetUi();
+            else HideRailSlots();
             return;
         }
         var name = Game.Player.GetIdentity()?.CharacterName;
@@ -159,21 +74,23 @@ public sealed partial class StashQolClientMod
             tab = active;
         }
         if (saleRequest.HasValue && Environment.TickCount64 >= saleExpiry) CancelSale();
-        if (failed.Contains(StashQolProtocol.RailUiPath)) return;
+        if (failed.Contains(StashQolProtocol.VendorButtonUiPath)) return;
         try
         {
-            var next = Measure();
-            if (next != measured)
-            {
-                if (measured is Layout old && next is Layout live && (old.Hud != live.Hud || old.Stash != live.Stash))
-                    ResetUi();
-                Invalidate();
-                measured = next;
-                return; // Wait for a second matching read before enabling any input.
-            }
-            if (next is not Layout layout || !layout.Fits) return;
+            EnsureRailSlots();
             if (dialog is { IsOpen: true } window)
             {
+                HideRailSlots();
+                var next = Measure();
+                if (next != measured)
+                {
+                    if (measured is Layout old && next is Layout live && (old.Hud != live.Hud || old.Stash != live.Stash))
+                        ResetUi();
+                    Invalidate();
+                    measured = next;
+                    return;
+                }
+                if (next is not Layout layout) return;
                 if (!layout.FitsDialog) { CloseDialog(); Warn("Collapse the tab list to make room."); }
                 else if (placed != layout || !At(window.Rect, MathF.Round(layout.DialogX), 420))
                 {
@@ -182,17 +99,11 @@ public sealed partial class StashQolClientMod
                 }
                 return;
             }
-            if (rail is not { IsOpen: true }) CreateRail(layout);
-            if (rail is null) return;
-            if (placed != layout || !At(rail.Rect, MathF.Round((layout.X - 6) / layout.Scale), MathF.Round((layout.Y - 3) / layout.Scale)) ||
-                !At(rail.Require<IButton>("Deposit").Rect, MathF.Round(layout.X / layout.Scale), MathF.Round(layout.Y / layout.Scale)) ||
-                !At(rail.Require<IButton>("Vendor").Rect, MathF.Round(layout.X / layout.Scale), MathF.Round(layout.Row(5) / layout.Scale)))
-            {
-                PlaceRail(rail, active, layout);
-                placed = layout;
-            }
+
+            SyncRailSlots(active);
+            SyncVendorControls(active);
         }
-        catch (Exception ex) { FailUi(dialog?.SourcePath ?? StashQolProtocol.RailUiPath, ex); }
+        catch (Exception ex) { FailUi(dialog?.SourcePath ?? StashQolProtocol.VendorButtonUiPath, ex); }
     }
 
     private void FailUi(string path, Exception ex)
@@ -231,15 +142,14 @@ public sealed partial class StashQolClientMod
             throw new InvalidOperationException($"Cannot position {control.Id} safely (target=({rx},{ry},{rw},{rh}), actual={control.Rect}).");
     }
 
-    private static readonly (string Id, int Row, string Title, string Detail)[] Actions =
+    private static readonly (string Id, int Order, string Title, string Detail)[] IconActions =
     [
-        ("Deposit", 0, "Deposit All · Uses affinities first", "Move eligible inventory stacks. This tab takes the remainder."),
-        ("Sort", 1, "Sort inventory", "Pack the main inventory. Use /stashqol sort expanded for both bags."),
-        ("Regex", 2, "Regex Roller", "Choose an item and set a pattern and spending limit."),
-        ("Pob", 3, "Import Path of Building", "Review a passive plan for this character and manage level-up allocation."),
-        ("UpgradeMaps", 4, "Upgrade maps · 3 to 1", "Combine ordinary map keys up to tier 16. Special keys stay put."),
-        ("UpgradeOils", 4, "Upgrade oils · 3 to 1", "Combine oil stacks up to Golden Oil. Crafting slots stay untouched."),
-        ("Vendor", 5, "Vendor All", "Sell eligible items in this tab. This cannot be undone.")
+        ("Deposit", 10, "Deposit All · Uses affinities first", "Move eligible inventory stacks. This tab takes the remainder."),
+        ("Sort", 20, "Sort inventory", "Pack the main inventory. Use /stashqol sort expanded for both bags."),
+        ("Regex", 30, "Regex Roller", "Choose an item and set a pattern and spending limit."),
+        ("Pob", 40, "Import Path of Building", "Review a passive plan for this character and manage level-up allocation."),
+        ("UpgradeMaps", 50, "Upgrade maps · 3 to 1", "Combine ordinary map keys up to tier 16. Special keys stay put."),
+        ("UpgradeOils", 55, "Upgrade oils · 3 to 1", "Combine oil stacks up to Golden Oil. Crafting slots stay untouched."),
     ];
 
     private static bool Sellable(StashIdentity? selected) =>
@@ -263,60 +173,145 @@ public sealed partial class StashQolClientMod
             titleColor: id == "Vendor" ? "rgb(242,121,103)" : "rgb(227,194,146)");
     }
 
-    private void CreateRail(Layout layout)
+    private void EnsureRailSlots()
     {
-        var root = Mount(layout, StashQolProtocol.RailUiPath, "stashqol_rail");
-        rail = root;
-        root.Closed += () => { if (root == rail) CloseRail(); };
-        foreach (var (id, _, title, detail) in Actions)
+        if (railSlots.Count > 0 || vendorSlot is not null) return;
+        foreach (var (id, order, title, detail) in IconActions)
         {
-            var button = root.Require<IButton>(id);
-            button.Clicked += () => { if (rail == root && root.IsOpen && root.Visible) Activate(id); };
-            tips.Add(Game.Tooltips.AttachTooltip(button, () => Tooltip(id, title, detail)));
+            string actionId = id;
+            string art = "Art/2DArt/UIImages/InGame/StashQol" + id;
+            var attachment = Game.Screens.RegisterSlotIconButton(
+                ScreenSlot.StashExteriorRail,
+                id: $"stashqol.{id.ToLowerInvariant()}",
+                normalSprite: art + "Normal",
+                onClick: () => Activate(actionId),
+                hoverSprite: art + "Hover",
+                pressedSprite: art + "Down",
+                options: new SlotAttachmentOptions(Order: order),
+                tooltip: () => Tooltip(actionId, title, detail));
+            attachment.Visible = false;
+            railSlots[id] = attachment;
         }
+
+        vendorSlot = Game.Screens.RegisterSlot(
+            ScreenSlot.StashExteriorRail,
+            id: "stashqol.vendor",
+            virtualUiPath: StashQolProtocol.VendorButtonUiPath,
+            options: new SlotAttachmentOptions(Order: 60));
+        vendorSlot.Visible = false;
+        vendorSlot.Mounted += BindVendor;
+        vendorSlot.Unmounted += UnbindVendor;
+        if (vendorSlot.Control is { } control) BindVendor(control);
     }
 
-    private void PlaceRail(IUiWindow root, StashIdentity selected, Layout l)
+    private void BindVendor(IUiControl root)
     {
-        void Pixel(IUiControl c, float x, float y, float w, float h) =>
-            Place(c, MathF.Round(x / l.Scale), MathF.Round(y / l.Scale), MathF.Round(w / l.Scale), MathF.Round(h / l.Scale));
-        float b = l.Face, height = l.Row(5) - l.Y + b + 6;
-        Pixel(root, l.X - 6, l.Y - 3, b + 9, height);
-        Pixel(root.Require<IUiControl>("join"), l.X - 6, l.Y + b / 4, 8, b / 2);
-        Pixel(root.Require<IUiControl>("back"), l.X - 3, l.Y - 3, b + 6, height);
-        foreach (var (id, row, _, _) in Actions)
+        UnbindVendor();
+        vendorRoot = root;
+        vendorPlacedRect = default;
+        var button = root.Require<IButton>("Vendor");
+        vendorButton = button;
+        button.Clicked += OnVendorClicked;
+        vendorTip = Game.Tooltips.AttachTooltip(button, () =>
+            Tooltip("Vendor", "Vendor All", "Sell eligible items in this tab. This cannot be undone."));
+        SyncVendorControls(tab);
+    }
+
+    private void UnbindVendor()
+    {
+        var button = vendorButton;
+        var tip = vendorTip;
+        vendorButton = null;
+        vendorTip = null;
+        vendorRoot = null;
+        vendorPlacedRect = default;
+        if (button is not null)
         {
-            var button = root.Require<IButton>(id);
+            try { button.Clicked -= OnVendorClicked; }
+            catch (ObjectDisposedException) { }
+        }
+        tip?.Dispose();
+    }
+
+    private void OnVendorClicked() => Activate("Vendor");
+
+    private void SyncRailSlots(StashIdentity selected)
+    {
+        foreach (var (id, slot) in railSlots)
+        {
             bool show = id switch
             {
                 "UpgradeMaps" => selected.Type == (int)StashTabType.Map,
                 "UpgradeOils" => selected.Type == (int)StashTabType.Blight,
                 _ => true
             };
-            button.Enabled = show && (id != "Vendor" || Sellable(selected));
-            if (show) Pixel(button, l.X, l.Row(row), b, b);
-            else button.Visible = false;
+            if (slot.Visible != show) slot.Visible = show;
         }
-        Pixel(root.Require<IUiControl>("disabled"), l.X, l.Row(5), b, b);
-        Pixel(root.Require<IUiControl>("armed"), l.X - 1, l.Row(5) - 1, b + 2, b + 2);
-        Pixel(root.Require<IUiControl>("confirm"), l.X, l.Row(5), b, b);
-        root.Require<IUiControl>("disabled").Visible = !Sellable(selected);
+
+        if (vendorSlot is not null && !vendorSlot.Visible) vendorSlot.Visible = true;
+    }
+
+    private void SyncVendorControls(StashIdentity? selected)
+    {
+        if (vendorRoot is not { NativeHandle: not 0 } root) return;
+        UiRect r = root.Rect;
+        if (r.Width > 0 && r.Height > 0)
+        {
+            var btn = root.Require<IButton>("Vendor");
+            bool needsLayout = !At(vendorPlacedRect, r.X, r.Y)
+                || Math.Abs(r.Width - vendorPlacedRect.Width) > 1f
+                || Math.Abs(r.Height - vendorPlacedRect.Height) > 1f
+                || !At(btn.Rect, r.X, r.Y)
+                || Math.Abs(btn.Rect.Width - r.Width) > 1.5f
+                || Math.Abs(btn.Rect.Height - r.Height) > 1.5f;
+            if (needsLayout)
+            {
+                foreach (string childId in new[] { "Vendor", "disabled", "armed", "confirm" })
+                {
+                    var child = root.Require<IUiControl>(childId);
+                    child.SetSize(r.Width, r.Height);
+                    child.UpdateLayout();
+                    if (child.NativeHandle != 0 && (!At(child.Rect, r.X, r.Y)))
+                        child.MoveTo(r.X, r.Y);
+                }
+                root.UpdateLayout();
+                vendorPlacedRect = r;
+            }
+        }
+
+        bool canSell = Sellable(selected);
+        root.Require<IButton>("Vendor").Enabled = canSell;
+        root.Require<IUiControl>("disabled").Visible = !canSell;
         ShowSaleState();
     }
 
-    private void CloseRail()
+    private void HideRailSlots()
     {
-        var old = rail;
-        rail = null;
-        foreach (var tip in tips) tip.Dispose();
-        tips.Clear();
-        if (old is { IsOpen: true }) old.Close();
+        foreach (var slot in railSlots.Values)
+            if (slot.Visible) slot.Visible = false;
+        if (vendorSlot is not null && vendorSlot.Visible) vendorSlot.Visible = false;
+    }
+
+    private void CloseRail() => HideRailSlots();
+
+    private void DisposeRail()
+    {
+        UnbindVendor();
+        if (vendorSlot is not null)
+        {
+            vendorSlot.Mounted -= BindVendor;
+            vendorSlot.Unmounted -= UnbindVendor;
+            vendorSlot.Dispose();
+            vendorSlot = null;
+        }
+        foreach (var slot in railSlots.Values) slot.Dispose();
+        railSlots.Clear();
     }
 
     private void ShowSaleState()
     {
-        if (rail is not { IsOpen: true }) return;
-        rail.Require<IUiControl>("armed").Visible = rail.Require<IUiControl>("confirm").Visible = saleToken is not null;
+        if (vendorRoot is not { NativeHandle: not 0 } root) return;
+        root.Require<IUiControl>("armed").Visible = root.Require<IUiControl>("confirm").Visible = saleToken is not null;
     }
 
     private void CancelSale()
@@ -328,15 +323,18 @@ public sealed partial class StashQolClientMod
 
     private void Activate(string id)
     {
-        if (!loaded || settings is null || dialog is not null || tab is null || Selected() != tab ||
-            placed is not Layout layout || Measure() != layout) return;
+        if (!loaded || settings is null || dialog is not null || tab is null || Selected() != tab) return;
         if (id != "Vendor") CancelSale();
         switch (id)
         {
             case "Deposit": context.Net.Send(new DepositAllRequest(tab)); break;
             case "Sort": context.Net.Send(new InventorySortRequest(false)); break;
-            case "Regex": OpenDialog(layout, regex: true); break;
-            case "Pob": OpenDialog(layout, regex: false); break;
+            case "Regex":
+                if (Measure() is Layout regexLayout) OpenDialog(regexLayout, regex: true);
+                break;
+            case "Pob":
+                if (Measure() is Layout pobLayout) OpenDialog(pobLayout, regex: false);
+                break;
             case "UpgradeMaps" when tab.Type == (int)StashTabType.Map:
                 int? tier = Game.Screens.ActiveStashTab?.MapTier;
                 if (tier is < 1 or > 15) { Warn("Select an ordinary tier from 1 to 15."); break; }

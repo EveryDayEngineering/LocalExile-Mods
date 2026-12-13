@@ -6,7 +6,7 @@ Stash QoL adds an action rail beside your personal stash, bulk stack use, custom
 
 This version needs LocalExile's vendor reward reveal and recipe completion hooks, verified at `38c956d966`. The manifest lists `0.7.3-beta` provisionally until a release includes those hooks. The unmodified 0.7.3-beta server lacks the required API.
 
-The optional client plugin supports Path of Exile 3.29.3c and 3.29.3d with LECE SDK `>=1.6.11 <2.0.0`. Use the LECE build with the stash mode, cursor source ID and layout updates, verified at `42806391`. Install both halves at version 1.2.0 for the new messages. The client package includes its assembly, manifest, settings, three UI layouts and seven icon atlases.
+The optional client plugin supports Path of Exile 3.29.3c and 3.29.3d with LECE SDK `>=1.7.0 <2.0.0`, registering its stash tools into LECE's shared `ScreenSlot.StashExteriorRail`. Install both halves at version 1.2.0 for the new messages. The client package includes its assembly, manifest, settings, UI layouts and seven icon atlases.
 
 ## Using the rail
 

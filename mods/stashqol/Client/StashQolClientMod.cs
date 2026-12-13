@@ -70,6 +70,7 @@ public sealed partial class StashQolClientMod : IClientMod
         Game.Screens.ActiveStashTabChanged -= TabChanged;
         Game.Screens.ScreenChanged -= ScreenChanged;
         Disconnected(null);
+        DisposeRail();
     }
 
     private void ScreenChanged(ScreenChangedEventArgs e)

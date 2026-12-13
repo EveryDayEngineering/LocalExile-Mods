@@ -20,7 +20,7 @@ public static class StashQolProtocol
     public const string BulkUseKeybindId = "stashqol.bulk_use";
     public const string CustomAffinityRouteId = "stashqol.custom_affinity";
 
-    public const string RailUiPath = "Metadata/UI/Mods/StashQol/Rail.ui";
+    public const string VendorButtonUiPath = "Metadata/UI/Mods/StashQol/VendorButton.ui";
     public const int MaxPobCharacters = 1024 * 1024;
     public const int ConfirmationSeconds = 12;
 

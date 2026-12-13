@@ -166,7 +166,7 @@ internal sealed class NativeBridgeProtocol
             if (ShouldReply(key, msg.Sequence))
             {
                 const string reply = """
-                    {"serverVersion":"LocalExile","bridgeVersion":"1.6.11","protocolVersion":1,"hostRulesetId":160,"preferredTransport":1,"requiredMods":[],"serverCapabilities":["ruleset.0x2c9","transport.chunking","stashqol"],"expectedContentRowMapDigest":null}
+                    {"serverVersion":"LocalExile","bridgeVersion":"1.7.0","protocolVersion":1,"hostRulesetId":160,"preferredTransport":1,"requiredMods":[],"serverCapabilities":["ruleset.0x2c9","transport.chunking","stashqol"],"expectedContentRowMapDigest":null}
                     """;
                 await SendFrame(p, "__host", "ServerHandshake", reply);
             }

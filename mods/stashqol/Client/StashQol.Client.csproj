@@ -1,7 +1,7 @@
 <Project>
   <!-- LECE client plugin for stashqol: builds stashqol.Client.dll.
        Needs the client SDK: NativeModsRoot (a LocalExile-ClientExtender checkout), or ClientSdkFeed (a folder holding
-       LocalExile.Client.Sdk.1.6.11.nupkg). With neither, restore and build do nothing, so building every project under
+       LocalExile.Client.Sdk.1.7.0.nupkg). With neither, restore and build do nothing, so building every project under
        Mods/Source does not fail. Output: ModClientOutput, else <LocalExileRoot>/Client/Mods/stashqol/ when
        LocalExileRoot is given, else bin/. -->
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
@@ -36,7 +36,7 @@
 
     <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
     <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_ClientSdk)' == 'project'" Private="false" />
-    <PackageReference Include="LocalExile.Client.Sdk" Version="1.6.11" Condition="'$(_ClientSdk)' == 'package'" ExcludeAssets="runtime" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.7.0" Condition="'$(_ClientSdk)' == 'package'" ExcludeAssets="runtime" />
 
     <!-- Copy unified mod.json alongside stashqol.Client.dll for the LECE ClientModLoader. -->
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
