@@ -29,8 +29,8 @@ public sealed class SiphonOrbMod : IMod, IDisposable
     private sealed record PendingSession(
         string SessionToken,
         SiphonPickerMode Mode,
-        CurrencyFingerprint CurrencyFingerprint,
-        ItemFingerprint TargetFingerprint,
+        ItemLocation CurrencyFingerprint,
+        ItemLocation TargetFingerprint,
         StoredAffix? StoredAffix,
         IReadOnlyList<SiphonAffixOption> Options);
 
@@ -42,7 +42,6 @@ public sealed class SiphonOrbMod : IMod, IDisposable
     {
         public PendingSession? Current;
         public PendingPurge? Purge;
-        public bool InFlight;
     }
 
     private readonly List<IDisposable> _handles = [];
@@ -50,7 +49,8 @@ public sealed class SiphonOrbMod : IMod, IDisposable
     private NativeBridgeProtocol? _bridge;
     private SiphonAffixService? _affixService;
     private SiphonSettings _settings = SiphonSettings.Default;
-    private bool _disposed;
+    private CancellationTokenSource? _stopping;
+    private volatile bool _disposed;
 
     public void Load(IModContext mod)
     {
@@ -58,7 +58,8 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
         string owner = mod.Manifest.Id;
         _settings = SiphonSettings.Load(mod);
-        _affixService = new SiphonAffixService(TryLoadStatDescriptions(mod.Log));
+        _stopping = CancellationTokenSource.CreateLinkedTokenSource(mod.Lifetime.Stopping);
+        _affixService = new SiphonAffixService(TryLoadStatDescriptions(mod.Log), _stopping.Token);
         _bridge = new NativeBridgeProtocol(HandleBridgeSelectAffixAsync, HandleBridgeCancelPickerAsync);
 
         // 1. Register both custom currencies into LocalExile's shared ItemCatalog runtime overlays.
@@ -120,13 +121,15 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             HandleCommandAsync));
 
         mod.Log(
-            $"[siphon-orb] Loaded Orb of Siphoning v1.2.0 (Empty=0x{SiphonProtocol.EmptyOrbTypeHash:X8}, Charged=0x{SiphonProtocol.ChargedOrbTypeHash:X8}, NaturalDrops={_settings.EnableNaturalDrops}, Weight={_settings.DropWeight}, MinAreaLevel={_settings.MinAreaLevel}, AllowCrossClassImbue={_settings.AllowCrossClassImbue}).");
+            $"[siphon-orb] Loaded Orb of Siphoning v{mod.Manifest.Version} (Empty=0x{SiphonProtocol.EmptyOrbTypeHash:X8}, Charged=0x{SiphonProtocol.ChargedOrbTypeHash:X8}, NaturalDrops={_settings.EnableNaturalDrops}, Weight={_settings.DropWeight}, MinAreaLevel={_settings.MinAreaLevel}, AllowCrossClassImbue={_settings.AllowCrossClassImbue}).");
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _stopping?.Cancel();
+        _stopping?.Dispose();
 
         for (int i = _handles.Count - 1; i >= 0; i--)
         {
@@ -243,7 +246,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         // Always invalidate pending picker/purge state immediately, but retain shared GatewayBus handshake
         // readiness across failed transfers (Travel.cs resumes the same connection on refusal).
         ClearPending(player);
-        ClearPendingPurge(player);
+        TakePendingPurge(player);
         if (player.Closed || player.TransferAccepted)
             _bridge?.Remove(player);
         return Task.CompletedTask;
@@ -258,10 +261,10 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
     private async Task OnInventoryChangedAsync(Player player, byte changedRow)
     {
-        if (_affixService is not { } affixService)
+        if (_affixService is null)
             return;
 
-        if (!_pending.TryGetValue(player, out PlayerSessionSlot? slot) || slot.InFlight || slot.Current is not { } pending)
+        if (!_pending.TryGetValue(player, out PlayerSessionSlot? slot) || slot.Current is not { } pending)
             return;
 
         PlayerInventories inventories = Game.ItemsOf(player);
@@ -274,10 +277,6 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             pending.CurrencyFingerprint.ItemId,
             out _);
 
-        StoredAffix? liveStored = liveCurrency is not null && liveCurrency.Item.TypeHash == SiphonProtocol.ChargedOrbTypeHash
-            ? affixService.ReadStoredAffix(liveCurrency.Item, catalog)
-            : null;
-
         ItemLocation? liveTarget = SiphonAffixService.LocateItem(
             player,
             inventories,
@@ -287,14 +286,15 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
         bool stillValid = liveCurrency is not null
             && liveTarget is not null
-            && pending.CurrencyFingerprint.Matches(liveCurrency, liveStored)
+            && pending.CurrencyFingerprint.Matches(liveCurrency)
             && pending.TargetFingerprint.Matches(liveTarget)
             && SiphonAffixService.ValidateUseEligibility(player, inventories, liveCurrency, liveTarget, catalog) is null;
 
         if (stillValid)
             return;
 
-        ClearPending(player);
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref slot.Current, null, pending), pending))
+            return;
         await NotifyResultAsync(
             player,
             pending.SessionToken,
@@ -311,7 +311,15 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
         InstanceItems.UseItemOn use = InstanceItems.ReadUseItemOn(message);
         uint? peekedHash = SiphonAffixService.TryPeekItemTypeHash(player, use.InventoryId, use.ItemId);
-        if (peekedHash is null || !IsSiphonOrbHash(peekedHash.Value))
+        if (peekedHash is null)
+        {
+            // Game.Locate falls back to the character-wide item ID on a row
+            // mismatch. Never let a forged row turn our orb into vanilla currency.
+            var items = Game.ItemsOf(player);
+            return items.RowOf(use.ItemId) is byte row
+                && items.Items(row).Any(i => i.Id == use.ItemId && IsSiphonOrbHash(i.Item.TypeHash));
+        }
+        if (!IsSiphonOrbHash(peekedHash.Value))
             return false;
 
         if (peekedHash.Value == SiphonProtocol.EmptyOrbTypeHash)
@@ -413,24 +421,33 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             return;
         }
 
-        var options = view.Affixes.Select(a => new SiphonAffixOption(
-            Index: a.Index,
-            ModId: a.ModId,
-            DisplayName: a.DisplayName,
-            StatText: a.StatText,
-            IsPrefix: a.IsPrefix,
-            IsSuffix: a.IsSuffix,
-            Group: a.Group,
-            Tier: a.Tier,
-            RolledValues: [.. a.RolledValues],
-            Selectable: !a.IsFractured,
-            DisabledReason: a.IsFractured ? "Fractured modifier cannot be siphoned." : null)).ToList();
+        var options = view.Affixes.Select(a =>
+        {
+            string? reason = a.LockedReason ?? SiphonAffixService.PreviewResult(targetLoc.Item, a.Index, catalog, Game.RollsFor(player));
+            return new SiphonAffixOption(
+                Index: a.Index,
+                ModId: a.ModId,
+                DisplayName: a.DisplayName,
+                StatText: a.StatText,
+                IsPrefix: a.IsPrefix,
+                IsSuffix: a.IsSuffix,
+                Group: a.Group,
+                Tier: a.Tier,
+                RolledValues: [.. a.RolledValues],
+                Selectable: reason is null,
+                DisabledReason: reason);
+        }).ToList();
+        if (options.All(o => !o.Selectable))
+        {
+            await TellPlayerAsync(player, $"Orb of Siphoning: {options[0].DisabledReason}").ConfigureAwait(false);
+            return;
+        }
 
         var session = new PendingSession(
             SessionToken: NextSessionToken(),
             Mode: SiphonPickerMode.Steal,
-            CurrencyFingerprint: CurrencyFingerprint.Capture(currencyLoc, stored: null),
-            TargetFingerprint: ItemFingerprint.Capture(targetLoc),
+            CurrencyFingerprint: currencyLoc,
+            TargetFingerprint: targetLoc,
             StoredAffix: null,
             Options: options);
         SetPending(player, session);
@@ -517,6 +534,12 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                 stored,
                 _settings.AllowCrossSlotReplacement);
 
+            if (allowed)
+            {
+                disabledReason = SiphonAffixService.PreviewResult(targetLoc.Item, affix.Index, catalog, rolls, stored);
+                allowed = disabledReason is null;
+            }
+
             options.Add(new SiphonAffixOption(
                 Index: affix.Index,
                 ModId: affix.ModId,
@@ -542,8 +565,8 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         var session = new PendingSession(
             SessionToken: NextSessionToken(),
             Mode: SiphonPickerMode.Imbue,
-            CurrencyFingerprint: CurrencyFingerprint.Capture(currencyLoc, stored),
-            TargetFingerprint: ItemFingerprint.Capture(targetLoc),
+            CurrencyFingerprint: currencyLoc,
+            TargetFingerprint: targetLoc,
             StoredAffix: stored,
             Options: options);
         SetPending(player, session);
@@ -563,8 +586,6 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             return;
 
         PlayerSessionSlot slot = _pending.GetOrCreateValue(player);
-        if (slot.InFlight)
-            return;
 
         PendingSession? pending = slot.Current;
         if (pending is null || !string.Equals(pending.SessionToken, sessionToken, StringComparison.Ordinal))
@@ -584,72 +605,63 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             return;
         }
 
-        slot.InFlight = true;
-        try
+        // Claim once before the first mutation or await. A cancel, invalidation
+        // or a newer picker may already have replaced this exact session.
+        if (_disposed || !ReferenceEquals(Interlocked.CompareExchange(ref slot.Current, null, pending), pending))
+            return;
+
+        if (pending.Mode == SiphonPickerMode.Steal)
         {
-            if (pending.Mode == SiphonPickerMode.Steal)
+            StealCommitResult commit = await affixService.CommitStealAsync(
+                player,
+                pending.CurrencyFingerprint,
+                pending.TargetFingerprint,
+                affixIndex).ConfigureAwait(false);
+
+            if (!commit.Success || commit.StolenAffix is null)
             {
-                StealCommitResult commit = await affixService.CommitStealAsync(
-                    player,
-                    pending.CurrencyFingerprint,
-                    pending.TargetFingerprint,
-                    affixIndex).ConfigureAwait(false);
-
-                if (ReferenceEquals(slot.Current, pending))
-                    slot.Current = null;
-
-                if (!commit.Success || commit.StolenAffix is null)
-                {
-                    await NotifyResultAsync(player, sessionToken, success: false, SiphonPickerMode.Steal,
-                        commit.Error ?? "Failed to siphon modifier.", closePicker: true).ConfigureAwait(false);
-                    return;
-                }
-
-                string okMsg = $"Siphoned [{commit.StolenAffix.SlotTag}] {commit.StolenAffix.DisplayText} into a Charged Orb of Siphoning!";
-                await NotifyResultAsync(
-                    player,
-                    sessionToken,
-                    success: true,
-                    SiphonPickerMode.Steal,
-                    okMsg,
-                    resultingStored: commit.StolenAffix.ToDto(),
-                    createdChargedItemId: commit.CreatedChargedItemId,
-                    closePicker: true).ConfigureAwait(false);
+                await NotifyResultAsync(player, sessionToken, success: false, SiphonPickerMode.Steal,
+                    commit.Error ?? "Failed to siphon modifier.", closePicker: true).ConfigureAwait(false);
+                return;
             }
-            else
-            {
-                ImbueCommitResult commit = await affixService.CommitImbueAsync(
-                    player,
-                    pending.CurrencyFingerprint,
-                    pending.TargetFingerprint,
-                    affixIndex,
-                    _settings).ConfigureAwait(false);
 
-                if (ReferenceEquals(slot.Current, pending))
-                    slot.Current = null;
-
-                if (!commit.Success || commit.AppliedAffix is null)
-                {
-                    await NotifyResultAsync(player, sessionToken, success: false, SiphonPickerMode.Imbue,
-                        commit.Error ?? "Failed to imbue modifier.", closePicker: true).ConfigureAwait(false);
-                    return;
-                }
-
-                string replacedText = commit.ReplacedAffix?.StatText ?? "previous modifier";
-                string okMsg = $"Imbued [{commit.AppliedAffix.SlotTag}] {commit.AppliedAffix.DisplayText} (replaced {replacedText})!";
-                await NotifyResultAsync(
-                    player,
-                    sessionToken,
-                    success: true,
-                    SiphonPickerMode.Imbue,
-                    okMsg,
-                    resultingStored: commit.AppliedAffix.ToDto(),
-                    closePicker: true).ConfigureAwait(false);
-            }
+            string okMsg = $"Siphoned [{commit.StolenAffix.SlotTag}] {commit.StolenAffix.DisplayText} into a Charged Orb of Siphoning!";
+            await NotifyResultAsync(
+                player,
+                sessionToken,
+                success: true,
+                SiphonPickerMode.Steal,
+                okMsg,
+                resultingStored: commit.StolenAffix.ToDto(),
+                createdChargedItemId: commit.CreatedChargedItemId,
+                closePicker: true).ConfigureAwait(false);
         }
-        finally
+        else
         {
-            slot.InFlight = false;
+            ImbueCommitResult commit = await affixService.CommitImbueAsync(
+                player,
+                pending.CurrencyFingerprint,
+                pending.TargetFingerprint,
+                affixIndex,
+                _settings).ConfigureAwait(false);
+
+            if (!commit.Success || commit.AppliedAffix is null)
+            {
+                await NotifyResultAsync(player, sessionToken, success: false, SiphonPickerMode.Imbue,
+                    commit.Error ?? "Failed to imbue modifier.", closePicker: true).ConfigureAwait(false);
+                return;
+            }
+
+            string replacedText = commit.ReplacedAffix?.StatText ?? "previous modifier";
+            string okMsg = $"Imbued [{commit.AppliedAffix.SlotTag}] {commit.AppliedAffix.DisplayText} (replaced {replacedText})!";
+            await NotifyResultAsync(
+                player,
+                sessionToken,
+                success: true,
+                SiphonPickerMode.Imbue,
+                okMsg,
+                resultingStored: commit.AppliedAffix.ToDto(),
+                closePicker: true).ConfigureAwait(false);
         }
     }
 
@@ -659,8 +671,10 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         if (existing is null || !string.Equals(existing.SessionToken, sessionToken, StringComparison.Ordinal))
             return;
 
+        if (!_pending.TryGetValue(player, out var slot)
+            || !ReferenceEquals(Interlocked.CompareExchange(ref slot.Current, null, existing), existing))
+            return;
         SiphonPickerMode mode = existing.Mode;
-        ClearPending(player);
 
         const string msg = "Orb of Siphoning cancelled. No orbs were consumed.";
         await NotifyResultAsync(player, sessionToken, success: false, mode, msg, closePicker: true).ConfigureAwait(false);
@@ -668,6 +682,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
     private async Task HandleCommandAsync(Player player, string[] args)
     {
+        if (_disposed || _affixService is not { } service) return;
         string sub = args.Length > 0 ? args[0].Trim().ToLowerInvariant() : "help";
         switch (sub)
         {
@@ -683,10 +698,15 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                 }
 
                 ushort count = (ushort)_settings.DefaultGrantCount;
-                if (args.Length > 1 && ushort.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out ushort parsed))
-                    count = Math.Clamp(parsed, (ushort)1, SiphonProtocol.EmptyOrbMaxStack);
+                if (args.Length > 2 || (args.Length == 2 &&
+                    (!ushort.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out count)
+                        || count is 0 or > SiphonProtocol.EmptyOrbMaxStack)))
+                {
+                    await TellPlayerAsync(player, "Usage: /siphon give [1..20]").ConfigureAwait(false);
+                    return;
+                }
 
-                (_, string message) = await SiphonAffixService.GrantEmptyOrbsAsync(player, count).ConfigureAwait(false);
+                (_, string message) = await service.GrantEmptyOrbsAsync(player, count).ConfigureAwait(false);
                 await TellPlayerAsync(player, message).ConfigureAwait(false);
                 return;
             }
@@ -702,7 +722,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                     return;
                 }
 
-                if (args.Length < 2 || !int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int oneBased) || oneBased < 1)
+                if (args.Length != 2 || !int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int oneBased) || oneBased < 1)
                 {
                     await TellPlayerAsync(player, $"Usage: /siphon pick <1..{active.Options.Count}> (or /siphon cancel)")
                         .ConfigureAwait(false);
@@ -715,7 +735,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
             case "cancel":
             {
-                bool hadPurge = ClearPendingPurge(player);
+                bool hadPurge = TakePendingPurge(player) is not null;
                 PendingSession? pending = GetPending(player);
                 if (pending is not null)
                 {
@@ -735,7 +755,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             case "purge":
             case "uninstall-purge":
             {
-                bool confirmed = args.Length > 1
+                bool confirmed = args.Length == 2
                     && string.Equals(args[1].Trim(), "confirm", StringComparison.OrdinalIgnoreCase);
 
                 if (!confirmed)
@@ -743,7 +763,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                     PurgeScanSummary scan = SiphonAffixService.ScanSiphonOrbs(player);
                     if (scan.TotalCount == 0)
                     {
-                        ClearPendingPurge(player);
+                        TakePendingPurge(player);
                         await TellPlayerAsync(
                             player,
                             "Orb of Siphoning purge scan: 0 Empty and 0 Charged Orbs found on this character or in accessible stashes. Check any other characters on your account before disabling siphon-orb.")
@@ -768,10 +788,9 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                     return;
                 }
 
-                PendingPurge? armed = GetPendingPurge(player);
+                PendingPurge? armed = TakePendingPurge(player);
                 if (armed is null || DateTimeOffset.UtcNow > armed.ExpiresAtUtc)
                 {
-                    ClearPendingPurge(player);
                     await TellPlayerAsync(
                         player,
                         "No active purge confirmation (or it expired). Run '/siphon purge' first to review what will be removed, then '/siphon purge confirm'.")
@@ -779,10 +798,8 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                     return;
                 }
 
-                ClearPendingPurge(player);
-                if (GetPending(player) is { } openSession)
+                if (ClearPending(player) is { } openSession)
                 {
-                    ClearPending(player);
                     await NotifyResultAsync(
                         player,
                         openSession.SessionToken,
@@ -792,7 +809,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                         closePicker: true).ConfigureAwait(false);
                 }
 
-                PurgeCommitResult purged = await SiphonAffixService.PurgeSiphonOrbsAsync(player, armed.Scan).ConfigureAwait(false);
+                PurgeCommitResult purged = await service.PurgeSiphonOrbsAsync(player, armed.Scan).ConfigureAwait(false);
                 await TellPlayerAsync(player, purged.Message).ConfigureAwait(false);
                 return;
             }
@@ -893,28 +910,14 @@ public sealed class SiphonOrbMod : IMod, IDisposable
     private void SetPending(Player player, PendingSession session) =>
         _pending.GetOrCreateValue(player).Current = session;
 
-    private void ClearPending(Player player)
-    {
-        if (_pending.TryGetValue(player, out PlayerSessionSlot? slot))
-            slot.Current = null;
-    }
+    private PendingSession? ClearPending(Player player) =>
+        _pending.TryGetValue(player, out var slot) ? Interlocked.Exchange(ref slot.Current, null) : null;
 
-    private PendingPurge? GetPendingPurge(Player player) =>
-        _pending.TryGetValue(player, out PlayerSessionSlot? slot) ? slot.Purge : null;
+    private PendingPurge? TakePendingPurge(Player player) =>
+        _pending.TryGetValue(player, out var slot) ? Interlocked.Exchange(ref slot.Purge, null) : null;
 
     private void SetPendingPurge(Player player, PendingPurge purge) =>
         _pending.GetOrCreateValue(player).Purge = purge;
-
-    private bool ClearPendingPurge(Player player)
-    {
-        if (_pending.TryGetValue(player, out PlayerSessionSlot? slot) && slot.Purge is not null)
-        {
-            slot.Purge = null;
-            return true;
-        }
-
-        return false;
-    }
 
     private string NextSessionToken() =>
         $"siphon-{Guid.NewGuid():N}";

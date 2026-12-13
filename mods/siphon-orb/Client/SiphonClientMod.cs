@@ -57,7 +57,9 @@ public sealed class SiphonClientMod : IClientMod
     private int _openCount;
     private bool _submissionInFlight;
     private bool _needsLayoutSettle;
-    private bool _uiCreationFailed;
+    private nint _mountedHud;
+    private static readonly GamePanel[] StashPanels = Enum.GetValues<GamePanel>()
+        .Where(panel => panel == GamePanel.Stash || panel.ToString() is "GuildStash" or "TradeStash").ToArray();
     private bool _unloading;
 
     public IUiWindow? Window => _window;
@@ -71,7 +73,6 @@ public sealed class SiphonClientMod : IClientMod
     {
         ArgumentNullException.ThrowIfNull(context);
         _unloading = false;
-        _uiCreationFailed = false;
         _submissionInFlight = false;
         _needsLayoutSettle = false;
         _page = 0;
@@ -116,20 +117,19 @@ public sealed class SiphonClientMod : IClientMod
         game.Lifecycle.Disconnected += OnDisconnected;
         game.Lifecycle.AreaLeft += OnAreaLeft;
         game.Lifecycle.Frame += OnFrame;
-        game.Screens.HudChanged += OnHudChanged;
         game.Screens.ScreenChanged += OnScreenChanged;
     }
 
     public void Unload()
     {
         _unloading = true;
+        TryCancel();
         if (_context is { } context)
         {
             IGameServices game = context.Game;
             game.Lifecycle.Disconnected -= OnDisconnected;
             game.Lifecycle.AreaLeft -= OnAreaLeft;
             game.Lifecycle.Frame -= OnFrame;
-            game.Screens.HudChanged -= OnHudChanged;
             game.Screens.ScreenChanged -= OnScreenChanged;
             try { game.Tooltips.HideTooltip(); }
             catch { }
@@ -142,14 +142,13 @@ public sealed class SiphonClientMod : IClientMod
         _page = 0;
         _submissionInFlight = false;
         _needsLayoutSettle = false;
-        _uiCreationFailed = false;
         _context = null;
     }
 
     /// <summary>Selects a modifier row in the currently visible page of the open picker.</summary>
     public bool SelectRow(int visibleSlotIndex)
     {
-        if (_activePicker is null || _submissionInFlight)
+        if (_activePicker is null || _submissionInFlight || (uint)visibleSlotIndex >= SiphonProtocol.MaxPickerAffixRows)
             return false;
 
         int dataIndex = (_page * SiphonProtocol.MaxPickerAffixRows) + visibleSlotIndex;
@@ -197,19 +196,31 @@ public sealed class SiphonClientMod : IClientMod
                 : $"Imbuing stored modifier over [{chosen.SlotTag}] {TruncateText(chosen.StatText, 50)}...",
             ColorGoldRgba);
 
-        _context.Net.Send(new SelectSiphonAffixRequest(_activePicker.SessionToken, _selectedAffixIndex));
-        return true;
+        try
+        {
+            _context.Net.Send(new SelectSiphonAffixRequest(_activePicker.SessionToken, _selectedAffixIndex));
+            return true;
+        }
+        catch (Exception)
+        {
+            CloseSessionLocally();
+            return false;
+        }
     }
 
     /// <summary>Cancels the active picker session without consuming any orb.</summary>
     public void CancelPicker()
     {
-        if (_context is not null && _activePicker is { } active && !_submissionInFlight)
-        {
-            _context.Net.Send(new CancelSiphonPicker(active.SessionToken));
-        }
-
+        TryCancel();
         CloseSessionLocally();
+    }
+
+    private void TryCancel()
+    {
+        if (_context is null || _activePicker is not { } active || _submissionInFlight)
+            return;
+        try { _context.Net.Send(new CancelSiphonPicker(active.SessionToken)); }
+        catch (Exception) { } // The transport can already be gone during teardown.
     }
 
     private static void RegisterDynamicDatDeclarations(IClientContext context, IGameServices game)
@@ -343,27 +354,24 @@ public sealed class SiphonClientMod : IClientMod
         }
     }
 
-    private void OnDisconnected(string? _) => DispatchOnGameThread(CloseSessionLocally);
+    private void OnDisconnected(string? _) => DispatchOnGameThread(EndArea);
+    private void OnAreaLeft(string _) => DispatchOnGameThread(EndArea);
 
-    private void OnAreaLeft(string _) => DispatchOnGameThread(CloseSessionLocally);
-
-    private void OnHudChanged(HudChangedEventArgs args)
+    private void EndArea()
     {
-        DispatchOnGameThread(() =>
-        {
-            _uiCreationFailed = false;
-            CloseSessionLocally();
-            // Old InGameUI was freed together with embedded windows; avoid closing into freed native memory.
-            ReleaseWindow(closeNative: args.OldHud == nint.Zero);
-        });
+        ReleaseWindow(closeNative: true);
+        CloseSessionLocally();
     }
+
+    private bool HasLiveHud() => _mountedHud != 0
+        && _context?.Game.Screens.GetPanelControl(GamePanel.Hud)?.NativeHandle == _mountedHud;
 
     private void OnScreenChanged(ScreenChangedEventArgs args)
     {
-        if (_unloading || _activePicker is null || _window is not { IsOpen: true, Visible: true })
+        if (_unloading || _activePicker is null || !HasLiveHud() || _window is not { IsOpen: true, Visible: true })
             return;
 
-        if (args.Panel is GamePanel.Inventory or GamePanel.Stash or GamePanel.GuildStash or GamePanel.TradeStash or GamePanel.Hud)
+        if (args.Panel is GamePanel.Inventory or GamePanel.Hud || StashPanels.Contains(args.Panel))
         {
             PositionWindowSafely();
         }
@@ -371,7 +379,15 @@ public sealed class SiphonClientMod : IClientMod
 
     private void OnFrame(float _)
     {
-        if (_unloading || !_needsLayoutSettle)
+        if (_unloading || _window is null || _activePicker is null)
+            return;
+        if (!HasLiveHud())
+        {
+            ReleaseWindow(closeNative: false);
+            CancelPicker();
+            return;
+        }
+        if (!_needsLayoutSettle)
             return;
 
         _needsLayoutSettle = false;
@@ -386,7 +402,7 @@ public sealed class SiphonClientMod : IClientMod
         if (_unloading || !args.IsDown || args.IsRepeat || args.IsTextInputFocused)
             return;
 
-        if (args.VirtualKey == VkEscape && _activePicker is not null && _window is { IsOpen: true, Visible: true })
+        if (args.VirtualKey == VkEscape && _activePicker is not null && HasLiveHud() && _window is { IsOpen: true, Visible: true })
         {
             args.Handled = true;
             CancelPicker();
@@ -407,7 +423,7 @@ public sealed class SiphonClientMod : IClientMod
 
         context.Scheduler.RunOnGameThread(() =>
         {
-            if (_unloading || _context is null)
+            if (_unloading || !ReferenceEquals(_context, context))
                 return;
             action();
         });
@@ -418,17 +434,27 @@ public sealed class SiphonClientMod : IClientMod
         if (_unloading || _context is null)
             return;
 
+        if (picker is null || !SiphonProtocol.ValidToken(picker.SessionToken)
+            || picker.Mode is not (SiphonPickerMode.Steal or SiphonPickerMode.Imbue)
+            || (picker.Mode == SiphonPickerMode.Imbue) != (picker.StoredAffix is not null)
+            || picker.Affixes is not { Count: > 0 and <= SiphonProtocol.MaxAffixes }
+            || picker.Affixes.Where((a, i) => a is null || a.Index != i || a.StatText is not { Length: <= 4096 }
+                || a.DisplayName is { Length: > 512 } || a.DisabledReason is { Length: > 1024 }).Any()
+            || picker.TargetItemName is not { Length: <= 512 } || picker.TargetBaseType is not { Length: <= 512 }
+            || picker.PromptText is { Length: > 1024 } || picker.StoredAffix is { StatText: not { Length: <= 4096 } })
+            return;
+
         _activePicker = picker;
         _selectedAffixIndex = -1; // Deliberate choice: never pre-select a modifier on open.
         _submissionInFlight = false;
         _page = 0;
         _openCount++;
 
-        if (!EnsureWindowLoaded())
+        if (!EnsureWindowLoaded() || _window is not { IsOpen: true })
+        {
+            CancelPicker();
             return;
-
-        if (_window is not { IsOpen: true })
-            return;
+        }
 
         _window.Visible = true;
         _window.SetProperty("siphon_mode", picker.Mode.ToString());
@@ -497,9 +523,15 @@ public sealed class SiphonClientMod : IClientMod
             return;
 
         // Verify session token so delayed responses from an earlier picker never close or mutate a newer picker (SO-09).
-        if (_activePicker is null
+        if (_activePicker is null || result is null || result.Message is not { Length: <= 8192 }
             || !string.Equals(_activePicker.SessionToken, result.SessionToken, StringComparison.Ordinal))
         {
+            return;
+        }
+
+        if (!HasLiveHud())
+        {
+            EndArea();
             return;
         }
 
@@ -529,26 +561,21 @@ public sealed class SiphonClientMod : IClientMod
         if (_unloading || _context is null)
             return false;
 
-        if (_window is { IsOpen: true })
+        if (HasLiveHud() && _window is { IsOpen: true })
             return true;
 
-        if (_uiCreationFailed)
-            return false;
-
         ReleaseWindow(closeNative: false);
-
         IUiWindow loaded;
         try
         {
-            // Mount onto the live InGameUI panel so area transitions never hit a stale captured UI root.
-            if (_context.Game.Screens.GetPanelControl(GamePanel.Hud) is { Visible: true, NativeHandle: not 0 } hud)
-                loaded = _context.Game.Ui.CreateWindowInto(hud, SiphonProtocol.PickerUiPath, SiphonProtocol.PickerWindowId);
-            else
-                loaded = _context.Game.Ui.Load(SiphonProtocol.PickerUiPath, SiphonProtocol.PickerWindowId);
+            // Use only the live HUD. A root captured in a previous area is unsafe.
+            if (_context.Game.Screens.GetPanelControl(GamePanel.Hud) is not { Visible: true, NativeHandle: not 0 } hud)
+                return false;
+            loaded = _context.Game.Ui.CreateWindowInto(hud, SiphonProtocol.PickerUiPath, SiphonProtocol.PickerWindowId);
+            _mountedHud = hud.NativeHandle;
         }
         catch
         {
-            _uiCreationFailed = true;
             return false;
         }
 
@@ -561,7 +588,6 @@ public sealed class SiphonClientMod : IClientMod
         {
             try { loaded.Close(); }
             catch { }
-            _uiCreationFailed = true;
             return false;
         }
 
@@ -622,15 +648,8 @@ public sealed class SiphonClientMod : IClientMod
     {
         ReleaseWindow(closeNative: false);
 
-        if (!_unloading && _context is not null && _activePicker is { } active && !_submissionInFlight)
-        {
-            _context.Net.Send(new CancelSiphonPicker(active.SessionToken));
-        }
-
-        _activePicker = null;
-        _selectedAffixIndex = -1;
-        _submissionInFlight = false;
-        _page = 0;
+        if (!_unloading) TryCancel();
+        CloseSessionLocally();
     }
 
     private void ReleaseWindow(bool closeNative)
@@ -646,17 +665,18 @@ public sealed class SiphonClientMod : IClientMod
         {
             _window = null;
             window.Closed -= OnWindowClosed;
-            if (closeNative)
+            if (closeNative && HasLiveHud())
             {
                 try { window.Close(); }
                 catch { }
             }
         }
+        _mountedHud = 0;
     }
 
     private void PositionWindowSafely()
     {
-        if (_context is null || _window is not { IsOpen: true } window)
+        if (_context is null || !HasLiveHud() || _window is not { IsOpen: true } window)
             return;
 
         IGameServices game = _context.Game;
@@ -676,12 +696,12 @@ public sealed class SiphonClientMod : IClientMod
         bool hasInv = invOpen && invRect.Width > 1f;
 
         UiRect stashRect = default;
-        if (game.Screens.IsPanelOpen(GamePanel.Stash))
-            stashRect = game.Screens.GetPanelControl(GamePanel.Stash)?.Rect ?? default;
-        else if (game.Screens.IsPanelOpen(GamePanel.GuildStash))
-            stashRect = game.Screens.GetPanelControl(GamePanel.GuildStash)?.Rect ?? default;
-        else if (game.Screens.IsPanelOpen(GamePanel.TradeStash))
-            stashRect = game.Screens.GetPanelControl(GamePanel.TradeStash)?.Rect ?? default;
+        foreach (GamePanel panel in StashPanels)
+        {
+            if (!game.Screens.IsPanelOpen(panel)) continue;
+            stashRect = game.Screens.GetPanelControl(panel)?.Rect ?? default;
+            if (stashRect.Width > 1f) break;
+        }
         bool hasStash = stashRect.Width > 1f;
 
         float maxX = Math.Max(ScreenMarginVu, screenW - winW - ScreenMarginVu);
@@ -729,7 +749,13 @@ public sealed class SiphonClientMod : IClientMod
             targetX = Math.Clamp((screenW - winW) / 2f, ScreenMarginVu, maxX);
         }
 
-        window.MoveTo(targetX, targetY);
+        // SetPosition is relative to the parent's layout. Measure its origin
+        // using the public API available in the release build's SDK.
+        window.SetPosition(0, 0);
+        window.UpdateLayout();
+        UiRect origin = window.Rect;
+        window.SetPosition(MathF.Round(targetX - origin.X), MathF.Round(targetY - origin.Y));
+        window.UpdateLayout();
     }
 
     private void RefreshRowStates()
@@ -785,16 +811,14 @@ public sealed class SiphonClientMod : IClientMod
                 {
                     tagLabel.Visible = true;
                     tagLabel.Text = FormatSlotBadge(opt);
-                    SetLabelColor(tagLabel, opt.Selectable ? ColorGoldRgba : ColorErrorRgba,
-                        opt.Selectable ? "rgb( 227, 194, 146 )" : "rgb( 242, 121, 103 )");
+                    SetLabelColor(tagLabel, opt.Selectable ? ColorGoldRgba : ColorErrorRgba);
                 }
 
                 if (statLabel is not null)
                 {
                     statLabel.Visible = true;
                     statLabel.Text = opt.StatText;
-                    SetLabelColor(statLabel, opt.Selectable ? ColorModBlueRgba : ColorLockedStatRgba,
-                        opt.Selectable ? "rgb( 136, 136, 255 )" : "rgb( 142, 134, 142 )");
+                    SetLabelColor(statLabel, opt.Selectable ? ColorModBlueRgba : ColorLockedStatRgba);
                 }
 
                 if (stateLabel is not null)
@@ -802,10 +826,7 @@ public sealed class SiphonClientMod : IClientMod
                     stateLabel.Visible = true;
                     stateLabel.Text = FormatAffixNameOrLock(opt);
                     uint nameRgba = !opt.Selectable ? ColorErrorRgba : isSelected ? ColorGoldRgba : ColorMutedRgba;
-                    string nameExpr = !opt.Selectable
-                        ? "rgb( 242, 121, 103 )"
-                        : isSelected ? "rgb( 227, 194, 146 )" : "rgb( 183, 171, 152 )";
-                    SetLabelColor(stateLabel, nameRgba, nameExpr);
+                    SetLabelColor(stateLabel, nameRgba);
                 }
             }
             else
@@ -877,7 +898,7 @@ public sealed class SiphonClientMod : IClientMod
 
     private TooltipContent? BuildRowTooltip(int visibleSlotIndex)
     {
-        if (_activePicker is null || _window is not { IsOpen: true, Visible: true })
+        if (_activePicker is null || !HasLiveHud() || _window is not { IsOpen: true, Visible: true })
             return null;
 
         int dataIndex = (_page * SiphonProtocol.MaxPickerAffixRows) + visibleSlotIndex;
@@ -938,7 +959,7 @@ public sealed class SiphonClientMod : IClientMod
             catch { }
         }
 
-        if (_window is { IsOpen: true } window)
+        if (HasLiveHud() && _window is { IsOpen: true } window)
         {
             window.Visible = false;
         }
@@ -970,23 +991,12 @@ public sealed class SiphonClientMod : IClientMod
         if (_window is { IsOpen: true } window && window.Find<ILabel>("status_label") is { } label)
         {
             label.Text = text;
-            string expr = rgbaColor switch
-            {
-                ColorErrorRgba => "rgb( 242, 121, 103 )",
-                ColorSuccessRgba => "rgb( 164, 221, 124 )",
-                ColorGoldRgba => "rgb( 227, 194, 146 )",
-                ColorMutedRgba => "rgb( 183, 171, 152 )",
-                _ => "rgb( 232, 223, 208 )",
-            };
-            SetLabelColor(label, rgbaColor, expr);
+            SetLabelColor(label, rgbaColor);
         }
     }
 
-    private static void SetLabelColor(ILabel label, uint rgbaColor, string colorExpr)
-    {
-        label.ForegroundColor = colorExpr;
-        label.SetForegroundColorRgba(rgbaColor);
-    }
+    private static void SetLabelColor(ILabel label, uint rgbaColor) =>
+        label.ForegroundColor = $"rgb( {rgbaColor >> 24}, {(rgbaColor >> 16) & 255}, {(rgbaColor >> 8) & 255} )";
 
     private static string FormatSlotBadge(SiphonAffixOption opt)
     {

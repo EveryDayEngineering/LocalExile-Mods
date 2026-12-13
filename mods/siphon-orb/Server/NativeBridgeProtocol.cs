@@ -25,7 +25,7 @@ internal sealed class NativeBridgeProtocol
     public const int ChunkHeaderBytes = 22;
     public const int MaxRulesetPayloadBytes = 0xFFFF;
     public const int DefaultChunkPayloadBytes = 60_000;
-    public const int DefaultMaxReassembledBytes = 4 * 1024 * 1024;
+    public const int DefaultMaxReassembledBytes = 128 * 1024;
 
     public const string SystemChannel = "__host";
     public const string ModChannel = SiphonProtocol.ChannelName;
@@ -84,6 +84,9 @@ internal sealed class NativeBridgeProtocol
     /// </summary>
     public async Task<bool> TryHandleRulesetActionAsync(Player player, byte[] message)
     {
+        if (player.Closed || player.LeavingArea || InstanceRulesets.ActionLength(message) != message.Length)
+            return false;
+
         byte row;
         byte[] payload;
         try { (row, payload) = InstanceRulesets.ReadAction(message); }
@@ -130,9 +133,10 @@ internal sealed class NativeBridgeProtocol
         if (!string.Equals(channel, ModChannel, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        // Receiving a message on our mod channel implies the client plugin is loaded even if handshake raced.
-        status.HasNativeHost = true;
-        status.HasSiphonPlugin = true;
+        // Only a valid host handshake establishes readiness. An arbitrary
+        // channel message must never enable custom drops or /siphon give.
+        if (!IsPluginReady(player) || payloadJson.Length > 512)
+            return true;
 
         if (string.Equals(messageType, SiphonProtocol.SelectAffixMessageType, StringComparison.Ordinal))
         {
@@ -295,6 +299,8 @@ internal sealed class NativeBridgeProtocol
                 if (replies.TryUpdate(dedupeKey, nowTicks, previousTicks))
                     return true;
             }
+            else if (replies.Count >= MaxBusEntries)
+                return false;
             else if (replies.TryAdd(dedupeKey, nowTicks))
             {
                 return true;
@@ -321,6 +327,9 @@ internal sealed class NativeBridgeProtocol
                     handshakes.TryRemove(kv.Key, out _);
             }
         }
+
+        if (handshakes.Count >= MaxBusEntries && !handshakes.ContainsKey(connectionKey))
+            return;
 
         // Exact 4-slot BCL layout shared with GatewayBridgeBus and ServerBridgeLite:
         // [rulesetId, envelopeBytes, isChatFallback, utcTicks]
@@ -389,34 +398,25 @@ internal sealed class NativeBridgeProtocol
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 return false;
 
-            if (TryGetPropertyIgnoreCase(doc.RootElement, "protocolVersion", out JsonElement protoEl)
-                && protoEl.ValueKind == JsonValueKind.Number
-                && protoEl.TryGetInt32(out int protoVer)
-                && protoVer != ProtocolVersion)
-            {
+            if (!TryGetPropertyIgnoreCase(doc.RootElement, "protocolVersion", out JsonElement proto)
+                || proto.ValueKind != JsonValueKind.Number || !proto.TryGetInt32(out int version) || version != ProtocolVersion
+                || !TryGetPropertyIgnoreCase(doc.RootElement, "installedMods", out JsonElement mods)
+                || mods.ValueKind != JsonValueKind.Array)
                 return false;
-            }
 
-            if ((TryGetPropertyIgnoreCase(doc.RootElement, "installedMods", out JsonElement mods)
-                 || TryGetPropertyIgnoreCase(doc.RootElement, "mods", out mods))
-                && mods.ValueKind == JsonValueKind.Array)
+            foreach (JsonElement entry in mods.EnumerateArray())
             {
-                foreach (JsonElement entry in mods.EnumerateArray())
-                {
-                    if (entry.ValueKind == JsonValueKind.Object
-                        && TryGetPropertyIgnoreCase(entry, "id", out JsonElement idProp)
-                        && idProp.ValueKind == JsonValueKind.String
-                        && string.Equals(idProp.GetString(), SiphonProtocol.ModId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        hasSiphonPlugin = true;
-                        break;
-                    }
-                }
+                if (entry.ValueKind != JsonValueKind.Object
+                    || !TryGetPropertyIgnoreCase(entry, "id", out JsonElement id)
+                    || id.ValueKind != JsonValueKind.String)
+                    return false;
+                if (string.Equals(id.GetString(), SiphonProtocol.ModId, StringComparison.OrdinalIgnoreCase))
+                    hasSiphonPlugin = true;
             }
 
             return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
@@ -429,7 +429,7 @@ internal sealed class NativeBridgeProtocol
         try
         {
             using JsonDocument doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || doc.RootElement.GetPropertyCount() != 2)
                 return false;
 
             if (!TryGetPropertyIgnoreCase(doc.RootElement, "sessionToken", out JsonElement tokEl)
@@ -438,13 +438,13 @@ internal sealed class NativeBridgeProtocol
 
             if (!TryGetPropertyIgnoreCase(doc.RootElement, "affixIndex", out JsonElement idxEl)
                 || idxEl.ValueKind != JsonValueKind.Number
-                || !idxEl.TryGetInt32(out affixIndex))
+                || !idxEl.TryGetInt32(out affixIndex) || (uint)affixIndex >= SiphonProtocol.MaxAffixes)
                 return false;
 
             sessionToken = tokEl.GetString() ?? string.Empty;
-            return !string.IsNullOrWhiteSpace(sessionToken);
+            return SiphonProtocol.ValidToken(sessionToken);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
@@ -456,7 +456,7 @@ internal sealed class NativeBridgeProtocol
         try
         {
             using JsonDocument doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || doc.RootElement.GetPropertyCount() != 1)
                 return false;
 
             if (!TryGetPropertyIgnoreCase(doc.RootElement, "sessionToken", out JsonElement tokEl)
@@ -464,9 +464,9 @@ internal sealed class NativeBridgeProtocol
                 return false;
 
             sessionToken = tokEl.GetString() ?? string.Empty;
-            return !string.IsNullOrWhiteSpace(sessionToken);
+            return SiphonProtocol.ValidToken(sessionToken);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
@@ -671,7 +671,7 @@ internal sealed class NativeBridgeProtocol
         payloadJson = string.Empty;
         sequence = 0;
 
-        if (frame.Length < 22) return false;
+        if (frame.Length is < 22 or > DefaultMaxReassembledBytes) return false;
         int offset = 0;
         if (BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4)) != EnvelopeMagic)
             return false;
@@ -684,19 +684,22 @@ internal sealed class NativeBridgeProtocol
 
         ushort channelLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
         offset += 2;
-        if (offset + channelLen + 2 > frame.Length) return false;
+        if (channelLen is 0 or > 128 || offset + channelLen + 2 > frame.Length
+            || !System.Text.Unicode.Utf8.IsValid(frame.Slice(offset, channelLen))) return false;
         channel = Encoding.UTF8.GetString(frame.Slice(offset, channelLen));
         offset += channelLen;
 
         ushort typeLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
         offset += 2;
-        if (offset + typeLen + 4 > frame.Length) return false;
+        if (typeLen is 0 or > 128 || offset + typeLen + 4 > frame.Length
+            || !System.Text.Unicode.Utf8.IsValid(frame.Slice(offset, typeLen))) return false;
         messageType = Encoding.UTF8.GetString(frame.Slice(offset, typeLen));
         offset += typeLen;
 
         uint payloadLen = BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4));
         offset += 4;
-        if (payloadLen > int.MaxValue || offset + (long)payloadLen + 8 > frame.Length) return false;
+        if (offset + (long)payloadLen + 8 != frame.Length
+            || !System.Text.Unicode.Utf8.IsValid(frame.Slice(offset, (int)payloadLen))) return false;
         payloadJson = Encoding.UTF8.GetString(frame.Slice(offset, (int)payloadLen));
         offset += (int)payloadLen;
 
@@ -750,7 +753,7 @@ internal sealed class NativeBridgeProtocol
             public long LastTicks = nowTicks;
         }
 
-        private const int MaxPendingTransfers = 16;
+        private const int MaxPendingTransfers = 4;
         private static readonly long TimeoutTicks = TimeSpan.FromSeconds(30).Ticks;
 
         private readonly Dictionary<uint, Transfer> _transfers = [];
@@ -774,13 +777,14 @@ internal sealed class NativeBridgeProtocol
             uint chunkLen = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(18, 4));
 
             if (transferId == 0
-                || totalChunks == 0
+                || totalChunks is 0 or > 128
+                || totalChunks > totalBytes
                 || chunkIndex >= totalChunks
                 || totalBytes == 0
                 || totalBytes > (uint)maxReassembledBytes
                 || chunkLen == 0
                 || chunkLen > totalBytes
-                || ChunkHeaderBytes + (long)chunkLen > chunkFrame.Length)
+                || ChunkHeaderBytes + (long)chunkLen != chunkFrame.Length)
             {
                 return false;
             }
@@ -808,9 +812,13 @@ internal sealed class NativeBridgeProtocol
                     return false;
                 }
 
-                transfer.LastTicks = now;
                 if (transfer.Chunks[chunkIndex] is { } dup)
-                    return dup.Length == data.Length;
+                {
+                    if (data.Span.SequenceEqual(dup)) return true;
+                    _transfers.Remove(transferId);
+                    return false;
+                }
+                transfer.LastTicks = now;
 
                 if (transfer.ReceivedBytes + data.Length > transfer.TotalBytes)
                 {

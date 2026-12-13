@@ -19,7 +19,7 @@
       "type": "bool",
       "default": false,
       "label": "Allow Cross-Item-Class Imbuing",
-      "description": "When false (default), Charged Orbs can only imbue modifiers onto destination items with compatible item classes, domains, and tags. Enable to allow unrestricted cross-class imbuing."
+      "description": "When false (default), Charged Orbs can only imbue modifiers onto destination items with compatible item classes, domains, and tags. Enabling this bypasses class, domain and tag checks. Item level, modifier groups, crafting restrictions and affix limits still apply."
     },
     "preserveExactRolledValues": {
       "type": "bool",

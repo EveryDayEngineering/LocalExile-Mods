@@ -9,156 +9,19 @@ namespace LocalExile.Mods.SiphonOrb;
 internal sealed record ItemLocation(
     AccountStash? Stash,
     int? Tab,
-    byte StashKind,
     byte Row,
     uint InventoryId,
     uint ItemId,
-    InventoryItem InventoryItem,
-    Item Item,
-    bool IsWorn)
+    InventoryItem InventoryItem)
 {
-    public ItemMoves.Spot ToSpot() => new(Tab, Row, ItemId);
-}
+    public Item Item => InventoryItem.Item;
 
-internal sealed record ModFingerprint(ushort Hash, int[] Values)
-{
-    public bool Matches(ItemMod mod) =>
-        mod.Hash == Hash && mod.Values.SequenceEqual(Values);
-}
-
-internal sealed record ItemFingerprint(
-    byte? StashKind,
-    int? StashTab,
-    byte InventoryRow,
-    uint InventoryId,
-    uint ItemId,
-    byte X,
-    byte Y,
-    uint TypeHash,
-    ItemRarity Rarity,
-    bool Identified,
-    bool Corrupted,
-    bool Mirrored,
-    bool Vestigial,
-    int FracturedCount,
-    IReadOnlyList<ModFingerprint> ExplicitMods)
-{
-    public static ItemFingerprint Capture(ItemLocation loc)
-    {
-        var explicits = new List<ModFingerprint>();
-        foreach (ItemMod mod in loc.Item.Mods)
-        {
-            if (mod.Section == ModSection.Explicit)
-                explicits.Add(new ModFingerprint(mod.Hash, [.. mod.Values]));
-        }
-
-        return new ItemFingerprint(
-            StashKind: loc.Stash is not null ? loc.StashKind : null,
-            StashTab: loc.Tab,
-            InventoryRow: loc.Row,
-            InventoryId: loc.InventoryId,
-            ItemId: loc.ItemId,
-            X: loc.InventoryItem.X,
-            Y: loc.InventoryItem.Y,
-            TypeHash: loc.Item.TypeHash,
-            Rarity: loc.Item.Rarity,
-            Identified: loc.Item.Identified,
-            Corrupted: loc.Item.Corrupted,
-            Mirrored: loc.Item.Mirrored,
-            Vestigial: loc.Item.Vestigial,
-            FracturedCount: loc.Item.FracturedCount,
-            ExplicitMods: explicits);
-    }
-
-    public bool Matches(ItemLocation live)
-    {
-        byte? liveKind = live.Stash is not null ? live.StashKind : null;
-        if (liveKind != StashKind
-            || live.Tab != StashTab
-            || live.Row != InventoryRow
-            || live.InventoryId != InventoryId
-            || live.ItemId != ItemId
-            || live.InventoryItem.X != X
-            || live.InventoryItem.Y != Y)
-        {
-            return false;
-        }
-
-        Item item = live.Item;
-        if (item.TypeHash != TypeHash
-            || item.Rarity != Rarity
-            || item.Identified != Identified
-            || item.Corrupted != Corrupted
-            || item.Mirrored != Mirrored
-            || item.Vestigial != Vestigial
-            || item.FracturedCount != FracturedCount)
-        {
-            return false;
-        }
-
-        int explicitIdx = 0;
-        foreach (ItemMod mod in item.Mods)
-        {
-            if (mod.Section != ModSection.Explicit)
-                continue;
-
-            if (explicitIdx >= ExplicitMods.Count || !ExplicitMods[explicitIdx].Matches(mod))
-                return false;
-
-            explicitIdx++;
-        }
-
-        return explicitIdx == ExplicitMods.Count;
-    }
-}
-
-internal sealed record CurrencyFingerprint(
-    byte? StashKind,
-    int? StashTab,
-    byte InventoryRow,
-    uint InventoryId,
-    uint ItemId,
-    uint TypeHash,
-    ushort StoredModHash16,
-    int[] StoredModValues)
-{
-    public static CurrencyFingerprint Capture(ItemLocation loc, StoredAffix? stored) =>
-        new(
-            StashKind: loc.Stash is not null ? loc.StashKind : null,
-            StashTab: loc.Tab,
-            InventoryRow: loc.Row,
-            InventoryId: loc.InventoryId,
-            ItemId: loc.ItemId,
-            TypeHash: loc.Item.TypeHash,
-            StoredModHash16: stored?.ModHash16 ?? 0,
-            StoredModValues: stored is not null ? [.. stored.RolledValues] : []);
-
-    public bool Matches(ItemLocation live, StoredAffix? liveStored)
-    {
-        byte? liveKind = live.Stash is not null ? live.StashKind : null;
-        if (liveKind != StashKind
-            || live.Tab != StashTab
-            || live.Row != InventoryRow
-            || live.InventoryId != InventoryId
-            || live.ItemId != ItemId
-            || live.Item.TypeHash != TypeHash
-            || live.Item.StackSize < 1)
-        {
-            return false;
-        }
-
-        if (TypeHash == SiphonProtocol.ChargedOrbTypeHash)
-        {
-            if (liveStored is null
-                || liveStored.ModHash16 != StoredModHash16
-                || !liveStored.RolledValues.SequenceEqual(StoredModValues))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    // Both containers return the immutable placement itself. A move, a stack edit, a
+    // same-id replacement or a cache reload must invalidate the original selection.
+    public bool Matches(ItemLocation live) =>
+        ReferenceEquals(Stash, live.Stash) && Tab == live.Tab && Row == live.Row
+        && InventoryId == live.InventoryId && ItemId == live.ItemId
+        && ReferenceEquals(InventoryItem, live.InventoryItem);
 }
 
 internal sealed record AffixSnapshot(
@@ -173,7 +36,7 @@ internal sealed record AffixSnapshot(
     int Tier,
     IReadOnlyList<int> RolledValues,
     ushort ModHash16,
-    bool IsFractured,
+    string? LockedReason,
     bool IsCrafted)
 {
     public string SlotTag => IsPrefix ? "Prefix" : IsSuffix ? "Suffix" : "Mod";
@@ -236,22 +99,7 @@ internal sealed record ImbueCommitResult(
     AffixSnapshot? ReplacedAffix = null,
     StoredAffix? AppliedAffix = null);
 
-internal enum PurgeContainerKind : byte
-{
-    Inventory = 0,
-    PersonalStash = 1,
-    TradeStash = 2,
-    GuildStash = 3,
-}
-
-internal sealed record PurgePinnedOrb(
-    PurgeContainerKind Container,
-    byte Row,
-    int Tab,
-    uint ItemId,
-    uint TypeHash,
-    ushort StackSize,
-    string ContentFingerprint);
+internal sealed record PurgePinnedOrb(AccountStash? Stash, int Tab, byte Row, InventoryItem Placement);
 
 internal sealed record PurgeScanSummary(
     int EmptyCount,
@@ -260,7 +108,6 @@ internal sealed record PurgeScanSummary(
     int PersonalStashCount,
     int GuildStashCount,
     int TradeStashCount,
-    bool IncludedGuildStash,
     IReadOnlyList<PurgePinnedOrb> PinnedOrbs)
 {
     public int TotalCount => EmptyCount + ChargedCount;
@@ -279,10 +126,6 @@ internal sealed record PurgeCommitResult(
 internal sealed class SiphonAffixService
 {
     private const byte StashInventoryRow = 26;
-    private const byte AtlasRelicLegacyRow = 62;
-    private const byte AtlasRelicBoard1Row = 89;
-    private const byte AtlasRelicBoard2Row = 90;
-    private const byte AtlasRelicBoard3Row = 91;
     private const string SourceClassContentKey = "siphon.source_class";
 
     private static readonly Regex PlaceholderRegex = new(@"\{(\d+)(?::([^}]+))?\}", RegexOptions.Compiled);
@@ -301,8 +144,11 @@ internal sealed class SiphonAffixService
 
     private readonly StatDescriptions? _statDescriptions;
 
-    public SiphonAffixService(StatDescriptions? statDescriptions)
+    private readonly CancellationToken _stopping;
+
+    public SiphonAffixService(StatDescriptions? statDescriptions, CancellationToken stopping = default)
     {
+        _stopping = stopping;
         _statDescriptions = statDescriptions;
     }
 
@@ -321,17 +167,6 @@ internal sealed class SiphonAffixService
         }
 
         return (0, 0);
-    }
-
-    public static bool IsProtectedEquippedOrSpecialRow(byte row, uint itemId)
-    {
-        if (Game.Worn(new ItemMoves.Spot(null, row, itemId)))
-            return true;
-
-        return PlayerInventories.IsMercenaryRow(row)
-            || row == PlayerInventories.AnimatedGuardianEquipment
-            || row == PlayerInventories.Cursor
-            || row is AtlasRelicLegacyRow or AtlasRelicBoard1Row or AtlasRelicBoard2Row or AtlasRelicBoard3Row;
     }
 
     public static PlayerInventories.Shape? ShapeOf(ItemCatalog catalog, Item item)
@@ -505,7 +340,7 @@ internal sealed class SiphonAffixService
 
         if (inventoryId >= AccountStash.GuildFirstInventoryId)
         {
-            if (player.Character.Ssf || !player.GuildStashOpen || !GameEvents.CanManageGuildStash(player) || !Game.StashItemsUsable(player))
+            if (player.Character.Ssf || player.TradeStashOpen || player.StashOpen || !player.GuildStashOpen || !GameEvents.CanManageGuildStash(player) || !Game.StashItemsUsable(player))
             {
                 refusalReason = "Guild stash is closed or you do not have permission to use guild stash items.";
                 return null;
@@ -528,7 +363,7 @@ internal sealed class SiphonAffixService
             if (guildInvItem is null)
                 return null;
 
-            return new ItemLocation(guild, guildTab, InstanceStash.Guild, StashInventoryRow, inventoryId, itemId, guildInvItem, guildInvItem.Item, IsWorn: false);
+            return new ItemLocation(guild, guildTab, StashInventoryRow, inventoryId, itemId, guildInvItem);
         }
 
         if (inventoryId >= AccountStash.FirstInventoryId)
@@ -556,11 +391,17 @@ internal sealed class SiphonAffixService
             if (stashInvItem is null)
                 return null;
 
-            return new ItemLocation(personal, tab, InstanceStash.Personal, StashInventoryRow, inventoryId, itemId, stashInvItem, stashInvItem.Item, IsWorn: false);
+            return new ItemLocation(personal, tab, StashInventoryRow, inventoryId, itemId, stashInvItem);
         }
 
         if (PlayerInventories.Row(inventoryId) is not byte row)
             return null;
+
+        if (row is not (PlayerInventories.MainInventory or PlayerInventories.ExpandedInventory))
+        {
+            refusalReason = "Move the item to your backpack or an open stash tab first.";
+            return null;
+        }
 
         if (row == PlayerInventories.ExpandedInventory && !Game.ExpandedInventoryGranted(player))
         {
@@ -572,8 +413,7 @@ internal sealed class SiphonAffixService
         if (invItem is null)
             return null;
 
-        bool isWorn = Game.Worn(new ItemMoves.Spot(null, row, itemId));
-        return new ItemLocation(null, null, 0, row, inventoryId, itemId, invItem, invItem.Item, isWorn);
+        return new ItemLocation(null, null, row, inventoryId, itemId, invItem);
     }
 
     /// <summary>
@@ -634,18 +474,11 @@ internal sealed class SiphonAffixService
         if (targetLoc.Tab is null && GameEvents.HoldsItems(player, targetLoc.Row))
             return "Items in a locked crafting slot cannot be modified.";
 
-        // Equipped / worn / mercenary / cursor / relic slots.
-        if (currencyLoc.Tab is null && IsProtectedEquippedOrSpecialRow(currencyLoc.Row, currencyLoc.ItemId))
-            return "Currency orb must be in your inventory or an open stash tab.";
-
-        if (targetLoc.Item.MercenaryLocked
-            || (targetLoc.Tab is null && PlayerInventories.IsMercenaryRow(targetLoc.Row)))
-        {
-            return "Mercenary gear cannot be modified while equipped or locked.";
-        }
-
-        if (targetLoc.Tab is null && IsProtectedEquippedOrSpecialRow(targetLoc.Row, targetLoc.ItemId))
-            return "Unequip the item before modifying it with Orb of Siphoning.";
+        if (currencyLoc.Item.StackSize == 0 || currencyLoc.Item.MercenaryLocked || targetLoc.Item.MercenaryLocked
+            || currencyLoc.Item.Reservation is not null || targetLoc.Item.Reservation is not null)
+            return "Reserved or locked items cannot be used.";
+        if (targetLoc.Item.TypeHash is SiphonProtocol.EmptyOrbTypeHash or SiphonProtocol.ChargedOrbTypeHash)
+            return "A Siphon Orb cannot be the target.";
 
         // Item state protections: Vestigial, Mirrored, Corrupted (including corruption-locking mods), Unmodifiable.
         if (targetLoc.Item.Vestigial)
@@ -680,7 +513,7 @@ internal sealed class SiphonAffixService
         string baseName = baseType?.Name ?? $"Item 0x{item.TypeHash:X8}";
         string itemClass = baseType?.Class ?? string.Empty;
         var (maxP, maxS) = GetAffixCaps(item, itemRolls, itemClass);
-        IReadOnlySet<int> fracturedIndexes = item.FracturedIndexes();
+        var protections = new MetacraftRules(item, catalog.Mods);
         Dictionary<ushort, int>? tierMap = baseType is not null && itemRolls is not null
             ? GetTierMap(itemRolls, catalog.Mods, baseType, item.Influences)
             : null;
@@ -713,7 +546,9 @@ internal sealed class SiphonAffixService
                 Tier: tier,
                 RolledValues: values,
                 ModHash16: mod.Hash,
-                IsFractured: fracturedIndexes.Contains(rawIdx),
+                LockedReason: item.FracturedIndexes().Contains(rawIdx) ? "Fractured modifier cannot be changed."
+                    : protections.Protected(rawIdx) ? "A crafted modifier protects this slot."
+                    : InvalidAffix(catalog.Mods.ByHash(mod.Hash), values),
                 IsCrafted: isCrafted));
             explicitIdx++;
         }
@@ -738,28 +573,28 @@ internal sealed class SiphonAffixService
             Affixes: affixes);
     }
 
+    private static string? InvalidAffix(ModCatalog.Mod? mod, IReadOnlyList<int> values)
+    {
+        if (mod is null || mod.Hash == 0 || mod.GenerationType is not (ItemRolls.Prefix or ItemRolls.Suffix))
+            return "Unknown or unsupported explicit modifier.";
+        if (mod.Domain == 26)
+            return "Unveil this modifier first.";
+        if (values.Count != mod.Stats.Count)
+            return "Modifier stat count does not match the catalog.";
+        for (int i = 0; i < values.Count; i++)
+        {
+            var (min, max) = mod.RangeAt(i);
+            if (mod.Stats[i].Id == 0 || mod.Stats[i].Id > Program.Stats.Names.Count || values[i] < min || values[i] > max)
+                return "Invalid stat or roll outside the modifier's tier.";
+        }
+        return null;
+    }
+
     public StoredAffix? ReadStoredAffix(Item chargedOrb, ItemCatalog catalog)
     {
-        ItemMod? chosen = null;
-        int bestPriority = int.MaxValue;
-        foreach (ItemMod mod in chargedOrb.Mods)
-        {
-            int priority = mod.Section switch
-            {
-                ModSection.Enchant => 0,
-                ModSection.Implicit => 1,
-                ModSection.Explicit => 2,
-                _ => 99,
-            };
-
-            if (priority < bestPriority)
-            {
-                bestPriority = priority;
-                chosen = mod;
-            }
-        }
-
-        if (chosen is null || bestPriority >= 99)
+        if (chargedOrb.TypeHash != SiphonProtocol.ChargedOrbTypeHash || chargedOrb.StackSize != 1
+            || chargedOrb.Mods is not [{ Section: ModSection.Enchant } chosen]
+            || InvalidAffix(catalog.Mods.ByHash(chosen.Hash), chosen.Values) is not null)
             return null;
 
         int[] values = [.. chosen.Values];
@@ -804,10 +639,14 @@ internal sealed class SiphonAffixService
             return "Target item must be identified before siphoning modifiers.";
         if (view.Rarity is not (ItemRarity.Magic or ItemRarity.Rare))
             return "Only Magic or Rare items can be siphoned.";
+        if (view.Affixes.Count > SiphonProtocol.MaxAffixes)
+            return "Too many explicit modifiers.";
         if (view.Affixes.Count == 0)
             return "Target item has no explicit modifiers to siphon.";
-        if (view.Affixes.All(a => a.IsFractured))
-            return "All explicit modifiers on this item are fractured and cannot be siphoned.";
+        if (view.Affixes.Any(a => !a.IsPrefix && !a.IsSuffix))
+            return "Item has an unknown or unsupported explicit modifier.";
+        if (view.Affixes.All(a => a.LockedReason is not null))
+            return view.Affixes[0].LockedReason;
         return null;
     }
 
@@ -827,8 +666,12 @@ internal sealed class SiphonAffixService
         if (mod is null)
             return "Stored modifier is unknown to the live item catalog.";
 
-        if (mod.GenerationType is not (ItemRolls.Prefix or ItemRolls.Suffix))
-            return "Stored modifier is not an explicit Prefix or Suffix.";
+        if (InvalidAffix(mod, stored.RolledValues) is { } invalid)
+            return invalid;
+        if (targetItem.ItemLevel < mod.Level || targetItem.ItemLevel > mod.MaxLevel)
+            return $"Stored modifier requires item level {mod.Level}–{mod.MaxLevel}.";
+        if (!new MetacraftRules(targetItem, catalog.Mods).Allows(mod))
+            return "A crafted modifier prevents this modifier from rolling.";
 
         if (allowCrossClassImbue)
             return null;
@@ -967,8 +810,8 @@ internal sealed class SiphonAffixService
             return (false, "Selected modifier index is out of range.");
 
         AffixSnapshot targetAffix = targetView.Affixes[replaceIndex];
-        if (targetAffix.IsFractured)
-            return (false, "Fractured modifiers cannot be replaced.");
+        if (targetAffix.LockedReason is { } locked)
+            return (false, locked);
 
         if (!allowCrossSlotReplacement)
         {
@@ -1012,7 +855,56 @@ internal sealed class SiphonAffixService
         return (true, null);
     }
 
-    public static async Task<(bool Success, string Message)> GrantEmptyOrbsAsync(Player player, ushort count)
+    // Evaluate the resulting item, since removing a craft can lower its own
+    // limits. Both the picker preview and the transaction use this check.
+    public static string? PreviewResult(Item item, int index, ItemCatalog catalog, ItemRolls? rolls, StoredAffix? stored = null)
+    {
+        ItemMod? replacement = stored is null ? null : new(ModSection.Explicit, stored.ModHash16, stored.RolledValues);
+        Item? result;
+        bool found = replacement is null
+            ? TryBuildWithoutExplicitMod(item, index, out result, out _, out _)
+            : TryBuildWithReplacedExplicitMod(item, index, replacement, out result);
+        return found && result is not null ? ValidateResult(result, catalog, rolls, replacement) : "Invalid modifier slot.";
+    }
+
+    private static string? ValidateResult(Item item, ItemCatalog catalog, ItemRolls? rolls, ItemMod? replacement = null)
+    {
+        if (catalog.ByHash(item.TypeHash) is not { } type)
+            return "Unknown base item.";
+        int prefixes = 0, suffixes = 0, crafted = 0, limit = 1;
+        var retained = new List<ModCatalog.Mod>();
+        foreach (var affix in item.Mods)
+        {
+            if (catalog.Mods.ByHash(affix.Hash) is not { } row || row.Stats.Count != affix.Values.Count)
+                return "Unknown modifier or incorrect number of stats.";
+            if (affix.Section == ModSection.Explicit)
+            {
+                if (row.GenerationType == ItemRolls.Prefix) prefixes++;
+                else if (row.GenerationType == ItemRolls.Suffix) suffixes++;
+                else return "Unsupported explicit modifier.";
+                if (row.Domain == 9) crafted++;
+                if (!ReferenceEquals(affix, replacement)) retained.Add(row);
+            }
+            for (int i = 0; i < row.Stats.Count; i++)
+            {
+                if (row.Stats[i].Id == Stat.ItemGenerationCanHaveMultipleCraftedMods && affix.Values[i] > 0)
+                    limit = Math.Max(limit, 3);
+                else if (row.Stats[i].Id == Stat.LocalCanHaveAdditionalCraftedMods)
+                    limit += affix.Values[i];
+            }
+        }
+        if (crafted > limit)
+            return "Too many crafted modifiers would remain.";
+        var (maxP, maxS) = GetAffixCaps(item, rolls, type.Class);
+        if (prefixes > maxP || suffixes > maxS)
+            return "The resulting item exceeds its prefix or suffix limit.";
+        if (replacement is not null && catalog.Mods.ByHash(replacement.Hash) is { } incoming
+            && !incoming.CanGenerateWith(type.Tags, retained))
+            return "Another modifier blocks this modifier from rolling.";
+        return null;
+    }
+
+    public async Task<(bool Success, string Message)> GrantEmptyOrbsAsync(Player player, ushort count)
     {
         if (player.Closed || player.LeavingArea)
             return (false, "Connection is closing.");
@@ -1035,7 +927,7 @@ internal sealed class SiphonAffixService
 
         try
         {
-            RunAtomically(() =>
+            RunAtomically(player, () =>
             {
                 inventories = Game.ItemsOf(player);
                 int remaining = clamped;
@@ -1088,8 +980,8 @@ internal sealed class SiphonAffixService
 
     public async Task<StealCommitResult> CommitStealAsync(
         Player player,
-        CurrencyFingerprint expectedCurrency,
-        ItemFingerprint expectedTarget,
+        ItemLocation expectedCurrency,
+        ItemLocation expectedTarget,
         int affixIndex)
     {
         ItemCatalog catalog = Game.ItemsFor(player);
@@ -1106,7 +998,7 @@ internal sealed class SiphonAffixService
 
         try
         {
-            RunAtomically(() =>
+            RunAtomically(player, () =>
             {
                 // Re-read ALL live state inside Saves.Atomically so concurrent modifications (including guild stash)
                 // are strictly serialized and validated against the exact pinned session fingerprints.
@@ -1114,7 +1006,7 @@ internal sealed class SiphonAffixService
                 ItemLocation? usedLoc = LocateItem(player, inventories, expectedCurrency.InventoryId, expectedCurrency.ItemId, out string? curErr);
                 if (usedLoc is null)
                     throw new AbortTransactionException(curErr ?? "Orb of Siphoning is no longer available.");
-                if (!expectedCurrency.Matches(usedLoc, liveStored: null))
+                if (!expectedCurrency.Matches(usedLoc) || usedLoc.Item.TypeHash != SiphonProtocol.EmptyOrbTypeHash)
                     throw new AbortTransactionException("Orb of Siphoning moved or changed since the picker opened. Right-click the orb again.");
 
                 ItemLocation? targetLoc = LocateItem(player, inventories, expectedTarget.InventoryId, expectedTarget.ItemId, out string? tgtErr);
@@ -1133,8 +1025,8 @@ internal sealed class SiphonAffixService
                     throw new AbortTransactionException($"Selected modifier index {affixIndex} is out of range.");
 
                 AffixSnapshot chosen = view.Affixes[affixIndex];
-                if (chosen.IsFractured)
-                    throw new AbortTransactionException("Fractured modifiers cannot be siphoned.");
+                if (chosen.LockedReason is { } locked)
+                    throw new AbortTransactionException(locked);
 
                 ItemCatalog.BaseType? chargedBase = catalog.ByHash(SiphonProtocol.ChargedOrbTypeHash);
                 if (chargedBase is null)
@@ -1150,17 +1042,20 @@ internal sealed class SiphonAffixService
                     throw new AbortTransactionException("Could not locate selected explicit modifier on source item.");
                 }
 
+                if (ValidateResult(updatedSource, catalog, rolls) is { } invalid)
+                    throw new AbortTransactionException(invalid);
+
                 Item chargedOrb = ItemCatalog.Create(chargedBase) with
                 {
                     Rarity = ItemRarity.Normal,
                     Identified = true,
                     ItemLevel = 1,
-                    RequiredLevel = 0,
                     StackSize = 1,
                     Mods = [new ItemMod(ModSection.Enchant, stolenHash, stolenValues)],
                     ContentData = !string.IsNullOrWhiteSpace(view.ItemClass)
                         ? new Dictionary<string, string>(StringComparer.Ordinal) { [SourceClassContentKey] = view.ItemClass }
                         : null,
+                    RequiredLevel = 0,
                 };
 
                 Item expectedLiveTargetItem = targetLoc.Item;
@@ -1232,8 +1127,8 @@ internal sealed class SiphonAffixService
 
     public async Task<ImbueCommitResult> CommitImbueAsync(
         Player player,
-        CurrencyFingerprint expectedCurrency,
-        ItemFingerprint expectedTarget,
+        ItemLocation expectedCurrency,
+        ItemLocation expectedTarget,
         int replaceIndex,
         SiphonSettings settings)
     {
@@ -1251,7 +1146,7 @@ internal sealed class SiphonAffixService
 
         try
         {
-            RunAtomically(() =>
+            RunAtomically(player, () =>
             {
                 PlayerInventories inventories = Game.ItemsOf(player);
                 ItemLocation? usedLoc = LocateItem(player, inventories, expectedCurrency.InventoryId, expectedCurrency.ItemId, out string? curErr);
@@ -1259,7 +1154,7 @@ internal sealed class SiphonAffixService
                     throw new AbortTransactionException(curErr ?? "Charged Orb of Siphoning is no longer available.");
 
                 StoredAffix? stored = ReadStoredAffix(usedLoc.Item, catalog);
-                if (!expectedCurrency.Matches(usedLoc, stored) || stored is null || stored.ModHash16 == 0)
+                if (!expectedCurrency.Matches(usedLoc) || stored is null || stored.ModHash16 == 0)
                     throw new AbortTransactionException("Charged Orb of Siphoning changed or moved since the picker opened. Right-click the orb again.");
 
                 ItemLocation? targetLoc = LocateItem(player, inventories, expectedTarget.InventoryId, expectedTarget.ItemId, out string? tgtErr);
@@ -1280,6 +1175,8 @@ internal sealed class SiphonAffixService
                     settings.AllowCrossClassImbue);
 
                 ItemAffixView view = InspectItem(expectedTarget.InventoryId, expectedTarget.ItemId, targetLoc.Item, catalog, rolls);
+                if (ValidateStealTarget(view) is { } targetError)
+                    throw new AbortTransactionException(targetError);
                 (bool allowed, string? reason) = CanReplaceAffix(
                     view,
                     replaceIndex,
@@ -1300,6 +1197,9 @@ internal sealed class SiphonAffixService
                 {
                     throw new AbortTransactionException("Could not locate target explicit modifier.");
                 }
+
+                if (ValidateResult(updatedTarget, catalog, rolls, replacementMod) is { } invalid)
+                    throw new AbortTransactionException(invalid);
 
                 Item expectedLiveTargetItem = targetLoc.Item;
                 Item expectedLiveCurrencyItem = usedLoc.Item;
@@ -1350,96 +1250,43 @@ internal sealed class SiphonAffixService
         return new ImbueCommitResult(true, null, replacedSnapshot, appliedAffix);
     }
 
-    private static string BuildPurgeOrbFingerprint(Item item)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (ItemMod m in item.Mods)
-        {
-            sb.Append((int)m.Section).Append(':').Append(m.Hash).Append(':');
-            for (int i = 0; i < m.Values.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                sb.Append(m.Values[i]);
-            }
-            sb.Append(';');
-        }
-        if (item.ContentData is { Count: > 0 } data)
-        {
-            foreach (KeyValuePair<string, string> kv in data.OrderBy(k => k.Key, StringComparer.Ordinal))
-            {
-                sb.Append('|').Append(kv.Key).Append('=').Append(kv.Value);
-            }
-        }
-        return sb.ToString();
-    }
-
     public static PurgeScanSummary ScanSiphonOrbs(Player player)
     {
         int empty = 0, charged = 0;
-        int invCount = 0, personalCount = 0, guildCount = 0, tradeCount = 0;
         var pinned = new List<PurgePinnedOrb>();
-        bool includeGuild = !player.Character.Ssf && GameEvents.CanManageGuildStash(player);
+
+        void Count(InventoryItem placement, AccountStash? stash, int tab, byte row)
+        {
+            int qty = Math.Max(1, (int)placement.Item.StackSize);
+            if (placement.Item.TypeHash == SiphonProtocol.EmptyOrbTypeHash) empty += qty;
+            else if (placement.Item.TypeHash == SiphonProtocol.ChargedOrbTypeHash) charged += qty;
+            else return;
+            pinned.Add(new(stash, tab, row, placement));
+        }
+
+        int CountStash(AccountStash stash)
+        {
+            int before = empty + charged;
+            for (int tab = 0; tab < stash.Count; tab++)
+                foreach (InventoryItem item in stash.Inventory(tab).Items)
+                    Count(item, stash, tab, 0);
+            return empty + charged - before;
+        }
 
         PlayerInventories inventories = Game.ItemsOf(player);
         for (int row = 0; row < InstanceInventories.PlayerDefaults.Length; row++)
-        {
             foreach (InventoryItem item in inventories.Items((byte)row))
-            {
-                if (item.Item.TypeHash == SiphonProtocol.EmptyOrbTypeHash)
-                {
-                    int qty = Math.Max(1, (int)item.Item.StackSize);
-                    empty += qty;
-                    invCount += qty;
-                    pinned.Add(new PurgePinnedOrb(PurgeContainerKind.Inventory, (byte)row, -1, item.Id, item.Item.TypeHash, item.Item.StackSize, BuildPurgeOrbFingerprint(item.Item)));
-                }
-                else if (item.Item.TypeHash == SiphonProtocol.ChargedOrbTypeHash)
-                {
-                    int qty = Math.Max(1, (int)item.Item.StackSize);
-                    charged += qty;
-                    invCount += qty;
-                    pinned.Add(new PurgePinnedOrb(PurgeContainerKind.Inventory, (byte)row, -1, item.Id, item.Item.TypeHash, item.Item.StackSize, BuildPurgeOrbFingerprint(item.Item)));
-                }
-            }
-        }
+                Count(item, null, -1, (byte)row);
 
-        CountStash(Game.PersonalStashOf(player), PurgeContainerKind.PersonalStash, pinned, ref empty, ref charged, ref personalCount);
-
-        if (!player.Character.Ssf)
-        {
-            CountStash(Game.TradeStashOf(player), PurgeContainerKind.TradeStash, pinned, ref empty, ref charged, ref tradeCount);
-            if (includeGuild)
-                CountStash(Game.GuildStashOf(player), PurgeContainerKind.GuildStash, pinned, ref empty, ref charged, ref guildCount);
-        }
-
-        return new PurgeScanSummary(empty, charged, invCount, personalCount, guildCount, tradeCount, includeGuild, pinned);
-
-        static void CountStash(AccountStash stash, PurgeContainerKind kind, List<PurgePinnedOrb> outPinned, ref int emptyTotal, ref int chargedTotal, ref int bucketTotal)
-        {
-            int count = stash.Count;
-            for (int tab = 0; tab < count; tab++)
-            {
-                foreach (InventoryItem item in stash.Inventory(tab).Items)
-                {
-                    if (item.Item.TypeHash == SiphonProtocol.EmptyOrbTypeHash)
-                    {
-                        int qty = Math.Max(1, (int)item.Item.StackSize);
-                        emptyTotal += qty;
-                        bucketTotal += qty;
-                        outPinned.Add(new PurgePinnedOrb(kind, 0, tab, item.Id, item.Item.TypeHash, item.Item.StackSize, BuildPurgeOrbFingerprint(item.Item)));
-                    }
-                    else if (item.Item.TypeHash == SiphonProtocol.ChargedOrbTypeHash)
-                    {
-                        int qty = Math.Max(1, (int)item.Item.StackSize);
-                        chargedTotal += qty;
-                        bucketTotal += qty;
-                        outPinned.Add(new PurgePinnedOrb(kind, 0, tab, item.Id, item.Item.TypeHash, item.Item.StackSize, BuildPurgeOrbFingerprint(item.Item)));
-                    }
-                }
-            }
-        }
+        int inventory = empty + charged;
+        int personal = CountStash(Game.PersonalStashOf(player));
+        int trade = player.Character.Ssf ? 0 : CountStash(Game.TradeStashOf(player));
+        int guild = !player.Character.Ssf && GameEvents.CanManageGuildStash(player)
+            ? CountStash(Game.GuildStashOf(player)) : 0;
+        return new(empty, charged, inventory, personal, guild, trade, pinned);
     }
 
-    public static async Task<PurgeCommitResult> PurgeSiphonOrbsAsync(Player player, PurgeScanSummary expectedScan)
+    public async Task<PurgeCommitResult> PurgeSiphonOrbsAsync(Player player, PurgeScanSummary expectedScan)
     {
         if (player.Closed || player.LeavingArea)
             return new PurgeCommitResult(false, "Connection is closing.");
@@ -1449,72 +1296,45 @@ internal sealed class SiphonAffixService
         PlayerInventories? committedInventories = null;
         var rowRemovals = new List<(byte Row, List<uint> Removed)>();
         var stashRemovals = new List<(AccountStash Stash, int Tab, List<uint> Removed)>();
-        int removedEmpty = 0;
-        int removedCharged = 0;
+        int removedEmpty = expectedScan.EmptyCount;
+        int removedCharged = expectedScan.ChargedCount;
 
         try
         {
-            RunAtomically(() =>
+            RunAtomically(player, () =>
             {
-                if (player.Trade is not null || player.Sale is not null)
-                    throw new AbortTransactionException("Close any active trade or vendor sell window before purging.");
-
-                // Re-scan every accessible container inside Saves.Atomically and verify exact equality against
-                // the reviewed scan snapshot (including guild stash permissions, item IDs, quantities, and stored rolls).
-                PurgeScanSummary liveScan = ScanSiphonOrbs(player);
-                if (liveScan.IncludedGuildStash != expectedScan.IncludedGuildStash
-                    || liveScan.PinnedOrbs.Count != expectedScan.PinnedOrbs.Count
-                    || !new HashSet<PurgePinnedOrb>(liveScan.PinnedOrbs).SetEquals(expectedScan.PinnedOrbs))
-                {
-                    throw new AbortTransactionException(
-                        "Siphon Orbs in your inventory or accessible stashes (including Guild Stash) changed since '/siphon purge' scan. Run '/siphon purge' again to review before confirming.");
-                }
+                // Recheck access, then remove only the reviewed immutable placements.
+                var live = ScanSiphonOrbs(player).PinnedOrbs;
+                if (live.Count != expectedScan.PinnedOrbs.Count || live.Zip(expectedScan.PinnedOrbs).Any(pair =>
+                    !ReferenceEquals(pair.First.Stash, pair.Second.Stash) || pair.First.Tab != pair.Second.Tab
+                    || pair.First.Row != pair.Second.Row || !ReferenceEquals(pair.First.Placement, pair.Second.Placement)))
+                    throw new AbortTransactionException("Orbs or stash access changed. Run '/siphon purge' again to review.");
 
                 PlayerInventories inventories = Game.ItemsOf(player);
-                for (int rowIdx = 0; rowIdx < InstanceInventories.PlayerDefaults.Length; rowIdx++)
+                foreach (var group in live.GroupBy(o => (o.Stash, o.Tab, o.Row)))
                 {
-                    byte row = (byte)rowIdx;
-                    var toRemove = new List<(byte Row, uint Id, uint TypeHash, ushort StackSize)>();
-                    foreach (InventoryItem item in inventories.Items(row))
+                    var (stash, tab, row) = group.Key;
+                    if (group.Any(o => o.Placement.Item.Reservation is not null || o.Placement.Item.Stolen))
+                        throw new AbortTransactionException("Cannot purge a reserved or stolen Siphon Orb.");
+
+                    var ids = group.Select(o => o.Placement.Id).ToList();
+                    if (stash is null)
                     {
-                        if (item.Item.TypeHash is not (SiphonProtocol.EmptyOrbTypeHash or SiphonProtocol.ChargedOrbTypeHash))
-                            continue;
-
-                        if (inventories.IsOffered(item.Id))
-                            throw new AbortTransactionException("Cannot purge while a Siphon Orb is offered in a trade or vendor sale.");
-
-                        toRemove.Add((row, item.Id, item.Item.TypeHash, item.Item.StackSize));
+                        if (GameEvents.HoldsItems(player, row) || ids.Any(inventories.IsOffered))
+                            throw new AbortTransactionException("Cannot purge a held or offered Siphon Orb.");
+                        var taken = inventories.RemoveMany([.. ids.Select(id => (row, id))]);
+                        if (taken.Count != ids.Count || taken.Zip(group).Any(pair => !ReferenceEquals(pair.First.Item, pair.Second.Placement)))
+                            throw new AbortTransactionException("Inventory changed during purge. Please scan again.");
+                        rowRemovals.Add((row, ids));
                     }
-
-                    if (toRemove.Count == 0)
-                        continue;
-
-                    (byte Row, uint Id)[] ids = [.. toRemove.Select(x => (x.Row, x.Id))];
-                    IReadOnlyList<(byte Row, InventoryItem Item)> taken = inventories.RemoveMany(ids, includeReserved: true);
-                    if (taken.Count != ids.Length)
-                        throw new AbortTransactionException("Inventory changed concurrently during purge. Please retry.");
-
-                    var removedIds = new List<uint>(taken.Count);
-                    foreach ((_, InventoryItem item) in taken)
+                    else
                     {
-                        removedIds.Add(item.Id);
-                        int qty = Math.Max(1, (int)item.Item.StackSize);
-                        if (item.Item.TypeHash == SiphonProtocol.EmptyOrbTypeHash) removedEmpty += qty;
-                        else removedCharged += qty;
+                        foreach (var orb in group)
+                            if (!ReferenceEquals(stash.Take(tab, orb.Placement.Id), orb.Placement))
+                                throw new AbortTransactionException("Stash changed during purge. Please scan again.");
+                        stashRemovals.Add((stash, tab, ids));
                     }
-
-                    rowRemovals.Add((row, removedIds));
                 }
-
-                PurgeStash(Game.PersonalStashOf(player), stashRemovals, ref removedEmpty, ref removedCharged);
-
-                if (!player.Character.Ssf)
-                {
-                    PurgeStash(Game.TradeStashOf(player), stashRemovals, ref removedEmpty, ref removedCharged);
-                    if (expectedScan.IncludedGuildStash)
-                        PurgeStash(Game.GuildStashOf(player), stashRemovals, ref removedEmpty, ref removedCharged);
-                }
-
                 committedInventories = inventories;
             });
         }
@@ -1567,45 +1387,6 @@ internal sealed class SiphonAffixService
             : $"Purged {removedEmpty} Empty and {removedCharged} Charged Orb(s) of Siphoning ({total} total). If other characters on your account also carry Siphon Orbs, run '/siphon purge' on them before disabling siphon-orb.";
 
         return new PurgeCommitResult(true, summary, removedEmpty, removedCharged);
-
-        static void PurgeStash(
-            AccountStash stash,
-            List<(AccountStash Stash, int Tab, List<uint> Removed)> outRemovals,
-            ref int emptyRemoved,
-            ref int chargedRemoved)
-        {
-            int tabCount = stash.Count;
-            for (int tab = 0; tab < tabCount; tab++)
-            {
-                List<uint>? matchingIds = null;
-                foreach (InventoryItem item in stash.Inventory(tab).Items)
-                {
-                    if (item.Item.TypeHash is SiphonProtocol.EmptyOrbTypeHash or SiphonProtocol.ChargedOrbTypeHash)
-                    {
-                        matchingIds ??= [];
-                        matchingIds.Add(item.Id);
-                    }
-                }
-
-                if (matchingIds is null)
-                    continue;
-
-                var takenIds = new List<uint>(matchingIds.Count);
-                foreach (uint id in matchingIds)
-                {
-                    InventoryItem? taken = stash.Take(tab, id);
-                    if (taken is null)
-                        throw new AbortTransactionException("Stash contents changed concurrently during purge. Please retry.");
-
-                    takenIds.Add(taken.Id);
-                    int qty = Math.Max(1, (int)taken.Item.StackSize);
-                    if (taken.Item.TypeHash == SiphonProtocol.EmptyOrbTypeHash) emptyRemoved += qty;
-                    else chargedRemoved += qty;
-                }
-
-                outRemovals.Add((stash, tab, takenIds));
-            }
-        }
     }
 
     private StoredAffix RebuildStoredAffixForValues(ModCatalog mods, StoredAffix original, int[] values)
@@ -1676,18 +1457,37 @@ internal sealed class SiphonAffixService
         for (int i = 0; i < mod.Stats.Count; i++)
         {
             var (min, max) = mod.RangeAt(i);
-            rolled[i] = min < max ? Random.Shared.Next(min, max + 1) : min;
+            rolled[i] = min < max ? (int)Random.Shared.NextInt64(min, (long)max + 1) : min;
         }
 
         return rolled;
     }
 
-    private static void RunAtomically(Action action)
+    private void RunAtomically(Player player, Action action)
     {
-        if (Saves.IsOpen)
-            Saves.Atomically(action);
-        else
-            action();
+        // A nested transaction joins its caller. Catching an abort here would then
+        // allow the outer transaction to commit a partially completed craft.
+        if (!Saves.IsOpen || Saves.Db.InAtomic)
+            throw new AbortTransactionException("The save store is unavailable or busy. Please retry.");
+
+        try
+        {
+            Saves.Atomically(() =>
+            {
+                if (player.Closed || player.LeavingArea || player.Trade is not null || player.Sale is not null)
+                    throw new AbortTransactionException("Connection or trade state changed. Please retry.");
+                if (_stopping.IsCancellationRequested)
+                    throw new AbortTransactionException("Orb of Siphoning is unloading.");
+                action();
+                if (_stopping.IsCancellationRequested || player.Closed || player.LeavingArea)
+                    throw new AbortTransactionException("The session ended before the transaction completed.");
+            });
+        }
+        catch (Exception ex) when (ex is IOException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Console.WriteLine($"[siphon-orb] Save failed: {ex.Message}");
+            throw new AbortTransactionException("Could not save the transaction. Reopen the picker or retry the command.");
+        }
     }
 
     private static (bool Consumed, InventoryItem? Left) ConsumeOneAtLocation(
@@ -1697,17 +1497,17 @@ internal sealed class SiphonAffixService
     {
         if (loc.Tab is int tab && loc.Stash is { } stash)
         {
-            InventoryItem? live = stash.Inventory(tab).Items.FirstOrDefault(i => i.Id == loc.ItemId);
-            if (live is null || !ReferenceEquals(live.Item, expectedLiveItem) || live.Item.StackSize < 1)
-                return (false, null);
-
-            if (live.Item.StackSize <= 1)
+            if (expectedLiveItem.StackSize == 1)
             {
-                InventoryItem? taken = stash.Take(tab, loc.ItemId);
-                return (taken is not null && ReferenceEquals(taken.Item, expectedLiveItem), null);
+                InventoryItem? taken = stash.TakeMatching(tab, loc.ItemId,
+                    (_, current) => ReferenceEquals(current, loc.InventoryItem));
+                return (taken is not null, null);
             }
 
-            InventoryItem? shrunk = stash.Shrink(tab, loc.ItemId, 1);
+            InventoryItem? shrunk = stash.Change(tab, loc.ItemId, current =>
+                ReferenceEquals(current, expectedLiveItem) && current.StackSize > 1
+                    ? current with { StackSize = (ushort)(current.StackSize - 1) }
+                    : throw new AbortTransactionException("Orb stack in stash changed concurrently."));
             return (shrunk is not null, shrunk);
         }
 

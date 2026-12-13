@@ -5,10 +5,16 @@ Adds two custom crafting currencies — **Orb of Siphoning** and **Charged Orb o
 ## How it works
 
 1. Obtain empty **Orbs of Siphoning** from natural world currency drops (configurable in `settings.json`, starting at area level 45 by default) or with `/siphon give [1..20]`. Natural drops and `/siphon give` are gated so Siphon Orbs only drop or spawn when connected with the required LECE `siphon-orb` client plugin.
-2. **Right-click Orb of Siphoning → Left-click** any uncorrupted, unmirrored, identified Magic or Rare item in your inventory or an open, permitted stash tab.
-3. The native Recombinator-style **`SiphonPicker.ui`** modal opens cleanly to the left of your Inventory (keeping the source item unobstructed) and lists every explicit modifier on the item with true affix tiers and formatted Path of Exile stat text. Nothing is pre-selected — pick a non-fractured modifier, review the consequence and orb cost preview, and click **Siphon Modifier** (or press **Escape** / **Cancel** to abort without spending an orb). The server atomically removes that modifier from the source item (clearing any Hinekora's Lock foreseeing state), consumes 1 empty orb, and places a persistent **Charged Orb of Siphoning** (`stack size = 1`) into your main inventory showing the stolen modifier on its native hover tooltip.
+2. **Right-click Orb of Siphoning → Left-click** an uncorrupted, unmirrored, identified Magic or Rare item in your backpack, unlocked expanded inventory or an open, permitted stash tab.
+3. The native Recombinator-style **`SiphonPicker.ui`** modal opens cleanly to the left of your Inventory (keeping the source item unobstructed) and lists every explicit modifier on the item with true affix tiers and formatted Path of Exile stat text. Nothing is pre-selected — pick an eligible modifier, review the consequence and orb cost preview, and click **Siphon Modifier** (or press **Escape** / **Cancel** to abort without spending an orb). The server atomically removes that modifier from the source item (clearing any Hinekora's Lock foreseeing state), consumes 1 empty orb, and places a persistent **Charged Orb of Siphoning** (`stack size = 1`) into your main inventory showing the stolen modifier on its native hover tooltip.
 4. **Right-click Charged Orb of Siphoning → Left-click** a compatible Magic or Rare item. **`SiphonPicker.ui`** opens in **Imbue** mode displaying the stored modifier above the destination item's explicit modifiers, automatically locking fractured modifiers, overlapping modifier families, and slots that would exceed the item's Prefix/Suffix caps. By default, imbuing requires the stored modifier to be compatible with the destination item's class/domain/tags (configurable via `allowCrossClassImbue`). Pick a compatible modifier and click **Replace Modifier** to imbue the modifier and consume the Charged Orb.
 5. **Shift-repeat:** Holding **Shift** while applying an **Empty Orb of Siphoning** searches for the next eligible Empty Orb stack (same open non-public stash tab, then carried inventory, then other open non-public stash tabs). Shift-repeat is intentionally disabled for **Charged Orbs of Siphoning** because each Charged Orb stores a unique modifier — right-click the specific Charged Orb you intend to apply.
+
+### Crafting restrictions
+
+Only explicit prefixes and suffixes can be moved. Fractured, still-veiled and protected modifiers are locked. Synthesised implicits stay on the base. Previously siphoned items can be used again if an eligible modifier remains. The result must respect modifier groups, prefix and suffix limits, crafted modifier limits and item level requirements. Enabling `allowCrossClassImbue` bypasses the normal class, domain and tag checks, including influence requirements.
+
+Moving or changing either item, including the orb stack, invalidates the selection. Reopen the picker after a change. The server checks both items again before saving the craft and currency changes together.
 
 ## LECE Client Plugin & Composable `.datpatch.json`
 
@@ -26,7 +32,7 @@ This is a **dual-side mod requiring LECE** (`nativeClient.required: true`, `sdkV
 Before disabling or uninstalling `siphon-orb`, run the built-in cleanup command on every character/league that holds Siphon Orbs:
 
 1. `/siphon purge` (or `/siphon uninstall-purge`) — scans your character inventories and accessible league stashes (personal, merchant, and permitted guild stash) and reports how many Empty and Charged Orbs will be deleted.
-2. `/siphon purge confirm` — atomically deletes all scanned Siphon Orbs within 30 seconds (or `/siphon cancel` to abort).
+2. `/siphon purge confirm` — confirms the scan within 30 seconds. If the set of orbs or any stack changed, scan again. Release reserved items before purging. Use `/siphon cancel` to abort.
 3. Repeat on any other characters carrying Siphon Orbs in their personal inventories, then disable or remove the mod cleanly.
 
 ## Chat commands
@@ -59,4 +65,4 @@ Editable in Waypoint or `data/mods/siphon-orb.json`:
 
 ## Compatibility
 
-Works with LocalExile **0.7.4-beta** or later (uses `ItemCatalog.RegisterOverlay` and `DropDataProvider.Default.RegisterOverlay` runtime overlays with zero SQLite schema mutation). Requires **LECE 1.6.11** or later installed and enabled through Waypoint.
+Targets LocalExile **0.7.4-beta** and requires **LECE 1.6.11 or newer in the 1.x series** through Waypoint. The release build compiles against the SDK 1.5.0 package available in the release workflow. The runtime requirement covers the native UI and bridge features used by the picker.

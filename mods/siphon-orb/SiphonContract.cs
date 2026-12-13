@@ -62,6 +62,11 @@ public static class SiphonProtocol
 
     /// <summary>Number of explicit affix rows visible per page in <c>SiphonPicker.ui</c>.</summary>
     public const int MaxPickerAffixRows = 6;
+    public const int MaxAffixes = 255;
+
+    public static bool ValidToken(string? token) =>
+        token is { Length: 39 } && token.StartsWith("siphon-", StringComparison.Ordinal)
+        && Guid.TryParseExact(token.AsSpan(7), "N", out _);
 }
 
 /// <summary>Operational mode of the Recombinator-style <c>SiphonPicker.ui</c> modal.</summary>
