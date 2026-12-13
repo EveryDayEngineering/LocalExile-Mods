@@ -20,10 +20,9 @@ public sealed class IdolsClientMod : IClientMod
     BoardInput? _input;
     ISlotAttachment? _hud;
     IHudMenuEntry? _menu;
-    IButton? _launcher;
-    IDisposable? _toggle, _launcherTip;
+    IDisposable? _toggle, _suppressHudBar;
     bool _boardAvailable, _unloading, _failed, _openedInventory, _paired;
-    float _hudHeight, _pendingSeconds, _checkBag;
+    float _pendingSeconds, _checkBag;
     bool _pending;
     nint _inventoryHandle;
 
@@ -68,6 +67,8 @@ public sealed class IdolsClientMod : IClientMod
     {
         _input?.Cancel();
         _input = null;
+        _suppressHudBar?.Dispose();
+        _suppressHudBar = null;
         _openedInventory = _paired = false;
         _inventoryHandle = 0;
         if (_view is not null && (e.OldHud != 0 || !_view.IsLiveFor(e.NewHud)))
@@ -133,116 +134,27 @@ public sealed class IdolsClientMod : IClientMod
         _menu = null;
     }
 
-    void EnsureHud(CameraState camera)
+    void EnsureHud()
     {
-        float height = camera.ViewportHeight;
-        if (camera.ViewportWidth < 320 || height < 200) return;
-        float units = CameraState.VirtualUiHeight / height;
-        float size = MathF.Round(Math.Clamp(MathF.Round(40 + height / 180), 44, 48) * units);
-        float gap = MathF.Round(6 * units);
-        float inset = MathF.Round(12 * units);
-        if (_hud is null || height != _hudHeight)
-        {
-            ReleaseHud();
-            _hudHeight = height;
-            // Register ahead of LECE's transient toast slot (order -100) and immediately after Loot Tools (-110)
-            // so appearing toasts never displace the Idol Board button.
-            _hud = Game.Screens.RegisterSlot(ScreenSlot.HudTopRight, IdolBoardProtocol.SlotOpenPanelId,
-                "Metadata/UI/Mods/Idols/IdolsHud.ui", new(Order: -105, Width: size, Height: size, Spacing: gap));
-            _hud.Mounted += BindLauncher;
-            _hud.Unmounted += UnbindLauncher;
-            if (_hud.Control is { } control) BindLauncher(control);
-        }
-
-        if (_hud.Control is not { NativeHandle: not 0 } hudRoot) return;
-
-        // Hide cleanly while the Idol Board itself or any competing left/modal panel (Stash, Vendor, PassiveTree, etc.) is open.
-        if (_input is not null || (Game.Screens.ActivePanels & Competing) != 0)
-        {
-            if (hudRoot.Visible) hudRoot.Visible = false;
-            return;
-        }
-
-        float viewWidth = camera.ViewportWidth * units;
-        bool rightOpen = Game.Screens.IsPanelOpen(GamePanel.Inventory) || Game.Screens.IsPanelOpen(GamePanel.RightSide);
-        float rightEdge = viewWidth;
-        if (rightOpen)
-        {
-            if (Game.Screens.GetPanelControl(GamePanel.Inventory) is { Visible: true, Rect: { X: > 0, Width: > 0 } invRect })
-                rightEdge = Math.Min(rightEdge, invRect.X);
-            if (Game.Screens.GetPanelControl(GamePanel.RightSide) is { Visible: true, Rect: { X: > 0, Width: > 0 } rsRect })
-                rightEdge = Math.Min(rightEdge, rsRect.X);
-            if (rightEdge >= viewWidth)
-                rightEdge = viewWidth - 986f;
-        }
-
-        // Never use GamePanel.Minimap.Rect.X (it tracks the full gameplay viewport and shifts to Stash.Width).
-        // Subtract PoE's verified 420 VU corner minimap width whenever the minimap is active.
-        bool minimapVisible = Game.Screens.IsPanelOpen(GamePanel.Minimap);
-        float right = rightEdge - (minimapVisible ? 420f : 0f) - inset;
-        float minRight = inset + size;
-        float maxRight = viewWidth - inset;
-        if (maxRight <= minRight || right < minRight)
-        {
-            if (hudRoot.Visible) hudRoot.Visible = false;
-            return;
-        }
-        right = Math.Clamp(right, minRight, maxRight);
-
-        float top = inset;
-        // If Loot Tools' horizontal toolbar sits at the top beside the minimap, dock neatly below its right-most button.
-        if (Game.Screens.GetPanelControl(GamePanel.Hud) is { Visible: true } hudPanel
-            && hudPanel.Find("loottools_rail") is { Visible: true, Rect: { Width: > 0, Height: > 0 } railRect }
-            && Math.Abs((railRect.X + railRect.Width) - right) < size)
-        {
-            top = railRect.Y + railRect.Height + gap;
-        }
-
-        if (!hudRoot.Visible) hudRoot.Visible = true;
-        float targetX = MathF.Round(right - size);
-        float targetY = MathF.Round(top);
-        var cur = hudRoot.Rect;
-        if (Math.Abs(cur.Width - size) > 1f || Math.Abs(cur.Height - size) > 1f)
-        {
-            hudRoot.SetSize(size, size);
-            hudRoot.UpdateLayout();
-        }
-        if (Math.Abs(hudRoot.Rect.X - targetX) > 1f || Math.Abs(hudRoot.Rect.Y - targetY) > 1f)
-            hudRoot.MoveTo(targetX, targetY);
-        if (_launcher is not null && (Math.Abs(_launcher.Rect.Width - size) > 1f || Math.Abs(_launcher.Rect.Height - size) > 1f))
-            _launcher.SetSize(size, size);
-    }
-
-    void BindLauncher(IUiControl root)
-    {
-        UnbindLauncher();
-        if (root.Find<IButton>("open_board") is not { } button) return;
-        _launcher = button;
-        button.SetSize(root.Rect.Width, root.Rect.Height);
-        button.Clicked += Toggle;
-        _launcherTip = Game.Tooltips.AttachTooltip(button, () =>
-        {
-            string? key = Game.Input.Keybinds.Entries.FirstOrDefault(k => k.Id == IdolBoardProtocol.TogglePanelKeybindId)?.CurrentChord.ToString();
-            return TooltipContent.FromLines($"Idol Board · {key ?? "Alt+I"}",
-                [new($"{_state?.OccupiedCells ?? 0} of {IdolBoardGeometry.ActiveCellCount} cells used")]);
-        });
-    }
-
-    void UnbindLauncher()
-    {
-        if (_launcher is not null) _launcher.Clicked -= Toggle;
-        _launcher = null;
-        _launcherTip?.Dispose();
-        _launcherTip = null;
+        _hud ??= Game.Screens.RegisterSlotIconButton(
+            ScreenSlot.HudIconBar,
+            IdolBoardProtocol.SlotOpenPanelId,
+            Art + "Normal",
+            Toggle,
+            Art + "Hover",
+            Art + "Down",
+            new SlotAttachmentOptions(Order: 100),
+            tooltip: () =>
+            {
+                string? key = Game.Input.Keybinds.Entries.FirstOrDefault(k => k.Id == IdolBoardProtocol.TogglePanelKeybindId)?.CurrentChord.ToString();
+                return TooltipContent.FromLines($"Idol Board · {key ?? "Alt+I"}",
+                    [new($"{_state?.OccupiedCells ?? 0} of {IdolBoardGeometry.ActiveCellCount} cells used")]);
+            });
     }
 
     void ReleaseHud()
     {
-        UnbindLauncher();
-        if (_hud is null) return;
-        _hud.Mounted -= BindLauncher;
-        _hud.Unmounted -= UnbindLauncher;
-        _hud.Dispose();
+        _hud?.Dispose();
         _hud = null;
     }
 
@@ -262,7 +174,7 @@ public sealed class IdolsClientMod : IClientMod
             _toggle = Game.Input.Keybinds.Register(IdolBoardProtocol.TogglePanelKeybindId, "Toggle Phrecia Idol Board",
                 KeyChord.FromKey('I', KeyModifiers.Alt), Toggle, allowWhenTextInputFocused: false, suppressGameInput: true);
             ReserveMenu();
-            EnsureHud(Game.Camera.GetState());
+            EnsureHud();
         }
         if (sync.StatusMessage.Length != 0 || _pendingSeconds >= 4) _pending = false;
         if (sync.OpenPanel && _input is null) Open(refresh: false);
@@ -339,6 +251,7 @@ public sealed class IdolsClientMod : IClientMod
             }
             _view ??= new BoardView(Game, hud, Close, Migrate);
             _view.Show();
+            _suppressHudBar ??= Game.Screens.SuppressHudIconBar("idols_board");
             _input = new BoardInput(Game, _view, Send, Send, Send);
             _input.Apply(_state);
             _paired = false;
@@ -362,6 +275,8 @@ public sealed class IdolsClientMod : IClientMod
     {
         _input?.Cancel();
         _input = null;
+        _suppressHudBar?.Dispose();
+        _suppressHudBar = null;
         _view?.Hide();
         if (_openedInventory && Game.Screens.IsInGame && Game.Screens.GetPanelControl(GamePanel.Inventory) is { } inventory
             && inventory.NativeHandle == _inventoryHandle && (Game.Screens.ActivePanels & Competing) == 0)
@@ -430,7 +345,6 @@ public sealed class IdolsClientMod : IClientMod
             }
         }
         var camera = Game.Camera.GetState();
-        EnsureHud(camera);
         if (_input is null || _state is null) return;
         var panels = Game.Screens.ActivePanels;
         bool hasBag = (panels & GamePanel.Inventory) != 0;

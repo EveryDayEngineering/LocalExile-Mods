@@ -15,7 +15,7 @@
   ],
   "nativeClient": {
     "required": false,
-    "sdkVersionRange": ">=1.6.11 <2.0.0",
+    "sdkVersionRange": ">=1.7.0 <2.0.0",
     "supportedBuilds": [
       "3.29.3d",
       "3.29.3c"
@@ -24,7 +24,6 @@
     "payloadDir": "client-assets",
     "overlays": [
       "Metadata/UI/Mods/Idols/IdolsBoardPanel.ui",
-      "Metadata/UI/Mods/Idols/IdolsHud.ui",
       "Metadata/UI/Mods/Idols/IdolsDrag.ui"
     ],
     "replaces": [],

@@ -74,7 +74,7 @@ Unique Idol limits (`UniqueMapRelicLimits`) are enforced across both row 62 and 
 
 Idols 1.3.0 targets LocalExile `0.7.3-beta` and `0.7.4-beta`. Its map modifier handling uses
 `MapMods.ExplicitModKinds`, added in `0.7.3-beta`. For `0.7.0-beta`, `0.7.1-beta` or `0.7.2-beta`, use Idols 1.2.0.
-The optional board requires matching Idols 1.3.0 client and server halves and LECE `>=1.6.11 <2.0.0`
+The optional board requires matching Idols 1.3.0 client and server halves and LECE `>=1.7.0 <2.0.0`
 for Path of Exile 3.29.3c or 3.29.3d. If LocalExile still has the Legacy module, that module takes precedence.
 
 `tests/` holds its tests from LocalExile; they need LocalExile's test project and do not run here yet.
