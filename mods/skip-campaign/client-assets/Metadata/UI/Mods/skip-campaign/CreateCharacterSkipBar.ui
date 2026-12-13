@@ -1,12 +1,12 @@
 // Skip Campaign — CreateCharacterBar mirror toggle for PoE 3.29.
-// Mirrors the LeagueOverlay "Skip Campaign" mode checkbox when a Character Select
-// league filter skips auto-opening LeagueOverlay.
+// Mirrors the LeagueOverlay "Skip Campaign" mode checkbox, displays the configured
+// destination town and level, and warns that skipped characters start without equipment.
 
 <DEFINITIONS>
 
 begin Frame
 	id = skip_campaign_bar;
-	size = 560, 58;
+	size = 760, 76;
 	visible = true;
 	mouse_enabled = true;
 	propagate_properties = false;
@@ -19,10 +19,10 @@ begin Frame
 
 	begin CheckBox
 		id = skip_campaign_checkbox;
-		location = 16, 8;
-		size = 300, 42;
+		location = 18, 12;
+		size = 310, 52;
 		font = Fonts.NormalSC;
-		foreground_colour = Colours.LabelTextColour;
+		foreground_colour = rgb( 227, 194, 146 );
 		text_side = right;
 		text = "Skip Campaign";
 		visible = true;
@@ -30,11 +30,21 @@ begin Frame
 
 	begin Label
 		id = skip_campaign_status;
-		location = 330, 14;
-		size = 216, 32;
+		location = 340, 10;
+		size = 402, 30;
+		auto_size = false;
+		font = Fonts.NormalSC;
+		foreground_colour = rgb( 183, 171, 152 );
+		text = "Normal Start · Act 1";
+	end
+
+	begin Label
+		id = skip_campaign_warning;
+		location = 340, 42;
+		size = 402, 26;
 		auto_size = false;
 		font = Fonts.Normal;
-		foreground_colour = rgb( 185, 178, 162 );
-		text = "Normal Start";
+		foreground_colour = rgb( 183, 171, 152 );
+		text = "Applies to next character";
 	end
 end
