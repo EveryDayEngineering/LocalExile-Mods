@@ -17,15 +17,20 @@ public sealed class HarvestHeartOfTheGroveModule : IModule
     // the module became this mod is still the Heart of the Grove.
     const string Key = "HarvestHeartOfTheGrove";
 
+    const double DefaultChancePercent = 2;
+
     sealed record Choices
     {
-        public double ChancePercent { get; init; } = 2;
+        public double ChancePercent { get; init; } = DefaultChancePercent;
     }
+
+    static double ClampChance(double chance) =>
+        double.IsFinite(chance) ? Math.Clamp(chance, 0.0, 100.0) : DefaultChancePercent;
 
     /// <inheritdoc/>
     public void Load(IModuleContext module)
     {
-        double basePercent = module.Settings<Choices>().ChancePercent;
+        double basePercent = ClampChance(module.Settings<Choices>().ChancePercent);
         string id = module.Manifest.Id;
         module.Lifetime.Own(SacredGrove.AddReplacement(new(Key, Roll: (player, _, random) =>
         {
