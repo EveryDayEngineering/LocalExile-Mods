@@ -16,12 +16,16 @@ public static class CrucibleTreeEngine
 
     public enum WeaponCategory { None, OneHand, TwoHand, Shield }
 
+    /// <summary>The category of an <c>ItemClasses</c> row that carries a tree, None for any other.</summary>
+    public static WeaponCategory CategoryOfClass(int classRow) =>
+        classRow == ShieldClass ? WeaponCategory.Shield
+        : OneHandWeaponClasses.Contains(classRow) ? WeaponCategory.OneHand
+        : TwoHandWeaponClasses.Contains(classRow) ? WeaponCategory.TwoHand : WeaponCategory.None;
+
     /// <summary>Weapon/shield category used for eligibility and Forge of the Titans combining compatibility.</summary>
     public static WeaponCategory CategoryOf(Item item, ItemCatalog.BaseType type, ModCatalog mods)
     {
-        if (type.ClassRow == ShieldClass) return WeaponCategory.Shield;
-        if (OneHandWeaponClasses.Contains(type.ClassRow)) return WeaponCategory.OneHand;
-        if (TwoHandWeaponClasses.Contains(type.ClassRow)) return WeaponCategory.TwoHand;
+        if (CategoryOfClass(type.ClassRow) is var byClass and not WeaponCategory.None) return byClass;
 
         // Special Crucible uniques (e.g. unique helmet with shield tree or special 2H sword tree).
         if (HasModStat(item, mods, Stat.LocalUniqueCanHaveShieldWeaponPassiveTree)) return WeaponCategory.Shield;

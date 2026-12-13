@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "settings": {
+    "scope": {
+      "type": "choice", "default": "character",
+      "options": [
+        { "value": "character", "label": "Each character" },
+        { "value": "account", "label": "All of the account's characters in the same league" }
+      ],
+      "label": "Library", "description": "Whose spectres one library holds."
+    }
+  }
+}

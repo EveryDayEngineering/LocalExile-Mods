@@ -236,11 +236,11 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
         if (!string.Equals(request.Kind, "mercenary", StringComparison.OrdinalIgnoreCase)) return;
 
         var player = request.Player;
-        string areaId = player.Layout.Id;
-        // A chance of 0 stands: boss arenas, map and Atlas stats that disable mercenaries, Ruthless, another mod's refusal.
-        // Only the campaign's own zeros are lifted: Acts 1-2, and a player more than 10 levels above the area.
-        if (request.Chance <= 0 && !IsCampaignZero(request)) return;
-        if (!IsCombatZoneEligibleForAllZoneSpawn(player, areaId)) return;
+        string areaId = request.AreaId;
+        ushort areaHash = request.AreaHash;
+        if (!IsCombatZoneEligibleForAllZoneSpawn(player, areaId, areaHash)) return;
+        // The campaign level gate sets both Allowed=false and Chance=0. Respect other vetoes.
+        if ((!request.Allowed || request.Chance <= 0) && !IsCampaignZero(request)) return;
 
         request.Allowed = true;
         request.Force = true;
@@ -251,13 +251,14 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
     bool IsCampaignZero(EncounterSpawnRequest request)
     {
         var player = request.Player;
-        return !Game.MapDevices.IsMapArea(player.Layout.Hash)
+        return request.Chance == 0
+            && !Game.MapDevices.IsMapArea(request.AreaHash)
             && !Program.LeagueFor(player).HardMode
-            && _areas.TryGetValue(player.Layout.Id, out var meta)
-            && (meta.Act < 3 || player.Pools.Level > request.Level + 10);
+            && _areas.TryGetValue(request.AreaId, out var meta)
+            && (request.Allowed ? meta.Act < 3 : player.Pools.Level > request.Level + 10);
     }
 
-    bool IsCombatZoneEligibleForAllZoneSpawn(Player player, string areaId)
+    bool IsCombatZoneEligibleForAllZoneSpawn(Player player, string areaId, ushort areaHash)
     {
         if (string.IsNullOrEmpty(areaId) || AlwaysExcludedAreas.Contains(areaId))
             return false;
@@ -271,7 +272,7 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
         if (meta.IsTown || meta.IsHideout || meta.IsLabyrinth || meta.IsVaalArea || meta.IsPvp)
             return false;
 
-        if (Game.MapDevices.IsMapArea(player.Layout.Hash))
+        if (Game.MapDevices.IsMapArea(areaHash))
             return true;
 
         // Match LocalExile's WorldAreaLeagueChances gating for Act 3+ (excludes labyrinth rooms, side areas, arenas,
@@ -407,7 +408,13 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
 
     async Task HandleHireFallback(Player player, string[] args)
     {
-        bool join = args.Length < 2 || !args[1].Equals("reserve", StringComparison.OrdinalIgnoreCase);
+        if (args.Length > 2 || (args.Length == 2 && !args[1].Equals("join", StringComparison.OrdinalIgnoreCase)
+            && !args[1].Equals("reserve", StringComparison.OrdinalIgnoreCase)))
+        {
+            await player.Commands!.Reply("Usage: /merc326 hire [join|reserve]");
+            return;
+        }
+        bool join = args.Length < 2 || args[1].Equals("join", StringComparison.OrdinalIgnoreCase);
         // Synthesize C->S 0x02ca ruleset 0xa1 Hire action [0x02, joinFlag] so MercenaryModule runs the full retail duel & hire flow.
         byte[] packet =
         [
@@ -442,7 +449,7 @@ public sealed class Mercenaries326Mod : IMod, IDisposable
         byte? targetKey = null;
         if (args.Length >= 2)
         {
-            if (!int.TryParse(args[1], out int slotNum) || slotNum is < 1 or > 3)
+            if (args.Length > 2 || !int.TryParse(args[1], out int slotNum) || slotNum is < 1 or > 3)
             {
                 await player.Commands!.Reply("Usage: /merc326 equip [1-3] (optional permanent mercenary slot 1..3).");
                 return;

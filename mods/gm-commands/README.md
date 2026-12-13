@@ -28,6 +28,12 @@ progress, a boss's stage skipped), `life <pct>` moves its life, `anim <index> [s
 shows what is near, nearest first. Without an id the nearest living monster is used, and the reply names it; the id
 (hex) may lead or trail the verb. `/ai off` first keeps a scripted fight from playing on its own.
 
+**Unsupported types.** `/npc <name or row> [degrees]` lists only components the server cannot write and reports missing
+NPC or state machine data separately. Use a finite angle for `/npc`, `/npc_place` and `/npc_face`.
+
+In 1.8.2, `/item` and `/gem` explain why a type cannot be created and leave the inventory unchanged.
+Energy Blade needs an original item, so these commands also reject standalone blades on LocalExile v0.7.3-beta and earlier.
+
 **Top rolls.** `/item <name> max` gives the item as well rolled as it can be (`/item Mageblood max`,
 `/item Vaal Regalia rare max`), and `/item_max` does the same to the item on the cursor. Every implicit and explicit
 value is at the top of its range (a unique's own range where it has one), and armour gets the top base defence roll. On a
@@ -48,12 +54,38 @@ as "Nothingness". Each `mod` is the Mods Id of an affix: a notable, or an "also 
 stat as a buff on the character in its area (no icon; the character panel shows the stat): every other source still
 counts, and the buff is gone in the next area. `off` takes it away.
 
+**God mode.** `/god` toggles the mode. `/god on` and `/god immune` boost stats and enable the server's damage immunity.
+`/god stats` keeps just the boosts. `/god off` removes both. Skill costs still apply. On LocalExile through v0.7.3-beta,
+some effects can still cause damage, including executes, map hit modifiers and Essence Drain. Builds containing
+[LocalExile#2113](https://github.com/LocalExile/LocalExile/pull/2113) guard those paths.
+The mode follows the character across area changes and relogs while the mod stays loaded. Disabling or reloading the
+mod, including a reload of the Game module, ends the mode. When upgrading from 1.8.3 or earlier, restart Gateway once
+to clear any god modes the older mod stored by name.
+
 LocalExile's own dev scripts (the campaign driver, the level generator's tour loop, `client_control.py`) and Waypoint's
 item crafter send these commands: install this mod for them.
 
 `/item_tab` fills (slotted, Flask and Gem tabs) refresh unloaded inventories before publishing their changes, including tabs kept in the client cache. Existing items are preserved; quantities are added only once.
 
-Works with: 1.7.2 works with LocalExile v0.6.1-beta, v0.7.0-beta and v0.7.1-beta (a maximum roll keeps a Forbidden Flame's or Flesh's notable). 1.7.0 requires LocalExile v0.6.1-beta (`MonsterActions` for `/entity`, LocalExile/LocalExile#1354). 1.6.1 requires LocalExile v0.6.1-beta (`AscendancyFamilies`, LocalExile/LocalExile#1578). 1.6.0 requires LocalExile v0.6.0-beta (`Player`, `GameArea`, `AreaStatBuffs`, LocalExile/LocalExile#1040).
+**Stash tabs.** `/stash_add <type> [count]` adds 1–10 tabs. The default limit is 40 visible tabs per stash
+(`Game_STASH_TAB_CAP` overrides it). Use a StashType row number or one of the following names.
+
+- `normal`, `premium`, `quad`, `currency`, `essence`, `fragment`, `divination`, `delve`, `blight`, `ultimatum`,
+  `delirium`, `flask` and `gem` go into the personal stash. Re-enter the area or relog to see the tabs.
+- `merchant` adds public tabs to the merchant shop. Reopen the shop to see them. Solo Self-Found has no shop.
+- `map`, `unique` and `breach` restore a missing tab, one at a time. Map pages are created immediately.
+  Restart LocalExile before using a new Unique or Breach tab so the server can load its hidden pages.
+  Breach requires a server and stash with Wombgift pages from a previous tab. Releases through v0.7.3-beta
+  have only a placeholder and cannot add a usable Breach tab.
+
+Aliases include `trade`, `frag`, `fragments`, `div`, `divcard`, `cards`, `essences`, `flasks`, `gems`, `maps` and `uniques`.
+
+**Missing arguments.** A command missing an argument it needs answers with its usage instead of running anyway. From
+1.8.5 a bare `/goto` no longer sends the character into one of the atlas's nameless placeholder areas, which crashed
+the client, and a bare `/hideout_keys` no longer clears the hideout keys.
+
+Works with: 1.8.5 supports LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta and v0.7.3-beta.
+1.7.2 works with LocalExile v0.6.1-beta, v0.7.0-beta and v0.7.1-beta (a maximum roll keeps a Forbidden Flame's or Flesh's notable). 1.7.0 requires LocalExile v0.6.1-beta (`MonsterActions` for `/entity`, LocalExile/LocalExile#1354). 1.6.1 requires LocalExile v0.6.1-beta (`AscendancyFamilies`, LocalExile/LocalExile#1578). 1.6.0 requires LocalExile v0.6.0-beta (`Player`, `GameArea`, `AreaStatBuffs`, LocalExile/LocalExile#1040).
 1.5.0, 1.4.1 and 1.4.0 need LocalExile v0.5.2-beta (from 1.4.1 `/god` and `/set_aoe` relight a
 burning Righteous Fire through its `RelightRighteousFire`, LocalExile/LocalExile#1070; `/cluster_jewel` uses its
 `ClusterJewels`, LocalExile/LocalExile#948). 1.3.0 needs LocalExile v0.5.1-beta (`/stash_add` uses LocalExile/LocalExile#891, and the server's monster calls
