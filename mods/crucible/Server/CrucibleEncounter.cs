@@ -165,6 +165,25 @@ public static class CrucibleEncounter
 
     public static void Clear()
     {
+        foreach (var (instance, encounter) in Instances)
+        {
+            if (encounter.Phase is Phase.Active or Phase.Completed)
+                instance.ContentState["crucible.released"] = "1";
+            encounter.Phase = Phase.Completed;
+            CrucibleModule.RemoveObjects(instance, encounter.AllObjects.Select(o => o.Id), world =>
+            {
+                // These monsters are frozen indefinitely until this mod releases them.
+                foreach (var held in encounter.Held)
+                {
+                    if (!world.Monsters.Remove(held.Id, out var body)) continue;
+                    body.Dead = true;
+                    body.Life = 0;
+                    ++body.ActionGeneration;
+                    instance.World.MonsterOrigins.TryRemove(held.Id, out _);
+                    world.Delta.RemoveSharedObject(held.Id, InstanceProtocol.RemoveObject(held.Id));
+                }
+            });
+        }
         Instances.Clear();
         Views.Clear();
     }
@@ -199,6 +218,7 @@ public static class CrucibleEncounter
             o.Type.Equals(CrucibleTables.DeviceType, StringComparison.OrdinalIgnoreCase));
         if (devicePlacement is null) return;
 
+        if (player.Instance.ContentState.ContainsKey("crucible.released")) return;
         var encounter = Instances.GetOrCreateValue(player.Instance);
         WorldObj? created = null;
         await encounter.Gate.WaitAsync();
@@ -264,7 +284,7 @@ public static class CrucibleEncounter
 
         var device = new WorldObj
         {
-            Id = player.Instance.World.NewMonsterId(),
+            Id = player.Instance.World.TakeObjectId(),
             Type = CrucibleTables.DeviceType,
             X = deviceAt.X,
             Y = deviceAt.Y,
@@ -826,7 +846,8 @@ public static class CrucibleEncounter
                 else
                 {
                     charge = encounter.Charge = Math.Min(1f, encounter.Charge + (float)(dt / FullChargeSeconds));
-                    while (encounter.Steps < ChargeSteps && encounter.Steps <= (int)(charge * ChargeSteps))
+                    while (encounter.Phase == Phase.Channeling && encounter.Steps < ChargeSteps
+                        && encounter.Steps <= (int)(charge * ChargeSteps))
                         await Grow(player, encounter, device, sends);
                     previewXp = ComputePreviewExperience(encounter);
                     // The client's action ends itself at 1.0 (0x141341390).
@@ -898,7 +919,7 @@ public static class CrucibleEncounter
             var at = At(start + piece * FissureStep / FissurePieces);
             created.Add(new WorldObj
             {
-                Id = player.Instance.World.NewMonsterId(),
+                Id = player.Instance.World.TakeObjectId(),
                 Type = CrucibleTables.FissureType,
                 X = at.X,
                 Y = at.Y,
@@ -911,7 +932,7 @@ public static class CrucibleEncounter
         var end = player.Layout.Near(At(start + FissureStep));
         var pool = new WorldObj
         {
-            Id = player.Instance.World.NewMonsterId(),
+            Id = player.Instance.World.TakeObjectId(),
             Type = CrucibleTables.MoltenPoolType,
             X = end.X,
             Y = end.Y,

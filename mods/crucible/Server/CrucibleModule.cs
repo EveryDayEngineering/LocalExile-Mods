@@ -13,6 +13,25 @@ public sealed class CrucibleModule : IModule
 
     sealed class Cleanup(Action clean) : IDisposable { public void Dispose() => clean(); }
 
+    // AreaObjectRecords replays shared objects to later arrivals. Remove the retained creates and
+    // each player's collision blockers on the area frame, including when disabled from another thread.
+    internal static void RemoveObjects(InstanceState instance, IEnumerable<uint> ids, Action<GameArea>? cleanup = null)
+    {
+        if (instance.World.Frames.Area is not { } world) return;
+        void Remove(GameArea current)
+        {
+            var members = instance.World.Frames.Players();
+            foreach (uint id in ids)
+            {
+                foreach (var member in members) member.RemoveBlocker(id);
+                current.Delta.RemoveSharedObject(id, InstanceProtocol.RemoveObject(id));
+            }
+            cleanup?.Invoke(current);
+        }
+        if (world.Driven && !world.Owned) world.Defer(Remove);
+        else Remove(world);
+    }
+
     public void Load(IModuleContext module)
     {
         var choices = module.Settings<Choices>();
@@ -24,6 +43,7 @@ public sealed class CrucibleModule : IModule
             CrucibleNativeBridge.Clear();
             CrucibleForgeOfTheTitans.Clear();
             CrucibleEncounter.Clear();
+            CrucibleRemnants.Clear();
             CrucibleTreeStorage.Clear();
             CrucibleTables.Clear();
             CrucibleMonsters.Clear();
@@ -42,8 +62,29 @@ public sealed class CrucibleModule : IModule
         // 3. Inject map_crucible_league (1-based stat 17912) so ExtraTerrainFeatures rolls "Crucible" rooms.
         InstanceEvents.AreaStats.Add(id, _ => new Dictionary<uint, int> { [CrucibleTables.LeagueStat] = 1 });
 
-        // 4. Map Device: attach Remnant Domain 33 mods onto Forge of the Titans openings.
+        // 4. Map Device: attach Remnant Domain 33 mods onto Forge of the Titans openings, handle 3.29 scarab-slot
+        // activations without consuming any companion map, and provide /crucible open | device commands.
         GameEvents.MapOpening.Add(id, CrucibleRemnants.OnMapOpening);
+        GameEvents.InventoryChanged.Add(id, CrucibleRemnants.OnInventoryChanged);
+        GameEvents.Command(id, "crucible",
+            "/crucible open | device (open Forge of the Titans from a Primeval/Primordial Remnant, or open the classic Map Device)",
+            async (player, args) =>
+            {
+                string sub = args.Length == 1 ? args[0].ToLowerInvariant() : "";
+                switch (sub)
+                {
+                    case "open":
+                    case "remnant":
+                        await CrucibleRemnants.TryOpenFromCommand(player);
+                        break;
+                    case "device":
+                        await CrucibleRemnants.TryOpenClassicDevice(player);
+                        break;
+                    default:
+                        await PlayerOf(player).Tell("Usage: /crucible open (opens Forge of the Titans from a Primeval/Primordial Remnant in the Map Device or inventory) | /crucible device (opens the classic 6-slot Map Device window).");
+                        break;
+                }
+            });
 
         // 5. Right-click Geode -> Primeval/Primordial Remnant (C→S 0x58).
         GameEvents.ItemUse.Add(id, CrucibleRemnants.TryOpenGeode);
@@ -58,8 +99,9 @@ public sealed class CrucibleModule : IModule
         // 8. C→S 0x0116 Orb of Scouring unallocation of deepest allocated weapon passive node.
         GameEvents.Packet(CrucibleProtocol.WeaponPassiveUnallocateId).Add(id, CrucibleItemActions.HandleUnallocate);
 
-        // 9. Forge of the Titans: Combining Bench (0x299 -> 0x29a).
+        // 9. Forge of the Titans: Combining Bench (0x299 -> 0x29a) and Antique/Scouring Furnace (0x29b -> 0x29c).
         GameEvents.Packet(CrucibleProtocol.CombineRequestId).Add(id, CrucibleForgeOfTheTitans.HandleCombine);
+        GameEvents.Packet(CrucibleProtocol.FurnaceCraftRequestId).Add(id, CrucibleForgeOfTheTitans.HandleFurnaceCraft);
 
         // 10. In-zone Crucible Forge: native CrucibleChannel skill (0x1f29) + Forge stats & proximity/waves.
         GameEvents.Stats.Add(id, CrucibleEncounter.OnStats);
@@ -129,14 +171,36 @@ public sealed class CrucibleModule : IModule
             await CrucibleForgeOfTheTitans.OnAreaGenerated(player);
             await CrucibleEncounter.OnAreaGenerated(player);
         });
-        GameEvents.PlayerEntered.Add(id, async player =>
+        var returning = new System.Runtime.CompilerServices.ConditionalWeakTable<Player, object>();
+        foreach (var present in InGame.Keys)
+            if (!present.Closed && !present.LeavingArea && present.Connection.PlayerSent)
+                returning.Add(present, new object());
+        async Task Enter(Player player)
         {
+            returning.Remove(player);
             await CrucibleForgeOfTheTitans.OnPlayerEntered(player);
             await CrucibleEncounter.OnPlayerEntered(player);
-        });
+        }
+        GameEvents.PlayerEntered.Add(id, Enter);
 
         GameEvents.ObjectUse.Add(id, CrucibleForgeOfTheTitans.UseObject);
-        GameEvents.AreaTick.Add(id, start => CrucibleEncounter.HasForgeInLayout(start) ? CrucibleEncounter.Tick : null);
+        GameEvents.AreaTick.Add(id, start =>
+        {
+            bool forge = CrucibleTables.IsForgeArea(start.Layout.Id);
+            if (!forge && !CrucibleEncounter.HasForgeInLayout(start)) return null;
+            // Reload rebinds area ticks, without repeating PlayerEntered for the current players.
+            bool resume = returning.Remove(start);
+            if (!resume) return forge ? null : CrucibleEncounter.Tick;
+            return (player, dt) =>
+            {
+                if (resume)
+                {
+                    resume = false;
+                    return module.Lifetime.IsActive ? Enter(player) : Task.CompletedTask;
+                }
+                return forge ? Task.CompletedTask : CrucibleEncounter.Tick(player, dt);
+            };
+        });
         GameEvents.Kill.Add(id, kill =>
         {
             CrucibleEncounter.OnKill(kill);
@@ -144,6 +208,10 @@ public sealed class CrucibleModule : IModule
         });
         // 12. Crucible's own drops in the kill's loot: geodes, Crucible uniques and the Remnant's drop modifiers.
         GameEvents.Drops.Add(id, CrucibleDrops.Drops);
-        GameEvents.PlayerLeaving.Add(id, (player, _) => CrucibleEncounter.OnPlayerLeaving(player));
+        GameEvents.PlayerLeaving.Add(id, (player, _) =>
+        {
+            CrucibleForgeOfTheTitans.OnPlayerLeaving(player);
+            return CrucibleEncounter.OnPlayerLeaving(player);
+        });
     }
 }

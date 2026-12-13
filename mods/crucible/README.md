@@ -19,7 +19,18 @@ Brings back the **Crucible (3.21)** league as a selectable league (`Crucible`) w
   - KB/M Orb of Scouring node unallocation directly inside the Forge popup (`C→S 0x0116` confirmation dialog).
   - Vanilla clients without LECE continue to work seamlessly via automatic target selection and action-bar `crucible_channel`.
 - **Magmatic Ore**: Applies stored Crucible XP directly to eligible items (`GameEvents.CurrencyUse`), including Hinekora's Lock foresight previews.
-- **Geodes & Forge of the Titans**: Right-click `Igneous Geode` / `Crystalline Geode` to roll `Primeval Remnant` / `Primordial Remnant`, open normal or Uber Forge of the Titans in the Map Device, fight Crucible monster packs, and combine two weapon/shield trees at the Combining Bench (`C→S 0x0299` → `S→C 0x029a`).
+- **Geodes & Forge of the Titans**: Right-click `Igneous Geode` / `Crystalline Geode` to roll `Primeval Remnant` / `Primordial Remnant`, open normal or Uber Forge of the Titans, fight Crucible monster packs, combine two weapon/shield trees at the Combining Bench (`C→S 0x0299` → `S→C 0x029a`), and use the **Antique Furnace** (adds a Crucible Passive Skill Tree to a Unique item) or **Scouring Furnace** (removes a tree from a non-Unique item) (`CrucibleUniqueForge`, `S→C 0x7b` kind `0x4b`, `C→S 0x029b` → `S→C 0x029c`) whenever rolled on the Remnant.
+  - Because PoE 3.29's Atlas Map Device has no Crucible Atlas node and greys out Activate for standalone Remnants, you can open Forge of the Titans in three ways:
+    1. Run `/crucible open` at your hideout (or Karui Shores) Map Device — consumes a Remnant from the Map Device (checked first) or your inventory and opens 6 portals around the device.
+    2. Run `/crucible device` to open the classic 6-slot Map Device window (where Activate works on a standalone Remnant).
+    3. Place the Remnant in a scarab/fragment slot alongside any Map in the center slot and click Activate — Forge of the Titans opens and **only the Remnant is consumed** (the map stays untouched in the device).
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `/crucible open` (alias `/crucible remnant`) | Opens Forge of the Titans from a `Primeval Remnant` or `Primordial Remnant` in the Map Device or inventory. |
+| `/crucible device` | Opens the classic 6-slot Map Device window without 3.29 Atlas node gating. |
 
 ## Drops
 
@@ -62,6 +73,6 @@ Configured via `settings.json`:
 
 ## Compatibility
 
-Requires LocalExile `0.7.3-beta` or later (the generic modding item hooks from `#1718`: `ItemModsWire`, `ItemExtraMods`, `GrantedPassives`, `CurrencyUse`, `CurrencyCrafted`; and, for the drops, `GameEvents.Drops` with `DropRoll.Made`/`Changes` and the game's `LootModifiersOf`, which `0.7.2-beta` does not have).
+Requires LocalExile `0.7.3-beta` or later (the generic modding item hooks from `#1718`: `ItemModsWire`, `ItemExtraMods`, `GrantedPassives`, `CurrencyUse`, `CurrencyCrafted`, `MapDevice.MapArea.IsUniqueMapArea`; and, for the drops, `GameEvents.Drops` with `DropRoll.Made`/`Changes` and the game's `LootModifiersOf`, which `0.7.2-beta` does not have).
 
 Because this mod adds the `Crucible` league, installing, enabling, or disabling it requires restarting the LocalExile servers.
