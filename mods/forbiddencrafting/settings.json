@@ -1,0 +1,1331 @@
+{
+  "version": 1,
+  "settings": {
+    "enableEmpowerment": {
+      "type": "bool",
+      "default": true,
+      "label": "Orb of Empowerment",
+      "description": "Drops and works: empowers a random explicit modifier of a magic, rare or unique item, as Exciting Items does."
+    },
+    "empowermentDropChance": {
+      "type": "number",
+      "default": 0.0004,
+      "min": 0,
+      "max": 1,
+      "format": "percent",
+      "label": "Orb of Empowerment drop chance",
+      "description": "The chance of one from a kill (times its item quantity), chest or strongbox. 0.04% is about one in 2,500 kills, one in 250 with ten times the item quantity.",
+      "when": {
+        "enableEmpowerment": true
+      }
+    },
+    "empowermentMinAreaLevel": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Orb of Empowerment minimum area level",
+      "when": {
+        "enableEmpowerment": true
+      }
+    },
+    "empowermentPercent": {
+      "type": "range",
+      "of": "integer",
+      "default": [
+        200,
+        1000
+      ],
+      "min": 1,
+      "max": 1000,
+      "unit": "%",
+      "label": "Orb of Empowerment: how much stronger",
+      "description": "Every value of the chosen modifier goes up by a percent picked in this range (Exciting Items' own default is 10-100%).",
+      "when": {
+        "enableEmpowerment": true
+      }
+    },
+    "empowermentMaxPerItem": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 6,
+      "step": 1,
+      "label": "Orb of Empowerment: empowered modifiers per item",
+      "description": "An item with this many empowered modifiers (Exciting Items' count too) takes no more.",
+      "when": {
+        "enableEmpowerment": true
+      }
+    },
+    "empowermentReroll": {
+      "type": "bool",
+      "default": false,
+      "label": "Orb of Empowerment: reroll at the limit",
+      "description": "At the limit the orb rerolls the percent of one modifier it empowered, from its values before (never stacking).",
+      "when": {
+        "enableEmpowerment": true
+      }
+    },
+    "empowermentRarities": {
+      "type": "choices",
+      "default": [
+        "magic",
+        "rare",
+        "unique"
+      ],
+      "options": [
+        {
+          "value": "magic",
+          "label": "Magic"
+        },
+        {
+          "value": "rare",
+          "label": "Rare"
+        },
+        {
+          "value": "unique",
+          "label": "Unique"
+        }
+      ],
+      "label": "Orb of Empowerment: works on",
+      "when": {
+        "enableEmpowerment": true
+      }
+    },
+    "empowermentScourge": {
+      "type": "bool",
+      "default": true,
+      "label": "Orb of Empowerment: Scourge modifiers too",
+      "description": "The orb may also choose a Scourge modifier (Scourge Orb's), not only an explicit one.",
+      "when": {
+        "enableEmpowerment": true
+      }
+    },
+    "enableAwakening": {
+      "type": "bool",
+      "default": true,
+      "label": "Orb of Awakening",
+      "description": "Drops and works: adds a unique item's modifier as an extra implicit, from Exciting Items' pool."
+    },
+    "awakeningDropChance": {
+      "type": "number",
+      "default": 0.0004,
+      "min": 0,
+      "max": 1,
+      "format": "percent",
+      "label": "Orb of Awakening drop chance",
+      "description": "The chance of one from a kill (times its item quantity), chest or strongbox. 0.04% is about one in 2,500 kills, one in 250 with ten times the item quantity.",
+      "when": {
+        "enableAwakening": true
+      }
+    },
+    "awakeningMinAreaLevel": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Orb of Awakening minimum area level",
+      "when": {
+        "enableAwakening": true
+      }
+    },
+    "awakeningMode": {
+      "type": "choice",
+      "default": "wild",
+      "options": [
+        {
+          "value": "wild",
+          "label": "Wild: any unique modifier, slot-bound ones only on their own kind of item"
+        },
+        {
+          "value": "thematic",
+          "label": "Thematic: modifiers that suit the slot"
+        },
+        {
+          "value": "sanity",
+          "label": "Sanity: only modifiers uniques of that kind of item have"
+        }
+      ],
+      "label": "Orb of Awakening: which modifiers",
+      "description": "Exciting Items' modes for its unique implicits.",
+      "when": {
+        "enableAwakening": true
+      }
+    },
+    "awakeningRarityWeights": {
+      "type": "bool",
+      "default": true,
+      "label": "Orb of Awakening: rarer uniques come up less",
+      "description": "A modifier is as likely as the most common unique that has it drops (NoMoreT0's weights included). Off: every one alike.",
+      "when": {
+        "enableAwakening": true
+      }
+    },
+    "awakeningMaxImplicits": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 3,
+      "step": 1,
+      "label": "Orb of Awakening: extra implicits per item",
+      "description": "Extra implicits Exciting Items added count too.",
+      "when": {
+        "enableAwakening": true
+      }
+    },
+    "awakeningAtLimit": {
+      "type": "choice",
+      "default": "replace",
+      "options": [
+        {
+          "value": "replace",
+          "label": "Replace one extra implicit"
+        },
+        {
+          "value": "refuse",
+          "label": "Refuse (nothing is spent)"
+        }
+      ],
+      "label": "Orb of Awakening: at the limit",
+      "when": {
+        "enableAwakening": true
+      }
+    },
+    "awakeningRarities": {
+      "type": "choices",
+      "default": [
+        "magic",
+        "rare",
+        "unique"
+      ],
+      "options": [
+        {
+          "value": "magic",
+          "label": "Magic"
+        },
+        {
+          "value": "rare",
+          "label": "Rare"
+        },
+        {
+          "value": "unique",
+          "label": "Unique"
+        }
+      ],
+      "label": "Orb of Awakening: works on",
+      "when": {
+        "enableAwakening": true
+      }
+    },
+    "awakeningItems": {
+      "type": "choices",
+      "default": [
+        "gear",
+        "jewels"
+      ],
+      "options": [
+        {
+          "value": "gear",
+          "label": "Gear"
+        },
+        {
+          "value": "jewels",
+          "label": "Jewels"
+        }
+      ],
+      "label": "Orb of Awakening: kinds of item",
+      "when": {
+        "enableAwakening": true
+      }
+    },
+    "enableImplicitSiphoning": {
+      "type": "bool",
+      "default": true,
+      "label": "Orb of Implicit Siphoning",
+      "description": "Drops and works: moves an extra implicit from one item to another through a Charged Orb of Implicit Siphoning."
+    },
+    "implicitSiphoningDropChance": {
+      "type": "number",
+      "default": 0.0004,
+      "min": 0,
+      "max": 1,
+      "format": "percent",
+      "label": "Orb of Implicit Siphoning drop chance",
+      "description": "The chance of one from a kill (times its item quantity), chest or strongbox. 0.04% is about one in 2,500 kills, one in 250 with ten times the item quantity.",
+      "when": {
+        "enableImplicitSiphoning": true
+      }
+    },
+    "implicitSiphoningMinAreaLevel": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Orb of Implicit Siphoning minimum area level",
+      "when": {
+        "enableImplicitSiphoning": true
+      }
+    },
+    "implicitSiphoningMaxImplicits": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 3,
+      "step": 1,
+      "label": "Orb of Implicit Siphoning: extra implicits per item",
+      "description": "A Charged Orb used on an item with this many extra implicits replaces one of them (you choose).",
+      "when": {
+        "enableImplicitSiphoning": true
+      }
+    },
+    "implicitSiphoningCoreImplicits": {
+      "type": "bool",
+      "default": false,
+      "label": "Orb of Implicit Siphoning: take any implicit",
+      "description": "Easy mode: the orb also takes an item's own implicits (its base's, a unique's), not only extra ones.",
+      "when": {
+        "enableImplicitSiphoning": true
+      }
+    },
+    "enableNecropolis": {
+      "type": "bool",
+      "default": true,
+      "label": "Necropolis Orb",
+      "description": "Drops and works: adds a random haunted modifier of the Necropolis league to a magic or rare helmet, body armour, gloves or boots with a free prefix or suffix, like an Exalted Orb."
+    },
+    "necropolisDropChance": {
+      "type": "number",
+      "default": 0.0004,
+      "min": 0,
+      "max": 1,
+      "format": "percent",
+      "label": "Necropolis Orb drop chance",
+      "description": "The chance of one from a kill (times its item quantity), chest or strongbox. 0.04% is about one in 2,500 kills, one in 250 with ten times the item quantity.",
+      "when": {
+        "enableNecropolis": true
+      }
+    },
+    "necropolisMinAreaLevel": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Necropolis Orb minimum area level",
+      "when": {
+        "enableNecropolis": true
+      }
+    },
+    "necropolisExcluded": {
+      "type": "list",
+      "default": [
+        "NecropolisCraftingAllResistancesWithChaos",
+        "NecropolisCraftingLocalCanSocketIgnoringColour",
+        "NecropolisCraftingColdResistanceCannotBePenetrated",
+        "NecropolisCraftingFireResistanceCannotBePenetrated",
+        "NecropolisCraftingLightningResistanceCannotBePenetrated",
+        "NecropolisCraftingArcaneSurgeOnSpendingMana",
+        "NecropolisCraftingAccuracyPer2Dexterity",
+        "NecropolisCraftingAvoidIgnite",
+        "NecropolisCraftingAvoidShock"
+      ],
+      "item": {
+        "type": "text",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "label": "Necropolis Orb: left out of the pool",
+      "description": "Haunted modifiers (Mods Ids) the orb never adds. By default the ones the server does not run yet (all resistances, socket colour, resistances cannot be penetrated, Arcane Surge, accuracy per Dexterity) and two unverified ones (avoid ignite, avoid shock).",
+      "when": {
+        "enableNecropolis": true
+      }
+    },
+    "enableRune": {
+      "type": "bool",
+      "default": true,
+      "label": "Rune Orb",
+      "description": "Drops and works: enchants a magic, rare or unique weapon with a random runesmithing enchantment of the Settlers league, replacing the one it had from this orb."
+    },
+    "runeDropChance": {
+      "type": "number",
+      "default": 0.0004,
+      "min": 0,
+      "max": 1,
+      "format": "percent",
+      "label": "Rune Orb drop chance",
+      "description": "The chance of one from a kill (times its item quantity), chest or strongbox. 0.04% is about one in 2,500 kills, one in 250 with ten times the item quantity.",
+      "when": {
+        "enableRune": true
+      }
+    },
+    "runeMinAreaLevel": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Rune Orb minimum area level",
+      "when": {
+        "enableRune": true
+      }
+    },
+    "runeMode": {
+      "type": "choice",
+      "default": "classic",
+      "options": [
+        {
+          "value": "classic",
+          "label": "Classic: the league's one-handed and two-handed variants on their own weapons"
+        },
+        {
+          "value": "nolimit",
+          "label": "NoLimit: any enchantment on any weapon"
+        }
+      ],
+      "label": "Rune Orb: which enchantments",
+      "when": {
+        "enableRune": true
+      }
+    },
+    "runeExcluded": {
+      "type": "list",
+      "default": [
+        "VillageArcaneSurgeOnLifeSpent",
+        "VillageAttackColdDamageEnergyShield",
+        "VillageAttackConvertToCold",
+        "VillageAttackConvertToFire",
+        "VillageAttackConvertToLightning",
+        "VillageAttackFireDamageMaximumMana",
+        "VillageAttacksCostLife",
+        "VillageChaosDamageLuck",
+        "VillageConsumeCorpseLifeRecovery",
+        "VillageCurseOnHitElementalWeakness",
+        "VillageEnfeebleOnHit",
+        "VillageExplosionConflux",
+        "VillageFireBurstOnHit",
+        "VillageFireDamagePerResistanceAbove75",
+        "VillageGrantsEnvy",
+        "VillageGrantsIcicleNovaTrigger",
+        "VillageIgniteNearbyEnemyOnIgnitedKill",
+        "VillageLifeLeechLocalPermyriad",
+        "VillageLightningStrikesOnCrit",
+        "VillageLocalChanceForBleedingDamage",
+        "VillageLocalChanceForPoisonDamage",
+        "VillageLocalIncreaseSocketedMeleeGemLevel",
+        "VillageLocalLightningDamage1",
+        "VillageLocalLightningDamage2",
+        "VillageLocalLightningDamage3",
+        "VillageLocalLightningDamageTwoHand1",
+        "VillageLocalLightningDamageTwoHand2",
+        "VillageLocalLightningDamageTwoHand3",
+        "VillageLocalManaLeechIsInstant",
+        "VillageLocalNoVaalSoulGainPrevention",
+        "VillageManaLeechLocalPermyriad",
+        "VillageMeleeAttacksUsableWithoutLife",
+        "VillageOnslaughtOnManaSpent",
+        "VillagePunishmentOnHit",
+        "VillageShepherdOfSouls",
+        "VillageShockedGroundOnHit",
+        "VillageSpellAddedChaosDamageMaximumLife",
+        "VillageSpellChanceToBlind",
+        "VillageSpellCorrosionOnHitChance",
+        "VillageSpreadChilledGroundOnFreeze",
+        "VillageSpreadConsecratedGroundOnShatter",
+        "VillageStalkingPustuleOnKill",
+        "VillageSummonPhantasmOnCorpseConsume",
+        "VillageSummonRagingSpiritOnKill",
+        "VillageSummonWolfOnKillOld",
+        "VillageSuppressChanceEmptyOffhand",
+        "VillageTripleEnchant1H",
+        "VillageUnholyMightOnCrit"
+      ],
+      "item": {
+        "type": "text",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "label": "Rune Orb: left out of the pool",
+      "description": "Runesmithing enchantments (Mods Ids) the orb never adds. By default the ones the server does not run yet and the unverified ones.",
+      "when": {
+        "enableRune": true
+      }
+    },
+    "enableScourge": {
+      "type": "bool",
+      "default": true,
+      "label": "Scourge Orb",
+      "description": "Drops and works: adds a random beneficial modifier of the Scourge league to a magic, rare or unique item, in its own Scourge layer (orange lines). Nothing else on the item changes and it is not corrupted."
+    },
+    "scourgeDropChance": {
+      "type": "number",
+      "default": 0.0004,
+      "min": 0,
+      "max": 1,
+      "format": "percent",
+      "label": "Scourge Orb drop chance",
+      "description": "The chance of one from a kill (times its item quantity), chest or strongbox. 0.04% is about one in 2,500 kills, one in 250 with ten times the item quantity.",
+      "when": {
+        "enableScourge": true
+      }
+    },
+    "scourgeMinAreaLevel": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Scourge Orb minimum area level",
+      "when": {
+        "enableScourge": true
+      }
+    },
+    "scourgeMode": {
+      "type": "choice",
+      "default": "classic",
+      "options": [
+        {
+          "value": "classic",
+          "label": "Classic: the league's modifiers for the item's kind, by the league's weights"
+        },
+        {
+          "value": "nolimit",
+          "label": "NoLimit: any modifier on any equipment where it does something, by its own weight"
+        }
+      ],
+      "label": "Scourge Orb: which modifiers",
+      "description": "Both keep the league's tiers by item level (tier 1 from 1, tier 2 from 45, tiers 3 and 4 from 68).",
+      "when": {
+        "enableScourge": true
+      }
+    },
+    "scourgeMaxMods": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 3,
+      "step": 1,
+      "label": "Scourge Orb: Scourge modifiers per item",
+      "when": {
+        "enableScourge": true
+      }
+    },
+    "scourgeAtLimit": {
+      "type": "choice",
+      "default": "replace",
+      "options": [
+        {
+          "value": "replace",
+          "label": "Reroll one Scourge modifier"
+        },
+        {
+          "value": "refuse",
+          "label": "Refuse (nothing is spent)"
+        }
+      ],
+      "label": "Scourge Orb: at the limit",
+      "when": {
+        "enableScourge": true
+      }
+    },
+    "scourgeExcluded": {
+      "type": "list",
+      "default": [
+        "HellscapeUpsideBaseMaximumLifeInflictedAsAoeFireDamageWhenHit2",
+        "HellscapeUpsideBaseMaximumLifeInflictedAsAoeFireDamageWhenHit3",
+        "HellscapeUpsideBaseMaximumLifeInflictedAsAoeFireDamageWhenHit4",
+        "HellscapeUpsideCanCatchScourgedFish",
+        "HellscapeUpsideConsecrateGroundFor3SecondsWhenHit1",
+        "HellscapeUpsideCurseOnHitConductivity1",
+        "HellscapeUpsideCurseOnHitDespair1_",
+        "HellscapeUpsideCurseOnHitElementalWeakness1___",
+        "HellscapeUpsideCurseOnHitEnfeeble1_",
+        "HellscapeUpsideCurseOnHitFlammability1______",
+        "HellscapeUpsideCurseOnHitFrostbite1",
+        "HellscapeUpsideDaytimeFishSize___",
+        "HellscapeUpsideFishingCastDistance",
+        "HellscapeUpsideFishingRarity",
+        "HellscapeUpsideGrantsLevel10HeraldOfAgony",
+        "HellscapeUpsideGrantsLevel10HeraldOfAsh_",
+        "HellscapeUpsideGrantsLevel10HeraldOfIce",
+        "HellscapeUpsideGrantsLevel10HeraldOfPurity",
+        "HellscapeUpsideGrantsLevel10HeraldOfThunder",
+        "HellscapeUpsideGrantsLevel10SnipersMark",
+        "HellscapeUpsideGrantsLevel1HeraldOfAgony",
+        "HellscapeUpsideGrantsLevel1HeraldOfAsh",
+        "HellscapeUpsideGrantsLevel1HeraldOfIce__",
+        "HellscapeUpsideGrantsLevel1HeraldOfPurity",
+        "HellscapeUpsideGrantsLevel1HeraldOfThunder",
+        "HellscapeUpsideGrantsLevel1SnipersMark",
+        "HellscapeUpsideGrantsLevel20HeraldOfAgony__",
+        "HellscapeUpsideGrantsLevel20HeraldOfAsh",
+        "HellscapeUpsideGrantsLevel20HeraldOfIce",
+        "HellscapeUpsideGrantsLevel20HeraldOfPurity_____",
+        "HellscapeUpsideGrantsLevel20HeraldOfThunder_",
+        "HellscapeUpsideGrantsLevel20SnipersMark",
+        "HellscapeUpsideGrantsLevel22HeraldOfAgony__",
+        "HellscapeUpsideGrantsLevel22HeraldOfAsh_",
+        "HellscapeUpsideGrantsLevel22HeraldOfIce",
+        "HellscapeUpsideGrantsLevel22HeraldOfPurity_",
+        "HellscapeUpsideGrantsLevel22HeraldOfThunder",
+        "HellscapeUpsideGrantsLevel22SnipersMark",
+        "HellscapeUpsideLocalIncreaseSocketedAreaOfEffectGemLevel__",
+        "HellscapeUpsideLocalIncreaseSocketedAuraGemLevel_",
+        "HellscapeUpsideLocalIncreaseSocketedChaosGemLevel",
+        "HellscapeUpsideLocalIncreaseSocketedColdGemLevel",
+        "HellscapeUpsideLocalIncreaseSocketedCurseGemLevel__",
+        "HellscapeUpsideLocalIncreaseSocketedDurationGemLevel__",
+        "HellscapeUpsideLocalIncreaseSocketedFireGemLevel",
+        "HellscapeUpsideLocalIncreaseSocketedLightningGemLevel__",
+        "HellscapeUpsideLocalIncreaseSocketedMeleeGemLevel_",
+        "HellscapeUpsideLocalIncreaseSocketedMinionGemLevel",
+        "HellscapeUpsideLocalIncreaseSocketedProjectileGemLevel_",
+        "HellscapeUpsideLocalIncreaseSocketedSupportGemLevel",
+        "HellscapeUpsideLocalIncreaseSocketedTrapAndMineGemLevel_",
+        "HellscapeUpsideLocalIncreaseSocketedWarcryGemLevel_",
+        "HellscapeUpsideMinionLifeLeech2",
+        "HellscapeUpsideMinionLifeLeech3_",
+        "HellscapeUpsideMinionLifeLeech4___",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedChaosDamage3",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedChaosDamage4",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedColdDamage3___",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedColdDamage4__",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedFireDamage3__",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedFireDamage4",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedLightningDamage3",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedLightningDamage4_",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedPhysicalDamage3",
+        "HellscapeUpsideNearbyEnemiesTakeIncreasedPhysicalDamage4",
+        "HellscapeUpsideOnslaughtWhenHitForDuration2",
+        "HellscapeUpsideOnslaughtWhenHitForDuration3",
+        "HellscapeUpsideOnslaughtWhenHitForDuration4",
+        "HellscapeUpsideSocketedDexterityGems",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel10AddedChaosDamage_____",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel10AddedColdDamage",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel10AddedLightningDamage_",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel1AddedChaosDamage",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel1AddedColdDamage_",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel1AddedLightningDamage__",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel20AddedChaosDamage",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel20AddedColdDamage",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel20AddedLightningDamage__",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel22AddedChaosDamage__",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel22AddedColdDamage",
+        "HellscapeUpsideSocketedGemsAreSupportedByLevel22AddedLightningDamage__",
+        "HellscapeUpsideSocketedIntelligenceGems__",
+        "HellscapeUpsideSocketedStrengthGems___",
+        "HellscapeUpsideStrengthAppliesToFishingReelSpeed_",
+        "HellscapeUpsideUnholyMightOnKillPercentChance1h2",
+        "HellscapeUpsideUnholyMightOnKillPercentChance1h3",
+        "HellscapeUpsideUnholyMightOnKillPercentChance1h4___",
+        "HellscapeUpsideUnholyMightOnKillPercentChance2h2_",
+        "HellscapeUpsideUnholyMightOnKillPercentChance2h3_",
+        "HellscapeUpsideUnholyMightOnKillPercentChance2h4"
+      ],
+      "item": {
+        "type": "text",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "label": "Scourge Orb: left out of the pool",
+      "description": "Scourge modifiers (Mods Ids) the orb never adds. By default the ones the server does not run yet and the unverified ones.",
+      "when": {
+        "enableScourge": true
+      }
+    },
+    "enableUniqueSiphoning": {
+      "type": "bool",
+      "default": true,
+      "label": "Orb of Unique Siphoning",
+      "description": "Drops and works: takes one explicit modifier of a unique item (it leaves the unique) into a Charged Orb of Unique Siphoning, which adds it to a magic or rare item as an explicit. The modifier keeps its values. It is neither a prefix nor a suffix, so the item's affixes stay free."
+    },
+    "uniqueSiphoningDropChance": {
+      "type": "number",
+      "default": 0.0004,
+      "min": 0,
+      "max": 1,
+      "format": "percent",
+      "label": "Orb of Unique Siphoning drop chance",
+      "description": "The chance of one from a kill (times its item quantity), chest or strongbox. 0.04% is about one in 2,500 kills, one in 250 with ten times the item quantity.",
+      "when": {
+        "enableUniqueSiphoning": true
+      }
+    },
+    "uniqueSiphoningMinAreaLevel": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Orb of Unique Siphoning minimum area level",
+      "when": {
+        "enableUniqueSiphoning": true
+      }
+    },
+    "uniqueSiphoningMode": {
+      "type": "choice",
+      "default": "classic",
+      "options": [
+        {
+          "value": "classic",
+          "label": "Classic: a modifier goes only on the kind of item it comes from (any weapon for a weapon's, belts for a belt's ...)"
+        },
+        {
+          "value": "nolimit",
+          "label": "NoLimit: a modifier goes on any equipment, except one that works only on its own item (local stats, sockets), which keeps to its kind"
+        }
+      ],
+      "label": "Orb of Unique Siphoning: where modifiers go",
+      "when": {
+        "enableUniqueSiphoning": true
+      }
+    },
+    "uniqueSiphoningMaxMods": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 3,
+      "step": 1,
+      "label": "Orb of Unique Siphoning: unique modifiers per item",
+      "description": "How many unique modifiers a magic or rare item can hold. They do not count as prefixes or suffixes.",
+      "when": {
+        "enableUniqueSiphoning": true
+      }
+    },
+    "uniqueSiphoningAtLimit": {
+      "type": "choice",
+      "default": "replace",
+      "options": [
+        {
+          "value": "replace",
+          "label": "Choose one to replace"
+        },
+        {
+          "value": "refuse",
+          "label": "Refuse (nothing is spent)"
+        }
+      ],
+      "label": "Orb of Unique Siphoning: at the limit",
+      "when": {
+        "enableUniqueSiphoning": true
+      }
+    },
+    "uniqueSiphoningItems": {
+      "type": "choices",
+      "default": [
+        "weapon",
+        "Helmet",
+        "Body Armour",
+        "Gloves",
+        "Boots",
+        "Shield",
+        "Quiver",
+        "Belt",
+        "Ring",
+        "Amulet"
+      ],
+      "options": [
+        {
+          "value": "weapon",
+          "label": "Weapons"
+        },
+        {
+          "value": "Helmet",
+          "label": "Helmets"
+        },
+        {
+          "value": "Body Armour",
+          "label": "Body armours"
+        },
+        {
+          "value": "Gloves",
+          "label": "Gloves"
+        },
+        {
+          "value": "Boots",
+          "label": "Boots"
+        },
+        {
+          "value": "Shield",
+          "label": "Shields"
+        },
+        {
+          "value": "Quiver",
+          "label": "Quivers"
+        },
+        {
+          "value": "Belt",
+          "label": "Belts"
+        },
+        {
+          "value": "Ring",
+          "label": "Rings"
+        },
+        {
+          "value": "Amulet",
+          "label": "Amulets"
+        }
+      ],
+      "minItems": 1,
+      "label": "Orb of Unique Siphoning: items that can take a unique modifier",
+      "when": {
+        "enableUniqueSiphoning": true
+      }
+    },
+    "uniqueSiphoningExcluded": {
+      "type": "list",
+      "default": [
+        "AbyssJewelSocketImplicit",
+        "AbyssJewelSocketUnique__1",
+        "AbyssJewelSocketUnique__11_",
+        "AbyssJewelSocketUnique__13",
+        "AbyssJewelSocketUnique__14",
+        "AbyssJewelSocketUnique__17",
+        "AbyssJewelSocketUnique__19",
+        "AbyssJewelSocketUnique__3",
+        "Acrobatics",
+        "AddedLightningDamagePerDexterityUnique__1",
+        "AddedLightningDamagePerShockedEnemyKilledUnique__1",
+        "AdrenalineOnFillingLifeLeechUnique__1",
+        "AllDamagePoisonsGraspingVinesUnique__1",
+        "AllResistanceAt200StrengthUnique__1",
+        "AllSocketsAreWhiteUniqueRing25",
+        "AlwaysPierceBurningEnemiesUnique__1",
+        "ApplyDecayOnCurseUnique__1",
+        "ApplyMaximumWitherOnChaosSkillHitUnique__1",
+        "ArcaneSurgeOnHitWithSpellAbyssJewelUnique__1",
+        "ArcaneVisionUniqueBodyStrInt5",
+        "ArcticArmourReservationCostUnique__1",
+        "ArmourIncreasedByUncappedFireResistanceUnique__1",
+        "ArmourPenetrationSacrificialZealUnique__1",
+        "ArmourPerEvasionRatingOnShieldUnique__1",
+        "ArrowAddedFireDamagePerEnemyPiercedUnique__1",
+        "ArrowsThatPierceHaveCritMultiUnique__1",
+        "AttackCorrosionOnHitChanceUnique__1",
+        "AttackCritAfterBeingCritUnique",
+        "AttackSkillsHavePhysToExtraFireDamagePerSocketedRedGemUniqueTwoHandSword8",
+        "AttackerTakesDamageShieldImplicit7",
+        "AttackerTakesDamageUniqueHelmetDex3",
+        "AttackerTakesDamageUniqueIntHelmet1",
+        "AttackerTakesDamageUnique_1",
+        "AttackerTakesDamageUnique__2",
+        "AttackerTakesFireDamageUniqueBodyInt2",
+        "AttackerTakesFireDamageUnique__1",
+        "AttacksHaveBloodMagic__1",
+        "AttacksShockAsIfDealingMoreDamageUnique__2",
+        "AttacksYouUseYourselfAttackSpeedFinalUnique__1",
+        "AttacksYouUseYourselfRepeatCountUnique__1",
+        "AttributeModifiersAscendanceUnique__1_",
+        "AuraAddedChaosDamagePerWhiteSocketUnique__1",
+        "AuraAddedColdDamagePerGreenSocketUnique__1",
+        "AuraAddedFireDamagePerRedSocketUnique__1",
+        "AuraAddedLightningDamagePerBlueSocketUnique__1",
+        "BlightSecondarySkillEffectDurationUnique__1",
+        "BlindReflectedToSelfUnique__1",
+        "BlindedEnemiesCannotInflictAilmentsUnique_1",
+        "BlockPer100StrengthAuraUnique__1___",
+        "BloodMagic",
+        "BowAttacksCullingStrikeUnique__1",
+        "BowAttacksFrenzyChargesArrowsUnique__1",
+        "BreachChaosUniqueUnleashed__1_",
+        "CanOnlyDealDamageWithThisWeapon",
+        "CanOnlyKillFrozenEnemiesUniqueGlovesStrInt3",
+        "CannotPoisonEnemiesWithNumPoisonsUnique__1",
+        "CastSpeedPer100IntelligenceAuraUnique__1",
+        "CeaselessFleshGrantedSkillUnique__1",
+        "CelestialFootprintsUnique__1_",
+        "ChanceForEnemyToFleeOnBlockUniqueShieldDex4",
+        "ChanceMeleeHitsDontRemoveSTRONGESTImpaleUnique_1",
+        "ChanceToBePoisonedBySpellsUnique__1_",
+        "ChanceToIgniteWithChaosSkillsUnique__1",
+        "ChaosDamageCanFreezeUnique_1",
+        "ChaosDamageOverTimeUnique__1",
+        "ChaosResistanceWhileStationaryUnique__1",
+        "ChillAndFreezeBasedOffEnergyShieldBelt5Unique",
+        "ChillHitsCauseShatteringUnique__1",
+        "ChillImmunityWhenChilledUniqueGlovesStrInt1",
+        "ChillNearbyEnemiesOnFocusUnique__1_",
+        "ChilledGroundEffectUnique__1",
+        "ClawCritModsAlsoAffectUnarmed__1",
+        "ClawDamageModsAlsoAffectUnarmedUnique__1",
+        "ColdDamageIgnitesUnique__1",
+        "ColdResistanceOverrideUnique__1",
+        "ColdResistanceWhenSocketedWithGreenGemUniqueRing25",
+        "ConsecratedGroundOnBlockUniqueBodyInt8",
+        "ConsumeAbyssJewelUnique__1",
+        "ConsumeLifeFlaskChargesForDoTMultiOnAttackUnique__1",
+        "CorruptUntilFiveImplicits",
+        "CountAsBlockingAttackFromShieldAttackFirstTargetUnique__1",
+        "CriticalMultiplierPer100DexterityAuraUnique__1",
+        "CriticalStrikeChanceAt200IntelligenceUnique__1",
+        "CriticalStrikeChanceForForkingArrowsUnique__1",
+        "CriticalStrikeChanceImplicitDagger3",
+        "CriticalStrikesDealNoDamageUnique__1",
+        "Curse25PercentHinderEnemyUnique__1",
+        "CurseLevel10VulnerabilityOnHitUnique__1",
+        "DamageBypassEnergyShieldBlockUnique__1",
+        "DamageTakenPer5RageCappedAt50PercentUnique_1",
+        "DamageWithMovementSkillsUniqueBodyDex5",
+        "DamageWithMovementSkillsUniqueClaw9",
+        "DamageYouReflectGainedAsLifeUniqueHelmetDexInt6",
+        "DefencesAreZeroUnique__1_",
+        "DesecratedGroundOnBlockUniqueBodyStrInt4",
+        "DisableChestSlot",
+        "DisablesOtherRingSlot",
+        "DisplayBlindAuraUnique__1",
+        "DisplayChaosDegenerationAuraUnique__1",
+        "DisplayDamageAuraUniqueHelmetDexInt2",
+        "DisplayLifeRegenerationAuraUniqueAmulet21",
+        "DisplayManaRegenerationAuaUniqueAmulet21",
+        "DisplayNearbyAlliesHaveCriticalStrikeMultiplierTwoHandAxe9",
+        "DisplayNearbyAlliesHaveCullingStrikeUniqueTwoHandAxe9",
+        "DisplayNearbyAlliesHaveFortifyTwoHandAxe9",
+        "DisplayNearbyAlliesHaveIncreasedItemRarityUniqueTwoHandAxe9",
+        "DisplayNearbyEnemiesAreSlowedUnique__1",
+        "DisplaySocketedMinionGemsSupportedByLifeLeechUnique__1",
+        "DivineChargeOnHitUnique__1_",
+        "DodgeAndSpellDodgePerMaximumManaUnique__1",
+        "DoubleDoomEffectUnique__1",
+        "DrainAllManaLightningDamageUnique__1",
+        "EatSoulAfterHexPercentCurseExpireUnique__1",
+        "ElementalAilmentDurationWithRareAbyssJewelUnique__1",
+        "ElementalAilmentsOnYouInsteadOfAlliesUnique__1",
+        "ElementalDamagePerResistanceAbove75Unique_1",
+        "ElementalDamageReductionChaosResistUnique__1",
+        "ElementalDamageTakenPerZombieUnique__1",
+        "ElementalPenPerAscendanceUnique__1",
+        "ElementalPenetrationPerAbyssalJewelUnique__1",
+        "ElementalResistPerAscendanceUnique__1__",
+        "ElementalWeaknessOnSpellBlockUniqueShieldInt4",
+        "ElusiveOnLowLifeUnique__1",
+        "EnemiesCountAsMovingElementalAilmentsUnique__1",
+        "EnemiesIgniteChaosDamageUnique__1",
+        "EnemiesKilledCountAsYoursUnique__1",
+        "EnemiesLoseLifePlayerLeechesUnique__1",
+        "EnemyExtraDamageRollsWithLightningDamageUnique__1",
+        "EnemyShockedConvertedToLightningUnique__1",
+        "EnemyTemporalChainsOnHitUnique__1",
+        "EnergyShieldDelayDuringFlaskEffect__1",
+        "ExcommunicateOnMeleeHitUnique",
+        "ExertedAttackKnockbackChanceUnique__1",
+        "ExtendFrenzyPowerChargeDurationCullUnique__1",
+        "ExtremelyLuckyUnique",
+        "FacebreakerUnarmedMoreDamage",
+        "FireDamageOnSkillUseUnique__1",
+        "FireExposureOnHitVsMaxResentmentStacksUnique__1",
+        "FireResistanceOverrideUnique__1__",
+        "FireResistanceWhenSocketedWithRedGemUniqueRing25",
+        "FishBiteSensitivityUnique__1",
+        "FishDetectionUnique__1_",
+        "FishingAbyssalFish",
+        "FishingCastDistanceUnique__1__",
+        "FishingCastDistanceUnique__2",
+        "FishingDeadFish",
+        "FishingExoticFishUniqueFishingRod1",
+        "FishingLineStrengthUnique__1",
+        "FishingLureTypeUniqueFishingRod1",
+        "FishingLureTypeUnique__1__",
+        "FishingLureTypeUnique__2__",
+        "FishingPoolConsumptionUnique__1__",
+        "FishingQuantityUniqueFishingRod1",
+        "FishingQuantityUnique__1",
+        "FishingQuantityUnique__2",
+        "FishingRarityUniqueFishingRod1",
+        "FishingRarityUnique__1",
+        "FishingRarityUnique__2_",
+        "FlammabilityOnBlockChanceUnique__1",
+        "FlammabilityOnHitUniqueOneHandAxe7",
+        "FlaskLifeRecoveryAlliesUnique__1_",
+        "FleshShieldOnMinionDeathUnique__1",
+        "FoolishlyDrawnAttentionUnique_1",
+        "FreezeImmunityWhenFrozenUniqueGlovesStrInt1",
+        "FrostblinkDurationUnique__1_",
+        "FrozenMonstersTakeIncreasedDamage",
+        "FrozenMonstersTakeIncreasedDamageUnique__1",
+        "GainAreaOfEffectPluspercentOnManaSpentUnique__1",
+        "GainBrineChargesUnique__1",
+        "GainCriticalStrikeChanceOnManaSpentUnique__1",
+        "GainDebilitatingPresenceUnique__1",
+        "GainDivinityOnMaxDivineChargeUnique__1",
+        "GainESWhenSpiritChargeExpiresOrConsumedUnique__1",
+        "GainLifeWhenSpiritChargeExpiresOrConsumedUnique__2",
+        "GainPhasingOnVaalSkillUseUnique__1",
+        "GainRageOnLosingTemporalChainsUnique__1__",
+        "GainSpellCostAsESUnique__1",
+        "GainSpiritChargeEverySecondUnique__1",
+        "GainVinesOnCriticalStrikeUnique__1",
+        "GhostFurnaceUnique__1",
+        "GhostTotemDamageUnique__1",
+        "GhostTotemDurationUnique__1",
+        "GhostTotemLimitUnique__1",
+        "GoatHoofFootprintsUnique__1",
+        "GrantUniqueBuff__1",
+        "GrantsRavenousSkillUnique__1",
+        "GrantsSummonVoidSpawnUnique__1",
+        "GroundTarOnBlockUnique__1",
+        "HasNoSockets",
+        "HasOneSocketUnique__1",
+        "HasOneSocketUnique__2",
+        "HasSixSocketsUnique__1",
+        "HasThreeSocketsUnique__1_",
+        "HasTwoSocketsUnique__1",
+        "HasTwoSocketsUnique__2",
+        "HexExpiresMaxDoomUnique__1",
+        "IcestormUniqueStaff12",
+        "IgniteImmunityWhenIgnitedUniqueGlovesStrInt1",
+        "IgniteNearbyEnemyOnIgnitedKillUniqueRing20",
+        "IgniteNearbyEnemyOnIgnitedKillUnique__1",
+        "IgnitesReflectedToSelfUnique__1",
+        "ImmuneToCursesWithRageUnique__1",
+        "IncreasedManaReservationsCostUnique__1",
+        "IncreasedManaReservationsCostUnique__2",
+        "IncreasedSpellDamagePerBlockChanceUniqueClaw7",
+        "IntimidateOnHitWithMeleeAbyssJewelUnique__1",
+        "ItemBloodFootstepsUniqueBodyStr3",
+        "ItemBloodFootstepsUniqueBootsDex4",
+        "ItemCanHaveShieldWeaponTreeUnique1",
+        "ItemCanHaveSupportGemsOnlyTreeUnique1",
+        "ItemCanHaveTwoHandedSwordWeaponTreeUnique1",
+        "ItemNecroticFootprintsUnique__1s",
+        "ItemSilverFootstepsUniqueHelmetStrDex2",
+        "KeyStoneRetaliationHitsUnique_1",
+        "KeystoneBloodMagicUnique__1_",
+        "KeystoneEverlastingSacrificeUnique__1",
+        "KeystoneMortalConvictionUnique__1",
+        "KeystoneShepherdOfSoulsUnique__1",
+        "KillEnemyInstantlyExarchDominantUnique__1",
+        "KilledMonsterItemRarityOnCritUniqueRing11",
+        "LeftRingSlotFlatManaRegenerationUnique__1",
+        "LeftRingSlotMaximumEnergyShieldUnique__1",
+        "LeftRingSlotNoEnergyShieldRegenUniqueRing13",
+        "LeftRingSpellProjectilesCannotChainUnique__1",
+        "LeftRingSpellProjectilesForkUnique__1_",
+        "LifeDegenerationGracePeriodUnique__1",
+        "LifeGainedOnTauntingEnemyUnique__1",
+        "LifeLeechInstantExertedAttacksUnique__1",
+        "LifeLeechOnCritPermyriadUniqueTwoHandAxe8",
+        "LifeRegenerationIfBlockedRecentlyUnique__1",
+        "LifeRegenerationPercentPerAilmentUnique__1",
+        "LightningAddedAsColdShockedEnemyUnique__1",
+        "LightningDamageCanIgniteUnique__1",
+        "LightningDamageCanPoisonUnique__1",
+        "LightningDamageOnBlockUniqueHelmetStrInt4",
+        "LightningNonCriticalStrikesLuckyUnique__1",
+        "LightningResistanceOverrideUnique__1_",
+        "LightningResistanceWhenSocketedWithBlueGemUniqueRing25",
+        "LinkLoseNoExperienceUnique__1",
+        "LinkTargetCannotDieUnique__1",
+        "LocalAlwaysInflictElementalAilmentsUnique__1",
+        "LocalAttackSpeedPercentPerSocketedSearchingUnique__1",
+        "LocalCanSocketIgnoringColourUnique__1",
+        "LocalCannotHaveNonAbyssSocketsUnique__1",
+        "LocalChanceForPoisonDamage300FinalInflictedWithThisWeaponUnique__1_",
+        "LocalCriticalChancePercentPerSocketedHypnoticUnique__1",
+        "LocalDoubleImplicitMods",
+        "LocalEnergyShieldRegenerationIfCritRecentlyUnique__1",
+        "LocalFreezeAsThoughDealingMoreDamageUnique__1",
+        "LocalIgniteProlifEmberglowUnique__1",
+        "LocalInflictHallowingFlameOnHitUnique__1",
+        "LocalNoCriticalStrikeMultiplierUnique_1",
+        "LocalPhysicalDamagePercentPerSocketedMurderousUnique__1",
+        "LocalShockAsThoughDealingMoreDamageUnique__1",
+        "LocalSixLinkedSocketsUnique__1",
+        "LocalTreatChaosResistanceAsInvertedUnique__1",
+        "LocalTripleImplicitModsUnique__1__",
+        "LoseEnduranceChargesOnRampageEndUnique___1",
+        "LoseFrenzyChargeOnTravelSkillUnique__1",
+        "LoseManaPercentPerSecondUnique__1",
+        "LoseSpiritChargesOnSavageHitUnique__1_",
+        "MaimOnHitWithRangedAbyssJewelUnique__1",
+        "MaledictionOnBlindWhileBlindedUnique__1",
+        "MalignantMadnessCritEaterDominantUnique__1",
+        "ManaRegenerationAuraUnique__1",
+        "ManaReservationEfficiencyPerAttributeUnique__1",
+        "MaximumCritChanceIs50Unique__1",
+        "MaximumQualityOverrideUnique__1",
+        "MaximumResistancesOverrideUnique__1",
+        "MaximumResistancesOverrideUnique__2",
+        "MaximumVoidArrowsUnique__1",
+        "MeleePhysicalDamagePerDexterityUnique__1_",
+        "MinesMultipleDetonationUniqueStaff11",
+        "MinionBlindImmunityUnique__1",
+        "MovementSpeedOnTrapThrowUnique__1",
+        "MovementVelicityPerEvasionUniqueBodyDex6",
+        "MovementVelocityWithMagicAbyssJewelUnique__1",
+        "MultipleEnchantmentsAllowedUnique__1",
+        "MultipleEnchantmentsAllowedUnique__2",
+        "NearbyAlliesCannotBeSlowedUnique__1",
+        "NearbyEnemiesAreChilledUnique__1",
+        "NearbyEnemiesAreIntimidatedUnique__1",
+        "NearbyEnemiesAreScorchedUnique__1",
+        "NearbyEnemiesAvoidProjectilesUnique__1",
+        "NearbyEnemiesCannotCritUnique__1",
+        "NearbyEnemiesCoveredInAshUnique__1",
+        "NearbyEnemiesHaveFireExposureWhileAtMaxRageUnique_1",
+        "NearbyEnemiesHaveReducedAllResistancesUnique__1",
+        "NearbyEnemiesIncreasedFireColdResistUnique__1_",
+        "NearbyEnemyPhysicalDamageConvertedToFire__1",
+        "NearbyEnemyReservesLifeUnique__1",
+        "NearbyEnemyZeroChaosDamageResistanceUnique__1",
+        "NearbyStationaryEnemiesGainVinesUnique__1",
+        "NoArmourOrEnergyShieldUnique__1_",
+        "NoCooldownWarcriesUnique",
+        "NonChilledEnemiesPoisonAndChillUnique__1",
+        "NonCriticalStrikesDealNoDamageUnique__1",
+        "NonCriticalStrikesLessDamageUnique__1",
+        "OffHandBaseCriticalStrikeChanceUnique__1",
+        "OnlySocketCorruptedGemsUnique__1",
+        "OnslaughtOnFillingLifeLeechUnique__1",
+        "OnslaughtOnVaalSkillUseUniqueGlovesStrDex4",
+        "PerfectAgonyIfCritRecentlyUnique__1",
+        "PhasingOnBeginESRechargeUnique___1",
+        "PhasingOnTrapTriggeredUnique__1",
+        "PhysicalBowDamageCloseRangeUniqueBow6",
+        "PhysicalDamageCanFreezeUnique__1_",
+        "PhysicalDamageCanShockUnique__1",
+        "PhysicalDamageFromBeastsUniqueBodyDex6",
+        "PhysicalDamagePercentAddedAsChaosPerElderItemUnique__1",
+        "PhysicalDamageTakenPercentToReflectUniqueBodyStr2",
+        "PoisonDurationWithOver150IntelligenceUnique__1",
+        "PoisonExpiresSlowerUnique__1",
+        "PoisonOnMeleeHitUnique__1",
+        "PowerChargeOnKnockbackUniqueStaff7",
+        "PowerChargeOnManaSpentUnique__1",
+        "PrecisionAuraBonusUnique__1",
+        "PrismaticSkillsInflictSapUnique_1",
+        "ProjectileAttackDamageAt200DexterityUnique__1",
+        "ProjectilesGainPercentOfNonChaosAsChaosUnique__2",
+        "PunishmentOnMeleeBlockUniqueShieldInt4",
+        "QuicksilverFlaskAppliesToAlliesUnique__1",
+        "QuiverHasOneSocket",
+        "RageCasterStatsUnique__1",
+        "RageRegenerationPerLifeRegenerationUnique__1",
+        "RandomChargeOnTrapTriggerUnique__1",
+        "RandomCurseWhenHitChanceUnique__1",
+        "RandomSkillUnique__1",
+        "RandomSupportUnique__1",
+        "RandomSupportUnique__2",
+        "RandomSupportUnique__3",
+        "RandomSupportUnique__4_",
+        "RandomlyCursedWhenTotemsDieUniqueBodyInt7",
+        "RecoverLifeInstantlyOnManaFlaskUnique__1",
+        "RecoverLifeOnSuppressUnique__1",
+        "RecoverLifePercentOnIgniteUnique__1",
+        "ReducedCriticalDamageTakenPoisonUnique__1",
+        "ReducedManaReservationCostUnique__1",
+        "ReflectDamageToAttackersOnBlockUniqueAmulet16",
+        "ReflectDamageToAttackersOnBlockUniqueShieldDex5",
+        "ReflectDamageToAttackersOnBlockUniqueStaff9",
+        "ReflectFireDamageOnBlockUnique__1___",
+        "ReflectsShockToEnemiesInRadiusUnique__1",
+        "RemoveAilmentOnFlaskUseIfAllItemsAreElderUnique__1_",
+        "RepeatingShockwave",
+        "ReservationEfficiencyWithUniqueAbyssJewelUnique__1",
+        "RetaliationSkillsBecomeUsableEveryXSecondsUnique_1",
+        "RightRingSlotEnergyShieldRegenUniqueRing13",
+        "RightRingSlotMaximumManaUnique__1",
+        "RightRingSlotNoManaRegenUniqueRing13",
+        "RightRingSpellProjectilesCannotForkUnique__1",
+        "RightRingSpellProjectilesChainUnique__1",
+        "Roll6LinkedRandomColourSocketsUnique__1",
+        "SacrificeMinionToFireAdditionalArrowsUnique__1",
+        "SacrificialZealOnSkillUseUnique__1_",
+        "SandMirageOnCastUnique__1",
+        "ScorchOnEnemiesOnBlockUnique__1",
+        "ScorchedEnemiesDegenExplodeUnique__1_",
+        "ScorchingBrittleSappingConfluxUnique__1",
+        "ShareMaximumEnduranceChargesPartyUnique__1",
+        "SharedSufferingUnique__1",
+        "ShockImmunityWhenShockedUniqueGlovesStrInt1",
+        "ShockedGroundWhileMovingUnique__1_",
+        "SkitterbotAurasAlsoAffectYouUnique__1",
+        "SkitterbotIncreasedAilmentEffectUnique__1",
+        "SmokeCloudWhenHitUniqueQuiver9",
+        "SocketedGemHasElementalEquilibriumUniqueRing25",
+        "SpellAddedChaosDamageMaximumLifeUnique__1",
+        "SpellsAlwaysCritFinalRepeatUnique__1_",
+        "SpellsNeverCritExceptFinalRepeatUnique__1",
+        "SpiritMinionRefreshOnUniqueHitUnique__1",
+        "SpreadChilledGroundOnFreezeUnique__1",
+        "SpreadChilledGroundWhenHitByAttackUnique__1",
+        "SpreadConsecratedGroundOnShatterUnique__1",
+        "StartEnergyShieldRechargeOnSkillUnique__1",
+        "StrengthDamageBonus3Per10Unique__1",
+        "StrengthIntelligenceRequirementsUnique__1",
+        "SummonFireSkitterbotUnique__1",
+        "SummonWrithingWormEveryXMsUnique__1",
+        "SupportGemsSocketedInAmuletAlsoSupportBodySkills",
+        "SupportVirulenceSpellsCastOnBlockUnique_1",
+        "SuppressedDamageBypassEnergyShieldUnique_1",
+        "TakeNoBurningDamageIfStopBurningUnique__1",
+        "TemporalChainsOnProjectileBlockUniqueShieldInt4",
+        "ThrowTrapsInCircleUnique__1",
+        "TotemReflectFireDamageUnique__1_",
+        "TouchedByTormentedSpiritsUnique__1",
+        "TrapsCannotBeTriggeredByEnemiesUnique__1",
+        "TriggerArcaneWakeSkillUnique__1",
+        "TriggerExplodingToadsOnKillUnique__1",
+        "TriggerFeastOfFleshSkillUnique__1_",
+        "TriggerSocketedElementalSpellOnBlockUnique__1",
+        "UndyingBreathCurseAuraDisplayUniqueStaff5",
+        "UndyingBreathDamageAuraDisplayUniqueStaff5",
+        "UnholyMightOnCritUniqueSceptre10",
+        "UniqueConditionOnBuff__1",
+        "UniqueConditionOnBuff__2",
+        "UniqueEffectOnBuff__3",
+        "UniqueNearbyAlliesAreLuckyDisplay",
+        "UniquePearlSupportOne",
+        "UniquePearlSupportTwo",
+        "VaalPactIfAllSocketedGemsAreRedUniqueTwoHandSword8",
+        "VillageTripleEnchant1H",
+        "VolleyFirstPointPierceUnique__1_",
+        "VolleyFourthPointChainUnique__1",
+        "VolleySecondPointForkUnique__1",
+        "VolleyThirdPointReturnUnique__1__",
+        "VulnerabilityOnBlockUniqueShieldStrDex3",
+        "VulnerabilityOnBlockUniqueStaff9",
+        "WarcryCooldownIs2SecondsUnique__1",
+        "WarcryGrantsArcaneSurgeUnique__1",
+        "WarcryKnockbackUnique__1",
+        "WarcryLifeCostUnique",
+        "WeaponPhysicalDamageAddedAsColdOrLightningUnique__1",
+        "WingsOfEntropyMainHandAttackSpeedFinalUnique__1_",
+        "ZombiesLeechLifeToYouAt1000StrengthUnique__1"
+      ],
+      "item": {
+        "type": "text",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "label": "Orb of Unique Siphoning: left out",
+      "description": "Unique modifiers (Mods Ids) the orb never takes or implants. By default the ones the server does not run, the technical ones (sockets, indexes, passive trees), the nearby auras and the partly working ones.",
+      "when": {
+        "enableUniqueSiphoning": true
+      }
+    },
+    "enableSiphon": {
+      "type": "bool",
+      "default": true,
+      "label": "Forbidden Orb of Siphoning",
+      "description": "Drops and works: takes one explicit modifier (prefix or suffix) of a magic or rare item into a Charged Forbidden Orb of Siphoning, which replaces a chosen explicit modifier of another magic or rare item. Siphon Orb by mrnamwen as this mod's own orb, beside siphon-orb. Turned off, the orbs stay and nothing is spent."
+    },
+    "siphonDrops": {
+      "type": "bool",
+      "default": true,
+      "label": "Forbidden Orb of Siphoning drops",
+      "description": "Orbs of Siphoning drop in the world, in the currency pool, as Siphon Orb has them.",
+      "when": {
+        "enableSiphon": true
+      }
+    },
+    "siphonDropWeight": {
+      "type": "number",
+      "default": 25,
+      "min": 0.01,
+      "max": 100000,
+      "label": "Forbidden Orb of Siphoning drop weight",
+      "description": "Its weight in the currency drop pool (higher drops more often).",
+      "when": {
+        "enableSiphon": true,
+        "siphonDrops": true
+      }
+    },
+    "siphonMinAreaLevel": {
+      "type": "integer",
+      "default": 45,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Forbidden Orb of Siphoning minimum area level",
+      "when": {
+        "enableSiphon": true,
+        "siphonDrops": true
+      }
+    },
+    "siphonMaxAreaLevel": {
+      "type": "integer",
+      "default": 0,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "label": "Forbidden Orb of Siphoning maximum area level",
+      "description": "0: no upper bound.",
+      "when": {
+        "enableSiphon": true,
+        "siphonDrops": true
+      }
+    },
+    "siphonSources": {
+      "type": "choices",
+      "options": [
+        "MonsterKill",
+        "Container",
+        "Strongbox",
+        "BossBonus",
+        "MapCurrency"
+      ],
+      "default": [
+        "MonsterKill",
+        "Container",
+        "Strongbox",
+        "BossBonus",
+        "MapCurrency"
+      ],
+      "minItems": 1,
+      "label": "Forbidden Orb of Siphoning drop sources",
+      "when": {
+        "enableSiphon": true,
+        "siphonDrops": true
+      }
+    },
+    "siphonMonsterRarity": {
+      "type": "choices",
+      "options": [
+        "Normal",
+        "Magic",
+        "Rare",
+        "Unique",
+        "Boss"
+      ],
+      "default": [
+        "Normal",
+        "Magic",
+        "Rare",
+        "Unique",
+        "Boss"
+      ],
+      "minItems": 1,
+      "label": "Forbidden Orb of Siphoning monster rarities",
+      "when": {
+        "enableSiphon": true,
+        "siphonDrops": true
+      }
+    },
+    "siphonCrossSlot": {
+      "type": "bool",
+      "default": true,
+      "label": "Forbidden Orb of Siphoning: a prefix may replace a suffix",
+      "description": "A stored prefix may replace a suffix (or a suffix a prefix) while the item stays within its prefix and suffix caps.",
+      "when": {
+        "enableSiphon": true
+      }
+    },
+    "siphonExactValues": {
+      "type": "bool",
+      "default": true,
+      "label": "Forbidden Orb of Siphoning keeps exact values",
+      "description": "The modifier keeps the values it had (an empowered one stays empowered); off, they are rolled again in its range.",
+      "when": {
+        "enableSiphon": true
+      }
+    },
+    "allowGiveCommand": {
+      "type": "bool",
+      "default": false,
+      "label": "Test command /fc give",
+      "description": "Lets /fc give put this mod's currency into the inventory, for testing (gm-commands gives items too)."
+    }
+  }
+}
