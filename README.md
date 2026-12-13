@@ -43,6 +43,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 <!-- mods-table:start -->
 | Mod | What it does |
 |---|---|
+| [afflictionrelics](mods/afflictionrelics/) | Brings back Affliction's That Which Was Taken and Wildwood charms as natural drops (charm sockets come with the Wildwood Primalist). |
 | [autoidentify](mods/autoidentify/) | Magic, rare and unique items drop already identified; pick which rarities in the settings. |
 | [backpack](mods/backpack/) | An optional native 20-slot extra backpack for every character class. |
 | [cosmeticdrops](mods/cosmeticdrops/) | Locks microtransactions and hideouts until you earn them from kills and strongboxes across bosses, league encounters, and map tilesets (with configurable copies per unlock and /cosmetics tracking). |
