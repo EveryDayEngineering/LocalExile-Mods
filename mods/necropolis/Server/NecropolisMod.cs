@@ -20,7 +20,6 @@ public sealed class NecropolisMod : IMod, IDisposable
         string id = mod.Manifest.Id;
         _settings = NecropolisSettings.Clamp(mod.Settings<NecropolisSettings>());
 
-        NecropolisCoffin.RegisterItemSupport();
         var catalog = NecropolisCatalog.Load(msg => mod.Log(msg));
 
         if (_settings.debugLogging)

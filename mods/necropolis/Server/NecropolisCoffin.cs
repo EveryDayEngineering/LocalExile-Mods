@@ -17,15 +17,14 @@ public sealed record NecropolisCoffinData(
 
 /// <summary>
 /// Creates and reads <c>Filled Coffin</c> (<c>BaseItemTypes _row = 54</c>, <c>HASH32 = 2677579197</c>) items.
-/// Persists corpse metadata in <see cref="Item.ContentData"/> (saved in <c>characters.db</c> <c>items.content_data</c>)
-/// and sets <see cref="Item.Note"/> on the <c>Base</c> component so the properties are visible on the client tooltip.
+/// Persists corpse metadata in <see cref="Item.ContentData"/> (saved in <c>characters.db</c> <c>items.content_data</c>);
+/// the host serializes the native <c>NecropolisCorpse</c> component (168) directly from those keys.
 /// </summary>
 public static class NecropolisCoffin
 {
     public const string FilledCoffinBaseId = "Metadata/Items/Currency/CurrencyItemisedNecropolisCorpse";
     public const uint FilledCoffinTypeHash = 2677579197u;
     public const int FilledCoffinBaseRow = 54;
-    public const string NecropolisCorpseComponent = "NecropolisCorpse";
 
     public const string KeyCorpseLevel = "necropolis.corpse_level";
     public const string KeyCorpseType = "necropolis.corpse_type";
@@ -41,14 +40,6 @@ public static class NecropolisCoffin
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
-
-    /// <summary>
-    /// Ensures <see cref="Item.CanSerialize"/> accepts <c>NecropolisCorpse</c> without modifying <c>src/</c>.
-    /// Note: native <c>NecropolisCorpse</c> component wire bytes (client vtable <c>0x1424fea80</c>) are not yet
-    /// implemented in <c>InstanceItems.Payload()</c>, so <see cref="Item.Note"/> and <see cref="Item.ContentData"/>
-    /// carry the corpse properties across ground drop, inventory, stash, and relog.
-    /// </summary>
-    public static void RegisterItemSupport() => Item.Supported.Add(NecropolisCorpseComponent);
 
     public static ItemCatalog.BaseType? ResolveBaseType(ItemCatalog items) =>
         items.ByHash(FilledCoffinTypeHash) ?? items.ById(FilledCoffinBaseId);
@@ -128,13 +119,5 @@ public static class NecropolisCoffin
         for (int i = 0; i < count; i++)
             list[i] = new NecropolisStatValue(mod.StatIds[i], mod.StatValues[i]);
         return list;
-    }
-
-    public static string FormatNote(int corpseLevel, string corpseType, string modId, IReadOnlyList<NecropolisStatValue> stats)
-    {
-        if (stats.Count == 0)
-            return $"[Corpse Lv.{corpseLevel} | {corpseType}] {modId}";
-        string statText = string.Join(", ", stats.Select(s => $"{s.Stat}={s.Value}"));
-        return $"[Corpse Lv.{corpseLevel} | {corpseType}] {modId} ({statText})";
     }
 }
