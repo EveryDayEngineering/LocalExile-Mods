@@ -284,7 +284,7 @@
           "min": 0,
           "max": 15,
           "label": "Environment fade duration (seconds)",
-          "description": "How smoothly lighting and .env weather blend in on entry (0-15s)."
+          "description": "Blend time for live lighting and weather changes (0-15s). Area entry applies them immediately."
         },
         "announceInChat": {
           "type": "bool",
@@ -297,6 +297,12 @@
           "default": true,
           "label": "Enable /weather chat command",
           "description": "Allows /weather, /weather roll [force], /weather clear, /weather list [filter], /weather set <key>, /weather default <pct|on|off>, /weather aomode <stack|weather|off>."
+        },
+        "allowSettingsCommands": {
+          "type": "bool",
+          "default": false,
+          "label": "Allow server-wide changes via chat",
+          "description": "Allow any player to save default and aomode changes for everyone. Only enable on trusted servers."
         }
       }
     }

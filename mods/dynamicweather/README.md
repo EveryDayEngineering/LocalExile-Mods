@@ -17,7 +17,22 @@ Pure server-side LocalExile mod that rolls coherent per-instance **Time of Day /
   - `Hot` / `Cold`: desert/volcanic maps never roll frost/snow; snowy/glacial maps never roll fire gales/sandstorms; `Hot` and `Cold` presets never mix across layers in the same area.
   - `Normal` / `Relaxing` / `Wild`: individually weighted and toggleable (including `relaxingOnly` mode).
 
+## Settings
+
+LocalExile v0.7.2-beta and v0.7.3-beta. This server script depends on Game. No client extension is required.
+Waypoint saves changes for the whole server. A reload clears existing weather. Re-enter the area or use `/weather roll` to apply the new settings.
+
+- `enabled` switches the mod on or off. `where` enables maps and campaign by default, including side areas. Towns and hideouts are opt-in.
+- `defaultArea.enabled` and `chancePct` control the first roll. Other chances apply only if this roll allows changes.
+- `timeOfDay`, `weather` and `aoParticles` each have an enabled switch and a percentage chance. Time weights multiply each matching preset's weight. `weather.overlaysOnly` skips full-zone environments by default.
+- `aoParticles.mode` controls stacking. In `countAsWeather` mode, the weather switch and chance control both pools. `scalePct` ranges from 50 to 250.
+- `coherence` switches indoor/outdoor filtering, biome checks and compatibility between layers independently. Under `vibes`, disabling a tag excludes every preset carrying it. The largest matching weight (0–500) applies. `relaxingOnly` requires a Relaxing tag.
+- `presentation` controls live transitions (0–15 seconds), chat announcements and command registration. Entry applies lighting immediately.
+
 ## In-Game Commands
+
+Rolls, previews and clears affect everyone in the instance. Manual previews bypass automatic area and tag filters.
+The `default` and `aomode` commands require `presentation.allowSettingsCommands` (off by default). Enabling it lets any player save changes for the whole server.
 
 - `/weather` — show the current area's indoor/outdoor & biome tags and active time/weather/particle layers.
 - `/weather roll [force]` — roll a fresh atmosphere for the current instance (`force` skips the vanilla default-chance roll).

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
@@ -11,7 +10,9 @@ using GameServer.Modding;
 /// </summary>
 public sealed class DynamicWeatherMod : IMod
 {
-    const string LayerKey = "dynamicweather";
+    readonly object _gate = new();
+    string LayerKey => $"dynamicweather:{_context!.Lifetime.Generation}";
+    bool Active => _context?.Lifetime.IsActive == true;
 
     [Flags]
     public enum VibeTag
@@ -53,28 +54,20 @@ public sealed class DynamicWeatherMod : IMod
         bool AllowCold = true, int ColdWeight = 80,
         bool AllowHot = true, int HotWeight = 80,
         bool AllowWild = true, int WildWeight = 25);
-    public sealed record PresentationSettings(int TransitionSeconds = 2, bool AnnounceInChat = false, bool Commands = true);
+    public sealed record PresentationSettings(int TransitionSeconds = 2, bool AnnounceInChat = false, bool Commands = true, bool AllowSettingsCommands = false);
 
     public sealed record EnvPreset(string Key, string Name, string EnvId, ushort Row, TimeBucket? Bucket, bool IsOverlay, VibeTag Tags);
     public sealed record AoPreset(string Key, string Name, string AoPath, VibeTag Tags);
     public sealed record AreaProfile(string Id, string Name, bool IsTown, bool IsHideout, bool IsMapArea, bool IsIndoor, BiomeClimate Climate);
 
-    public sealed class InstanceRoll
+    public sealed record InstanceRoll(EnvPreset? Time = null, EnvPreset? Weather = null, AoPreset? Ao = null)
     {
-        public readonly object Gate = new();
-        public int Version;
-        public bool Evaluated;
-        public bool KeptDefault;
-        public EnvPreset? Time;
-        public EnvPreset? Weather;
-        public AoPreset? Ao;
-        public bool EnvironmentsApplied;
+        public bool KeptDefault => Time is null && Weather is null && Ao is null;
     }
 
     sealed class PlayerVisualState
     {
-        public GameArea? Area;
-        public int RollVersion = -1;
+        public InstanceRoll? Applied;
         public uint AoObjectId;
     }
 
@@ -93,8 +86,8 @@ public sealed class DynamicWeatherMod : IMod
     readonly Dictionary<string, AreaProfile> _areasById = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<ushort, AreaProfile> _areasByHash = [];
 
-    static readonly ConditionalWeakTable<InstanceState, InstanceRoll> InstanceRolls = new();
-    static readonly ConditionalWeakTable<Player, PlayerVisualState> PlayerStates = new();
+    readonly ConditionalWeakTable<InstanceState, InstanceRoll> InstanceRolls = new();
+    readonly ConditionalWeakTable<Player, PlayerVisualState> PlayerStates = new();
 
     DefaultAreaSettings DefaultArea => _s.DefaultArea ?? new();
     WhereSettings Where => _s.Where ?? new();
@@ -123,6 +116,7 @@ public sealed class DynamicWeatherMod : IMod
         string id = mod.Manifest.Id;
         GameEvents.BeforeEnterMessages.Add(id, OnBeforeEnterMessages);
         GameEvents.PlayerEntered.Add(id, OnPlayerEntered);
+        GameEvents.PlayerLeaving.Add(id, OnPlayerLeaving);
         if (Presentation.Commands)
         {
             GameEvents.Command(id, "weather",
@@ -145,7 +139,7 @@ public sealed class DynamicWeatherMod : IMod
         var envRows = new Dictionary<string, ushort>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in ClientTables.TableOrEmpty("Environments"))
         {
-            if (row.TextOrNull("Id") is { Length: > 0 } eid)
+            if (row.Index is > 0 and <= ushort.MaxValue && row.TextOrNull("Id") is { Length: > 0 } eid)
                 envRows.TryAdd(eid, (ushort)row.Index);
         }
 
@@ -330,26 +324,19 @@ public sealed class DynamicWeatherMod : IMod
     /// <summary>Public entry point for deterministic/randomized roll testing and instance rolling.</summary>
     public InstanceRoll RollForArea(AreaProfile area, Random rng, bool forceChange = false)
     {
-        var roll = new InstanceRoll { Version = 1, Evaluated = true };
-        if (!forceChange && !AreaEligible(area))
-        {
-            roll.KeptDefault = true;
-            return roll;
-        }
-        if (!forceChange && DefaultArea.Enabled && DefaultArea.ChancePct > 0
-            && (DefaultArea.ChancePct >= 100 || rng.Next(100) < DefaultArea.ChancePct))
-        {
-            roll.KeptDefault = true;
-            return roll;
-        }
+        if (!_s.Enabled || !AreaEligible(area) ||
+            (!forceChange && DefaultArea.Enabled && rng.Next(100) < DefaultArea.ChancePct))
+            return new();
 
+        EnvPreset? time = null, weather = null;
+        AoPreset? ao = null;
         VibeTag chosenTags = VibeTag.None;
 
         if (TimeOfDay.Enabled && (TimeOfDay.ChancePct >= 100 || rng.Next(100) < TimeOfDay.ChancePct))
         {
-            roll.Time = PickWeighted(_timePresets, area, chosenTags, rng,
-                p => TimeBucketWeight(p.Bucket), out int _);
-            if (roll.Time is not null) chosenTags |= roll.Time.Tags;
+            time = PickWeighted(_timePresets, area, chosenTags, rng,
+                p => TimeBucketWeight(p.Bucket));
+            if (time is not null) chosenTags |= time.Tags;
         }
 
         bool countAoAsWeather = AoParticles.Enabled
@@ -373,27 +360,26 @@ public sealed class DynamicWeatherMod : IMod
                     if (w > 0) aoPool.Add((p, w));
                 }
                 if (envPool.Count > 0 && (aoPool.Count == 0 || rng.Next(2) == 0))
-                    roll.Weather = PickFromWeightedList(envPool, rng);
+                    weather = PickFromWeightedList(envPool, rng);
                 else if (aoPool.Count > 0)
-                    roll.Ao = PickFromWeightedList(aoPool, rng);
+                    ao = PickFromWeightedList(aoPool, rng);
             }
         }
         else
         {
             if (Weather.Enabled && (Weather.ChancePct >= 100 || rng.Next(100) < Weather.ChancePct))
             {
-                roll.Weather = PickWeighted(_weatherPresets, area, chosenTags, rng,
-                    p => Weather.OverlaysOnly && !p.IsOverlay ? 0 : 100, out int _);
-                if (roll.Weather is not null) chosenTags |= roll.Weather.Tags;
+                weather = PickWeighted(_weatherPresets, area, chosenTags, rng,
+                    p => Weather.OverlaysOnly && !p.IsOverlay ? 0 : 100);
+                if (weather is not null) chosenTags |= weather.Tags;
             }
             if (AoParticles.Enabled && (AoParticles.ChancePct >= 100 || rng.Next(100) < AoParticles.ChancePct))
             {
-                roll.Ao = PickWeighted(_aoPresets, area, chosenTags, rng, _ => 100, out int _);
+                ao = PickWeighted(_aoPresets, area, chosenTags, rng, _ => 100);
             }
         }
 
-        roll.KeptDefault = roll.Time is null && roll.Weather is null && roll.Ao is null;
-        return roll;
+        return new(time, weather, ao);
     }
 
     int TimeBucketWeight(TimeBucket? bucket) => bucket switch
@@ -424,23 +410,24 @@ public sealed class DynamicWeatherMod : IMod
         }
         if (Vibes.RelaxingOnly && (tags & VibeTag.Relaxing) == 0) return 0;
 
+        var v = Vibes;
         int maxWeight = 0;
-        void Consider(bool allowed, VibeTag flag, int weight)
+        bool Include(VibeTag flag, bool allowed, int weight)
         {
-            if (allowed && (tags & flag) != 0 && weight > maxWeight)
-                maxWeight = weight;
+            if ((tags & flag) == 0) return true;
+            maxWeight = Math.Max(maxWeight, weight);
+            return allowed;
         }
-        Consider(Vibes.AllowNormal, VibeTag.Normal, Vibes.NormalWeight);
-        Consider(Vibes.AllowRelaxing, VibeTag.Relaxing, Vibes.RelaxingWeight);
-        Consider(Vibes.AllowCold, VibeTag.Cold, Vibes.ColdWeight);
-        Consider(Vibes.AllowHot, VibeTag.Hot, Vibes.HotWeight);
-        Consider(Vibes.AllowWild, VibeTag.Wild, Vibes.WildWeight);
+        if (!Include(VibeTag.Normal, v.AllowNormal, v.NormalWeight)
+            || !Include(VibeTag.Relaxing, v.AllowRelaxing, v.RelaxingWeight)
+            || !Include(VibeTag.Cold, v.AllowCold, v.ColdWeight)
+            || !Include(VibeTag.Hot, v.AllowHot, v.HotWeight)
+            || !Include(VibeTag.Wild, v.AllowWild, v.WildWeight)) return 0;
         return maxWeight;
     }
 
-    T? PickWeighted<T>(List<T> items, AreaProfile area, VibeTag activeTags, Random rng, Func<T, int> extraWeight, out int totalWeight) where T : class
+    T? PickWeighted<T>(List<T> items, AreaProfile area, VibeTag activeTags, Random rng, Func<T, int> extraWeight) where T : class
     {
-        totalWeight = 0;
         var candidates = new List<(T Item, int Weight)>();
         foreach (var item in items)
         {
@@ -456,7 +443,6 @@ public sealed class DynamicWeatherMod : IMod
             if (ex <= 0) continue;
             int combined = Math.Max(1, (int)Math.Round(w * (ex / 100.0)));
             candidates.Add((item, combined));
-            totalWeight += combined;
         }
         return PickFromWeightedList(candidates, rng);
     }
@@ -481,96 +467,106 @@ public sealed class DynamicWeatherMod : IMod
 
     IEnumerable<(string Log, byte[] Message)> OnBeforeEnterMessages(Player player)
     {
-        if (!_s.Enabled || player.Closed || player.LeavingArea || player.Instance is not { } instance)
-            return [];
-
-        var roll = GetOrCreateInstanceRoll(instance, player.Layout);
-        var entries = BuildEnvEntries(roll, immediate: true);
-        if (roll.KeptDefault || entries.Length == 0)
-            return [];
-
-        AreaEnvironments.EnsureState(player, LayerKey, entries);
-        lock (roll.Gate) roll.EnvironmentsApplied = true;
-        return [($"0x00df dynamicweather ({DescribeRoll(roll)})", AreaEnvironments.BuildPacket(player))];
+        lock (_gate)
+        {
+            if (!Active || player.Closed || player.LeavingArea || player.Instance is not { } instance) return [];
+            // Track the layer even when the player disconnects before PlayerEntered.
+            PlayerStates.GetOrCreateValue(player);
+            var roll = InstanceRolls.GetValue(instance, _ => RollForArea(ProfileFor(player.Layout), Random.Shared));
+            var entries = BuildEnvEntries(roll, immediate: true);
+            if (entries.Length == 0) return [];
+            AreaEnvironments.EnsureState(player, LayerKey, entries);
+            return [($"0x00df dynamicweather ({DescribeRoll(roll)})", AreaEnvironments.BuildPacket(player))];
+        }
     }
 
     async Task OnPlayerEntered(Player player)
     {
-        if (!_s.Enabled || player.Closed || player.LeavingArea || player.Instance is not { } instance)
-            return;
-
-        var roll = GetOrCreateInstanceRoll(instance, player.Layout);
-        var pState = PlayerStates.GetOrCreateValue(player);
-        pState.Area = player.Area;
-        pState.RollVersion = roll.Version;
-        pState.AoObjectId = 0;
-
-        if (!roll.KeptDefault && roll.Ao is { } ao)
-            await SpawnAoAsync(player, pState, ao);
-
-        if (Presentation.AnnounceInChat && !roll.KeptDefault && (roll.Time is not null || roll.Weather is not null || roll.Ao is not null))
+        InstanceRoll roll;
+        lock (_gate)
+        {
+            if (!Active || player.Closed || player.LeavingArea || player.Instance is not { } instance) return;
+            if (!InstanceRolls.TryGetValue(instance, out var current)) return;
+            roll = current;
+        }
+        await ApplyParticles(player, roll);
+        if (Active && Presentation.AnnounceInChat && !roll.KeptDefault)
             await Program.PlayerOf(player).Tell($"Weather: {DescribeRoll(roll)}");
     }
 
-    InstanceRoll GetOrCreateInstanceRoll(InstanceState instance, AreaLayout layout)
+    Task OnPlayerLeaving(Player player, string why)
     {
-        var roll = InstanceRolls.GetOrCreateValue(instance);
-        lock (roll.Gate)
+        lock (_gate)
         {
-            if (roll.Evaluated) return roll;
-            var profile = ProfileFor(layout);
-            var rolled = RollForArea(profile, Random.Shared);
-            roll.Version = rolled.Version;
-            roll.Evaluated = true;
-            roll.KeptDefault = rolled.KeptDefault;
-            roll.Time = rolled.Time;
-            roll.Weather = rolled.Weather;
-            roll.Ao = rolled.Ao;
-            return roll;
+            if (!PlayerStates.Remove(player)) return Task.CompletedTask;
+            // The instance may outlive every connection. Keep its roll for re-entry but release the shared layer.
+            if (player.Instance is { } instance && !PlayerStates.Any(pair => ReferenceEquals(pair.Key.Instance, instance)))
+                AreaEnvironments.EnsureState(player, LayerKey);
         }
+        return Task.CompletedTask;
     }
 
-    async Task ApplyLiveAsync(Player player, PlayerVisualState pState, InstanceRoll roll, bool clearEnvironmentsIfEmpty)
+    async Task ChangeRoll(Player player, Func<InstanceRoll, InstanceRoll> change, string action)
     {
-        var previousArea = pState.Area;
-        uint oldAoId = pState.AoObjectId;
-        pState.Area = player.Area;
-        pState.RollVersion = roll.Version;
-        pState.AoObjectId = 0;
-
-        if (oldAoId != 0 && ReferenceEquals(previousArea, player.Area))
-            await Game.SendWorldRemoval(player, oldAoId, $"0x02bd dynamicweather 0x{oldAoId:x}");
-
-        if (player.Closed || player.LeavingArea) return;
-
-        var entries = BuildEnvEntries(roll, immediate: false);
-        lock (roll.Gate) roll.EnvironmentsApplied = entries.Length > 0;
-
-        if (entries.Length > 0)
-            await AreaEnvironments.SetMany(player, LayerKey, entries, $"0x00df dynamicweather ({DescribeRoll(roll)})");
-        else if (clearEnvironmentsIfEmpty)
-            await AreaEnvironments.Clear(player, LayerKey, -Math.Max(0.5f, Presentation.TransitionSeconds), "0x00df dynamicweather clear");
-
-        if (roll.Ao is { } ao && !player.Closed && !player.LeavingArea)
-            await SpawnAoAsync(player, pState, ao);
-    }
-
-    async Task SpawnAoAsync(Player player, PlayerVisualState pState, AoPreset ao)
-    {
-        uint objId = player.TakeObjectId();
-        var at = player.Walk.Position(Game.AreaTime(player));
-        float scale = Math.Clamp(AoParticles.ScalePct, 50, 250) / 100f;
-        var effect = new EffectObject(at.X, at.Y, ao.AoPath)
+        InstanceRoll roll;
+        Task broadcast;
+        Player[] viewers;
+        lock (_gate)
         {
-            Awake = true,
-            Parent = player.Id,
-            Flags0 = EffectObject.FixedRotation,
-            Scale = scale,
-        };
-        pState.AoObjectId = objId;
-        await Game.SendWorldCreate(player, objId,
-            () => InstanceEntities.CreateObject(objId, InstanceEntities.ObjectTypeHash(EffectObject.TypePath), effect.Blob()),
-            $"0x02bb dynamicweather {ao.Key} 0x{objId:x}", wake: true, awaitBirth: false);
+            if (!Active || player.Closed || player.LeavingArea || player.Instance is not { } instance) return;
+            roll = change(InstanceRolls.TryGetValue(instance, out var previous) ? previous : new());
+            InstanceRolls.AddOrUpdate(instance, roll);
+            viewers = [player, .. instance.PlayersExcept(player.Id).Where(p => p.HasClient && ReferenceEquals(p.Instance, instance))];
+            foreach (var viewer in viewers) PlayerStates.GetOrCreateValue(viewer);
+            var entries = BuildEnvEntries(roll, immediate: false);
+            broadcast = entries.Length > 0
+                ? AreaEnvironments.SetMany(player, LayerKey, entries, $"0x00df dynamicweather ({DescribeRoll(roll)})")
+                : AreaEnvironments.Clear(player, LayerKey, -Math.Max(0.5f, Presentation.TransitionSeconds), "0x00df dynamicweather clear");
+        }
+        await Task.WhenAll(viewers.Select(p => ApplyParticles(p, roll)).Append(broadcast));
+        if (Active) await Program.PlayerOf(player).Tell($"Dynamic Weather {action}: {DescribeRoll(roll)}");
+    }
+
+    // Environment packets are shared, but each emitter follows one viewer. Recheck the snapshot after each
+    // asynchronous removal so an overlapping clear, reroll or unload cannot resurrect an older effect.
+    async Task ApplyParticles(Player player, InstanceRoll roll)
+    {
+        bool Current() => Active && !player.Closed && !player.LeavingArea &&
+            InstanceRolls.TryGetValue(player.Instance, out var latest) && ReferenceEquals(roll, latest);
+        var previous = Program.ViewOf.Value;
+        Program.ViewOf.Value = player;
+        try
+        {
+            uint oldId;
+            lock (_gate)
+            {
+                if (!Current() || !PlayerStates.TryGetValue(player, out var state) || ReferenceEquals(state.Applied, roll)) return;
+                state.Applied = roll;
+                oldId = state.AoObjectId;
+                state.AoObjectId = 0;
+            }
+            if (oldId != 0) await Game.SendWorldRemoval(player, oldId, $"0x02bd dynamicweather 0x{oldId:x}");
+            if (roll.Ao is not { } ao) return;
+
+            Task<bool> create;
+            lock (_gate)
+            {
+                if (!Current() || !PlayerStates.TryGetValue(player, out var state)) return;
+                uint objId = player.TakeObjectId();
+                var at = player.Walk.Position(Game.AreaTime(player));
+                var effect = new EffectObject(at.X, at.Y, ao.AoPath)
+                {
+                    Awake = true, Parent = player.Id, Flags0 = EffectObject.FixedRotation,
+                    Scale = Math.Clamp(AoParticles.ScalePct, 50, 250) / 100f,
+                };
+                state.AoObjectId = objId;
+                create = Game.SendWorldCreate(player, objId,
+                    () => InstanceEntities.CreateObject(objId, InstanceEntities.ObjectTypeHash(EffectObject.TypePath), effect.Blob()),
+                    $"0x02bb dynamicweather {ao.Key} 0x{objId:x}", still: Current, wake: true, awaitBirth: false);
+            }
+            await create;
+        }
+        finally { Program.ViewOf.Value = previous; }
     }
 
     (ushort Row, float Seconds)[] BuildEnvEntries(InstanceRoll roll, bool immediate)
@@ -584,8 +580,7 @@ public sealed class DynamicWeatherMod : IMod
 
     static string DescribeRoll(InstanceRoll roll)
     {
-        if (roll.KeptDefault || (roll.Time is null && roll.Weather is null && roll.Ao is null))
-            return "Area Default";
+        if (roll.KeptDefault) return "Area Default";
         var parts = new List<string>(3);
         if (roll.Time is not null) parts.Add($"Time: {roll.Time.Name}");
         if (roll.Weather is not null) parts.Add($"Weather: {roll.Weather.Name}");
@@ -595,23 +590,38 @@ public sealed class DynamicWeatherMod : IMod
 
     void CleanupAllPlayers()
     {
-        foreach (var (player, state) in PlayerStates)
+        lock (_gate)
         {
-            var area = player.Area;
-            uint aoId = state.AoObjectId;
-            state.AoObjectId = 0;
-            state.RollVersion = -1;
-            if (player.Closed || player.LeavingArea || player.Instance is null) continue;
-            void ClearOne()
+            var cleared = new HashSet<InstanceState>();
+            foreach (var (player, state) in PlayerStates)
             {
-                if (aoId != 0 && !player.Closed && !player.LeavingArea && ReferenceEquals(player.Area, area))
-                    _ = Game.SendWorldRemoval(player, aoId, $"0x02bd dynamicweather unload 0x{aoId:x}");
-                if (!player.Closed && !player.LeavingArea)
-                    _ = AreaEnvironments.Clear(player, LayerKey, -1.0f, "0x00df dynamicweather unload");
+                if (player.Instance is not { } instance) continue;
+                if (cleared.Add(instance)) _ = ClearLayer(player);
+                uint id = state.AoObjectId;
+                if (id == 0 || player.Closed || player.LeavingArea) continue;
+                var area = player.Area;
+                if (area.Owned || !area.Driven) _ = RemoveEmitter(player, id);
+                else area.Defer(_area => _ = RemoveEmitter(player, id));
             }
-            if (area is null || area.Owned || !area.Driven) ClearOne();
-            else area.Defer(_ => ClearOne());
+            PlayerStates.Clear();
+            InstanceRolls.Clear();
         }
+    }
+
+    async Task ClearLayer(Player player)
+    {
+        try { await AreaEnvironments.Clear(player, LayerKey, -1.0f, "0x00df dynamicweather unload"); }
+        catch (Exception e) { _log($"Weather layer cleanup failed: {e.Message}"); }
+    }
+
+    async Task RemoveEmitter(Player player, uint id)
+    {
+        if (player.Closed || player.LeavingArea) return;
+        var previous = Program.ViewOf.Value;
+        Program.ViewOf.Value = player;
+        try { await Game.SendWorldRemoval(player, id, $"0x02bd dynamicweather unload 0x{id:x}"); }
+        catch (Exception e) { _log($"Weather particle cleanup failed: {e.Message}"); }
+        finally { Program.ViewOf.Value = previous; }
     }
 
     // ---- /weather Command ----
@@ -624,16 +634,17 @@ public sealed class DynamicWeatherMod : IMod
         if (args.Length == 0)
         {
             var profile = ProfileFor(player.Layout);
-            var current = player.Instance is not null ? GetOrCreateInstanceRoll(player.Instance, player.Layout) : null;
+            var current = player.Instance is { } area && InstanceRolls.TryGetValue(area, out var found) ? found : null;
             string tags = $"{(profile.IsIndoor ? "indoor" : "outdoor")}, {profile.Climate.ToString().ToLowerInvariant()}";
             string defStr = DefaultArea.Enabled ? $"{DefaultArea.ChancePct}%" : "off";
-            string aoStr = AoParticles.Enabled ? $"{AoParticles.Mode} ({AoParticles.ChancePct}%)" : "off";
+            string aoStr = !AoParticles.Enabled ? "off" : AoParticles.Mode == "countAsWeather"
+                ? $"countAsWeather ({(Weather.Enabled ? Weather.ChancePct : 0)}%)" : $"stack ({AoParticles.ChancePct}%)";
             await chat.Tell($"Dynamic Weather [{profile.Name} ({tags})]: {(current is null ? "none" : DescribeRoll(current))}. Default keep={defStr}, .ao={aoStr}. {Usage}");
             return;
         }
 
         string sub = args[0].ToLowerInvariant();
-        if (sub == "list")
+        if (sub == "list" && args.Length <= 2)
         {
             string filter = args.Length > 1 ? args[1].ToLowerInvariant() : "";
             var names = new List<string>();
@@ -667,54 +678,21 @@ public sealed class DynamicWeatherMod : IMod
                     if (MatchesTag(p.Tags) || p.Key.Contains(filter, StringComparison.OrdinalIgnoreCase) || p.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
                         names.Add($"[ao] {p.Key}");
 
-            await chat.Tell($"Dynamic Weather ({names.Count} match(es)): " + string.Join(", ", names.Take(35)) + (names.Count > 35 ? " ..." : ""));
+            if (names.Count == 0) await chat.Tell("No matching presets.");
+            foreach (var chunk in names.Chunk(8)) await chat.Tell(string.Join(", ", chunk));
             return;
         }
 
-        if (player.Instance is not { } instance)
+        if (player.Instance is null || player.Closed || player.LeavingArea || !Active) return;
+        if (sub == "clear" && args.Length == 1)
         {
-            await chat.Tell("No active instance.");
+            await ChangeRoll(player, _ => new(), "cleared");
             return;
         }
 
-        if (sub == "clear")
+        if (sub == "roll" && (args.Length == 1 || args.Length == 2 && args[1].Equals("force", StringComparison.OrdinalIgnoreCase)))
         {
-            var roll = InstanceRolls.GetOrCreateValue(instance);
-            lock (roll.Gate)
-            {
-                roll.Version++;
-                roll.Evaluated = true;
-                roll.KeptDefault = true;
-                roll.Time = null;
-                roll.Weather = null;
-                roll.Ao = null;
-                roll.EnvironmentsApplied = false;
-            }
-            await ApplyLiveAsync(player, PlayerStates.GetOrCreateValue(player), roll, clearEnvironmentsIfEmpty: true);
-            await chat.Tell("Dynamic Weather: cleared to area default.");
-            return;
-        }
-
-        if (sub == "roll")
-        {
-            bool force = args.Length > 1 && args[1].Equals("force", StringComparison.OrdinalIgnoreCase);
-            var profile = ProfileFor(player.Layout);
-            var rolled = RollForArea(profile, Random.Shared, forceChange: force);
-            var roll = InstanceRolls.GetOrCreateValue(instance);
-            bool hadEnv;
-            lock (roll.Gate)
-            {
-                hadEnv = roll.EnvironmentsApplied;
-                roll.Version++;
-                roll.Evaluated = true;
-                roll.KeptDefault = rolled.KeptDefault;
-                roll.Time = rolled.Time;
-                roll.Weather = rolled.Weather;
-                roll.Ao = rolled.Ao;
-                roll.EnvironmentsApplied = false;
-            }
-            await ApplyLiveAsync(player, PlayerStates.GetOrCreateValue(player), roll, clearEnvironmentsIfEmpty: hadEnv);
-            await chat.Tell($"Dynamic Weather rolled: {DescribeRoll(roll)}");
+            await ChangeRoll(player, _ => RollForArea(ProfileFor(player.Layout), Random.Shared, args.Length == 2), "rolled");
             return;
         }
 
@@ -737,49 +715,61 @@ public sealed class DynamicWeatherMod : IMod
                 return;
             }
 
-            var roll = InstanceRolls.GetOrCreateValue(instance);
-            lock (roll.Gate)
+            bool exclusive = string.Equals(AoParticles.Mode, "countAsWeather", StringComparison.OrdinalIgnoreCase);
+            await ChangeRoll(player, old => matchedTime is not null ? old with { Time = matchedTime }
+                : matchedWeather is not null ? old with { Weather = matchedWeather, Ao = exclusive ? null : old.Ao }
+                : old with { Ao = matchedAo, Weather = exclusive ? null : old.Weather }, "set");
+            return;
+        }
+
+        if (args.Length == 2 && (sub is "default" or "aomode") && _context is not null)
+        {
+            if (!Presentation.AllowSettingsCommands)
             {
-                roll.Version++;
-                roll.Evaluated = true;
-                roll.KeptDefault = false;
-                if (matchedTime is not null) roll.Time = matchedTime;
-                if (matchedWeather is not null) roll.Weather = matchedWeather;
-                if (matchedAo is not null) roll.Ao = matchedAo;
-                roll.EnvironmentsApplied = false;
+                await chat.Tell("Server-wide changes are disabled. Configure presentation.allowSettingsCommands in Waypoint.");
+                return;
             }
-            await ApplyLiveAsync(player, PlayerStates.GetOrCreateValue(player), roll, clearEnvironmentsIfEmpty: false);
-            await chat.Tell($"Dynamic Weather set: {DescribeRoll(roll)}");
-            return;
-        }
-
-        if (sub == "default" && args.Length >= 2 && _context is not null)
-        {
             string val = args[1].ToLowerInvariant();
-            DefaultAreaSettings updated = val switch
+            string reply = Usage;
+            lock (_gate)
             {
-                "on" => DefaultArea with { Enabled = true },
-                "off" => DefaultArea with { Enabled = false },
-                _ when int.TryParse(val, out int pct) => new(Enabled: pct > 0, ChancePct: Math.Clamp(pct, 0, 100)),
-                _ => DefaultArea,
-            };
-            _context.SaveSettings(_s with { DefaultArea = updated });
-            await chat.Tell($"Dynamic Weather default keep: {(updated.Enabled ? $"{updated.ChancePct}%" : "off")}");
-            return;
-        }
-
-        if (sub == "aomode" && args.Length >= 2 && _context is not null)
-        {
-            string val = args[1].ToLowerInvariant();
-            AoParticleSettings updated = val switch
-            {
-                "off" => AoParticles with { Enabled = false },
-                "stack" => AoParticles with { Enabled = true, Mode = "stack" },
-                "weather" or "countasweather" => AoParticles with { Enabled = true, Mode = "countAsWeather" },
-                _ => AoParticles,
-            };
-            _context.SaveSettings(_s with { AoParticles = updated });
-            await chat.Tell($"Dynamic Weather .ao mode: {(updated.Enabled ? updated.Mode : "off")}");
+                if (!Active) return;
+                // A second command can arrive before the settings watcher reloads this generation.
+                var settings = _context.Settings<Settings>();
+                if (sub == "default")
+                {
+                    var old = settings.DefaultArea ?? new();
+                    DefaultAreaSettings? updated = val switch
+                    {
+                        "on" => old with { Enabled = true },
+                        "off" => old with { Enabled = false },
+                        _ when int.TryParse(val, out int pct) && pct is >= 0 and <= 100 => new(true, pct),
+                        _ => null,
+                    };
+                    if (updated is not null)
+                    {
+                        _context.SaveSettings(settings with { DefaultArea = updated });
+                        reply = $"Dynamic Weather default keep: {(updated.Enabled ? $"{updated.ChancePct}%" : "off")}";
+                    }
+                }
+                else
+                {
+                    var old = settings.AoParticles ?? new();
+                    AoParticleSettings? updated = val switch
+                    {
+                        "off" => old with { Enabled = false },
+                        "stack" => old with { Enabled = true, Mode = "stack" },
+                        "weather" or "countasweather" => old with { Enabled = true, Mode = "countAsWeather" },
+                        _ => null,
+                    };
+                    if (updated is not null)
+                    {
+                        _context.SaveSettings(settings with { AoParticles = updated });
+                        reply = $"Dynamic Weather .ao mode: {(updated.Enabled ? updated.Mode : "off")}";
+                    }
+                }
+            }
+            await chat.Tell(reply);
             return;
         }
 
