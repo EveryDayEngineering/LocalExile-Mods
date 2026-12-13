@@ -26,10 +26,13 @@ the id is the same in any case. The setting below moves with it, from `data/modu
 
 | Setting | Default | |
 |---|---|---|
-| `chancePercent` | 2 | chance in percent that a map's Sacred Grove is the Heart of the Grove, before `map_harvest_chance_for_oshabi_+%` (3.13 called it very rare and published no rate) |
+| `chancePercent` | 2 | chance in percent (0–100) that a map's Sacred Grove is the Heart of the Grove, before `map_harvest_chance_for_oshabi_+%` (3.13 called it very rare and published no rate) |
+
+With the shipped settings, LocalExile uses the 2% default for invalid or out-of-range overrides. Changes apply to
+newly generated groves. A grove already rolled keeps its result when the mod reloads.
 
 ## LocalExile versions
 
 Needs a LocalExile with league mods ([LocalExile #1588](https://github.com/LocalExile/LocalExile/pull/1588)): works with
-LocalExile v0.6.1-beta, v0.7.0-beta and v0.7.1-beta. While a LocalExile still has the Legacy module, that module runs and this mod waits
-("LocalExile has a module of that id").
+LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta, and v0.7.3-beta. It also targets v0.7.4-beta.
+While a LocalExile still has the Legacy module, that module runs and this mod waits ("LocalExile has a module of that id").
