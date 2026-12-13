@@ -21,6 +21,94 @@ static class GmCommands
 
     internal const int StashAddMax = 10;
 
+    /// <summary>The tab types /stash_add makes: the word that picks one, the StashType row, the new tabs' name and colour
+    /// (the starter tabs').</summary>
+    internal static readonly (string Word, byte Type, string Name, byte R, byte G, byte B)[] StashAddTypes =
+    [
+        ("normal", 0, "Normal", 0x7c, 0x54, 0x36), ("premium", 1, "Premium", 0x2c, 0x6e, 0xc8), ("quad", 7, "Quad", 0x8a, 0x2b, 0xe2),
+        ("merchant", StashRules.Trade, "Merchant", 0xc8, 0x8c, 0x1e),
+        ("currency", StashRules.Currency, "Currency", 0xd2, 0xb4, 0x28), ("essence", StashRules.Essence, "Essence", 0x3c, 0xb4, 0x50),
+        ("fragment", StashRules.Fragment, "Fragment", 0xa0, 0x3c, 0x3c), ("divination", StashRules.Divination, "Divination", 0x3c, 0x78, 0xc8),
+        ("delve", StashRules.Delve, "Delve", 0x8c, 0x64, 0x3c), ("blight", StashRules.Blight, "Blight", 0x5a, 0xa0, 0x3c),
+        ("ultimatum", StashRules.Ultimatum, "Ultimatum", 0xb4, 0x8c, 0x3c), ("delirium", StashRules.Delirium, "Delirium", 0x78, 0x78, 0x78),
+        ("flask", StashRules.Flask, "Flask", 0xb4, 0x28, 0x28), ("gem", StashRules.Gem, "Gem", 0x28, 0xa0, 0x78),
+        ("breach", StashRules.Breach, "Breach", 0x8c, 0x3c, 0xb4),
+        ("map", StashRules.Map, "Map", 0x50, 0x82, 0xb4), ("unique", StashRules.Unique, "Unique", 0xaf, 0x60, 0x25),
+    ];
+
+    /// <summary>A /stash_add tab type by its word, a few common other names (frag, div, trade...) or its StashType row number.</summary>
+    internal static (string Word, byte Type, string Name, byte R, byte G, byte B)? StashAddType(string text)
+    {
+        string word = text.ToLowerInvariant() switch
+        {
+            "frag" or "fragments" => "fragment",
+            "div" or "divcard" or "cards" => "divination",
+            "trade" => "merchant",
+            "flasks" => "flask",
+            "gems" => "gem",
+            "maps" => "map",
+            "uniques" => "unique",
+            "essences" => "essence",
+            var w => w,
+        };
+        bool numeric = byte.TryParse(word, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out byte row);
+        foreach (var t in StashAddTypes)
+            if (t.Word == word || numeric && row == t.Type) return t;
+        return null;
+    }
+
+    // Keep the cap, duplicate check and map pages in the same save as the root, even for two
+    // characters on the same account issuing the command in different areas.
+    static string AddStashTabs(Player player, string[] args)
+    {
+        if (args.Length is < 1 or > 2) throw new ArgumentException("a tab type and optional count");
+        var tab = StashAddType(args[0]) ?? throw new ArgumentException($"unknown tab type \"{args[0]}\"");
+        int count = 1;
+        if (args.Length == 2 && (!int.TryParse(args[1], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out count) || count is < 1 or > StashAddMax))
+            throw new ArgumentException($"count is 1-{StashAddMax}");
+        bool merchant = tab.Type == StashRules.Trade;
+        if (merchant && player.Character.Ssf) return "Refused: Solo Self-Found has no merchant stash.";
+        bool paged = tab.Type is StashRules.Map or StashRules.Unique or StashRules.Breach;
+        if (paged && count != 1) throw new ArgumentException($"one {tab.Word} tab at a time");
+
+        return Saves.Atomically(() =>
+        {
+            var stash = merchant ? TradeStashOf(player) : PersonalStashOf(player);
+            var indices = Enumerable.Range(0, stash.Count);
+            if (paged && indices.Any(t => stash.IsShownTab(t) && stash.TabType(t) == tab.Type))
+                return $"Refused: the stash already has a {tab.Name} tab.";
+            if (stash.VisibleCount + count > StashTabCap)
+                return $"Refused: the stash has {stash.VisibleCount} visible tab(s) and at most {StashTabCap} are allowed (asked for {count}).";
+
+            // Through 0.7.3 the Breach starter is an empty 1x1 placeholder. Only restore a removed tab when the
+            // server recognises its retained children as Wombgift grids. Newer builds populate them on load.
+            if (tab.Type == StashRules.Breach && !indices.Any(t => stash.TabType(t) == StashRules.Breach
+                && stash.UniqueParent(t) != t && stash.Inventory(t).Slot.Width > 1))
+                return "Refused: this stash has no usable Breach pages on this server.";
+
+            var rules = ItemsFor(player).Stash;
+            int pages = tab.Type switch
+            {
+                StashRules.Map => (rules.MapBases.Count + 2 * AccountStash.SpecialGroups) * AccountStash.MapPages + rules.LegendaryMaps.Count,
+                StashRules.Unique => rules.Uniques.Categories.Count,
+                StashRules.Breach => 24,
+                _ => 0,
+            };
+            if (paged && pages == 0) return $"Refused: missing layout for {tab.Name}.";
+            uint limit = merchant ? 0x10000u : AccountStash.GuildFirstInventoryId;
+            if (stash.InventoryOf(stash.Count) + count + pages > limit)
+                return "Refused: not enough inventory IDs for the tabs and their pages.";
+
+            var added = stash.AddTabs(tab.Type, count, tab.Name, tab.R, tab.G, tab.B);
+            if (tab.Type == StashRules.Map) stash.EnsureMapChildren();
+            string next = tab.Type is StashRules.Unique or StashRules.Breach
+                ? "Restart LocalExile before using this tab so its pages can load."
+                : merchant ? "Reopen the merchant shop to see them." : "Re-enter the area or relog to see them.";
+            return $"Added {added.Count} {stash.TypeOf(added[0])} tab(s) {string.Join(", ", added)}. {stash.VisibleCount}/{StashTabCap} visible tabs. {next}";
+        });
+    }
+
     /// <summary>The /stash command: Game_STASH_PROBE=0 turns it off without a rebuild (the map case is unverified).</summary>
     internal static readonly bool StashProbe = Environment.GetEnvironmentVariable("Game_STASH_PROBE") != "0";
 
@@ -28,7 +116,7 @@ static class GmCommands
     /// it (e.g. "divination" → DivinationStash); null when none or several match.</summary>
     internal static int? ItemTabOf(AccountStash stash, string name)
     {
-        var tabs = Enumerable.Range(0, stash.Count).Where(t => stash.UniqueParent(t) == t).ToList();
+        var tabs = Enumerable.Range(0, stash.Count).Where(stash.IsShownTab).ToList();
         var named = tabs.Where(t => string.Equals(stash.NameOf(t), name, StringComparison.OrdinalIgnoreCase)).ToList();
         if (named.Count > 0) return named[0];
         var typed = tabs.Where(t => stash.TypeOf(t).StartsWith(name, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -41,8 +129,28 @@ static class GmCommands
     // /stash_place and the like: <x> <y> <degrees>.
     internal static (int X, int Y, float Degrees) PlaceArgs(string[] args, string usage) =>
         args.Length == 3 && int.TryParse(args[0], out int x) && int.TryParse(args[1], out int y) && float.TryParse(args[2],
-            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float degrees)
-            ? (x, y, degrees) : throw new ArgumentException($"{usage} <x> <y> <degrees>");
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float degrees) && float.IsFinite(degrees)
+            ? (x, y, degrees % 360) : throw new ArgumentException($"{usage} <x> <y> <degrees>");
+
+    /// <summary>Why /npc can't spawn an NPC (NpcCatalog.Npc.Supported is false): only the components the server can't
+    /// write, never an empty list.</summary>
+    internal static string NpcUnsupported(NpcCatalog.Npc npc)
+    {
+        // The catalogue reads components only for object types under Metadata/NPC/: a row on a monster's type, or on a
+        // type it can't find, has none.
+        if (npc.Components is not { } components)
+            return $"{npc} has no object type under Metadata/NPC/ in the game data, so the server has no components for it and can't spawn it.";
+        // NpcObject.CanSerialize needs the NPC component; with it, a component alone is writable when this is true.
+        // Every reason is listed: fixing one must not reveal the next only on the following try.
+        var unwritable = components.Where(c => !NpcObject.CanSerialize(["NPC", c], haveStateMachine: true))
+            .Select(c => string.IsNullOrWhiteSpace(c) ? "(unnamed)" : c).Distinct(StringComparer.Ordinal).ToList();
+        var reasons = new List<string>();
+        if (unwritable.Count > 0) reasons.Add($"has components the server cannot write: {string.Join(", ", unwritable)}");
+        if (!components.Contains("NPC")) reasons.Add("has no NPC component");
+        if (components.Contains("StateMachine") && npc.StateMachine is null) reasons.Add("has a StateMachine component but no state machine data");
+        return reasons.Count > 0 ? $"{npc} can't be spawned by the server: it {string.Join("; it ", reasons)}."
+            : $"{npc} can't be spawned by the server.";
+    }
 
     /// <summary>The item specs of an /item_give line: one JSON object, or every element of a JSON array in order.</summary>
     internal static List<string> GiftSpecs(string json)
@@ -59,7 +167,7 @@ static class GmCommands
         int x, int y, float degrees, int blockerSize, string what)
     {
         player.SetBlocker(id, x, y, blockerSize);
-        await Send(player, InstanceProtocol.Teleport(id, x, y, 0x7fffffff), $"{what} 0x{id:x} to ({x}, {y})");
+        await Send(player, TeleportPacket(id, x, y), $"{what} 0x{id:x} to ({x}, {y})");
         await Send(player, InstanceHideoutEditing.Rotation(id, degrees * MathF.PI / 180), $"{what} turned {degrees}°");
         await player.Commands!.Reply($"{what} at ({x}, {y}), {degrees}°");
     }
@@ -67,6 +175,27 @@ static class GmCommands
     // The stat commands' values: a stat buff on the player's entity in its area (AreaStatBuffs), added like any other
     // source and gone with the area. One owner per command, so /set_speed and /set_aoe never undo /set_stat's stats.
     static readonly object StatBuff = new(), SpeedBuff = new(), AoeBuff = new();
+
+    // Through 0.7.3-beta Supported allows a Transformed item without its original, which crashes the inventory.
+    internal static bool CanCreateStandalone(ItemCatalog.BaseType type) =>
+        type.Supported && !type.Components.Contains("Transformed");
+
+    /// <summary>Why /item or /gem cannot create this type on its own.</summary>
+    internal static string Unsupported(string name, ItemCatalog.BaseType type)
+    {
+        // List unknown components first, even if the item also requires an original.
+        var unwritable = type.Components.Where(c => !Item.Supported.Contains(c)).Distinct(StringComparer.Ordinal).ToList();
+        if (unwritable.Count > 0)
+            return $"{name} has components the server cannot write yet: {string.Join(", ", unwritable)}.";
+        // A Transformed type is only an item together with the item it was made from (in the game data today: the Energy
+        // Blades).
+        if (type.Components.Contains("Transformed"))
+            return $"{name} only exists as another item transformed by a skill (e.g. Energy Blade), not on its own.";
+        if (type.Components.Count == 0)
+            return $"{name} has no item components in the game data, so the server can't make it.";
+        // The fallback covers any rule BaseType.Supported gains later without naming a wrong reason.
+        return $"{name} isn't supported by the server ({string.Join(", ", type.Components)}).";
+    }
 
     static void SetBuffStat(Player player, object owner, uint stat, int? value)
     {
@@ -78,12 +207,22 @@ static class GmCommands
         });
     }
 
-    internal static ChatCommands Register(ChatCommands commands, Player player)
+    static float FiniteNumber(string text) =>
+        float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float n)
+            && float.IsFinite(n) ? n : throw new ArgumentException("expected a finite number");
+
+    static double TrialValue(string text, double max, bool allowZero = true) =>
+        double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double value)
+            && value <= max && (allowZero ? value >= 0 : value > 0) ? value : throw new ArgumentException($"invalid trial value {text}");
+
+    internal static ChatCommands Register(ChatCommands commands, Player player, GodMode god)
     {
+        if (player is { Commands: null }) god.Restore(player);
         return commands
         .Add("raw","/raw <hex> (send one S→C message)", async args =>
         {
             byte[] m = ChatCommands.ParseHex(args);
+            if (m.Length < 2) throw new ArgumentException("a message id and its bytes, in hex");
             await Send(player, m, $"0x{m[0] << 8 | m[1]:x4} raw ({m.Length} bytes)");
         })
         .Add("set_speed", "/set_speed <percent> | off (100 = normal: adds percent - 100 to movement_velocity_+% while in this area)", async args =>
@@ -104,6 +243,7 @@ static class GmCommands
         })
         .Add("set_stat", "/set_stat <stat name or client key> <value|off> (adds the value to the stat while in this area; off takes it away)", async args =>
         {
+            if (args.Length != 2) throw new ArgumentException("a stat and a value, or off");
             uint stat = Stats.Key(args[0]) ?? throw new ArgumentException($"unknown stat {args[0]}");
             bool off = args[1].Equals("off", StringComparison.OrdinalIgnoreCase);
             int? value = off ? null : int.Parse(args[1]);
@@ -230,9 +370,9 @@ static class GmCommands
                 return;
             }
             if (ItemsFor(player).Find(query) is not { } type) { await player.Commands!.Reply($"No item type \"{query}\""); return; }
-            if (!type.Supported)
+            if (!CanCreateStandalone(type))
             {
-                await player.Commands!.Reply($"{type} has components the server cannot write yet: {string.Join(", ", type.Components.Where(c => !Item.Supported.Contains(c)))}");
+                await player.Commands!.Reply(Unsupported($"{type}", type));
                 return;
             }
             var items = ItemsOf(player);
@@ -290,40 +430,39 @@ static class GmCommands
         })
         .Add("stash_place", "/stash_place <x> <y> <degrees> (dev: move and turn the stash of this area until you leave it; it opens from its new cell)", async args =>
         {
-            if (player.StashObject == 0) { await player.Commands!.Reply("No stash in this area"); return; }
             var (x, y, degrees) = PlaceArgs(args, "/stash_place");
+            if (player.StashObject == 0) { await player.Commands!.Reply("No stash in this area"); return; }
             player.StashAt = (x, y);
             await MoveStationary(player, player.StashObject, x, y, degrees, Player.StashBlockerSize, "stash");
         })
         .Add("guild_stash_place", "/guild_stash_place <x> <y> <degrees> (dev: move and turn the guild stash of this area until you leave it)", async args =>
         {
-            if (player.GuildStashObject == 0) { await player.Commands!.Reply("No guild stash in this area"); return; }
             var (x, y, degrees) = PlaceArgs(args, "/guild_stash_place");
+            if (player.GuildStashObject == 0) { await player.Commands!.Reply("No guild stash in this area"); return; }
             player.GuildStashAt = (x, y);
             await MoveStationary(player, player.GuildStashObject, x, y, degrees, Player.StashBlockerSize, "guild stash");
         })
         .Add("wp_place", "/wp_place [x y degrees] (dev: move and turn this area's waypoint; without arguments shows where it is)", async args =>
         {
+            var placement = args.Length == 0 ? default : PlaceArgs(args, "/wp_place");
             if (player.Layout.Waypoint is not { } waypoint) { await player.Commands!.Reply("This area has no waypoint"); return; }
             if (args.Length == 0)
             {
                 await player.Commands!.Reply($"Waypoint at ({waypoint.GridX}, {waypoint.GridY}), {waypoint.Rotation * 180 / MathF.PI:0.#}°");
                 return;
             }
-            if (args.Length != 3 || !int.TryParse(args[0], out int x) || !int.TryParse(args[1], out int y) || !float.TryParse(args[2],
-                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float degrees))
-                throw new ArgumentException("/wp_place [x y degrees]");
+            var (x, y, degrees) = placement;
             float radians = degrees * MathF.PI / 180;
             player.MoveWaypoint(waypoint with { GridX = x, GridY = y, Rotation = radians });
-            await Send(player, InstanceProtocol.Teleport(WaypointCatalog.ObjectId, x, y, 0x7fffffff), $"waypoint to ({x}, {y})");
+            await Send(player, TeleportPacket(WaypointCatalog.ObjectId, x, y), $"waypoint to ({x}, {y})");
             await Send(player, InstanceHideoutEditing.Rotation(WaypointCatalog.ObjectId, radians), $"waypoint turned {degrees}°");
             await player.Commands!.Reply($"Waypoint at ({x}, {y}), {degrees}°");
         })
         .Add("wp_state", "/wp_state active <n> | bits all|none|area|<bit> | model <.ao> (dev: recreate this area's waypoint with StateMachine \"active\" n or another model, or send 0x4c with all, no, this area's or one bit, to find what lights it)", async args =>
         {
-            if (player.Layout.Waypoint is not { } waypoint) { await player.Commands!.Reply("This area has no waypoint"); return; }
             string usage = "/wp_state active <n> | bits all|none|area|<bit> | model <.ao>";
             if (args.Length != 2) throw new ArgumentException(usage);
+            if (player.Layout.Waypoint is not { } waypoint) { await player.Commands!.Reply("This area has no waypoint"); return; }
             if (args[0] == "bits")
             {
                 int count = WaypointCatalog.Areas.Entries.Count;
@@ -362,7 +501,7 @@ static class GmCommands
             var stash = PersonalStashOf(player);
             if (ItemTabOf(stash, name) is not int tab)
             {
-                await player.Commands!.Reply($"No stash tab \"{name}\"; tabs: {string.Join(", ", Enumerable.Range(0, stash.Count).Select(stash.NameOf))}");
+                await player.Commands!.Reply($"No stash tab \"{name}\"; tabs: {string.Join(", ", Enumerable.Range(0, stash.Count).Where(stash.IsShownTab).Select(stash.NameOf))}");
                 return;
             }
             if (stash.TabType(tab) == StashRules.Flask)
@@ -377,6 +516,11 @@ static class GmCommands
             }
             if (stash.TabType(tab) == StashRules.Unique)
             {
+                if (stash.UniqueChildren(tab).Count == 0)
+                {
+                    await player.Commands!.Reply("No Unique pages loaded. Restart LocalExile before filling this tab.");
+                    return;
+                }
                 var collection = stash.FillUniques(tab, UniquesFor(player), ShapeOf);
                 await Game.RefreshUniqueCollection(player, stash, tab);
                 await player.Commands!.Reply($"Tab \"{stash.NameOf(tab)}\": {collection.Added} unique(s) added, {collection.Present} already present, {collection.Skipped.Count} unavailable.");
@@ -413,36 +557,18 @@ static class GmCommands
                 (fill.Full > 0 ? $"; {fill.Full} slot(s) already full" : "") +
                 (fill.Skipped > 0 ? $"; {fill.Skipped} type(s) skipped (the server can't create them or has no cell for their slot)" : ""));
         })
-        .Add("stash_add", $"/stash_add <normal|premium|quad> [count] (dev: append 1-{StashAddMax} general stash tabs, at most {StashTabCap} in all; re-enter the area or relog to see them)", async args =>
+        .Add("stash_add", $"/stash_add <{string.Join('|', StashAddTypes.Select(t => t.Word))}> [count] " +
+            $"(dev: append 1-{StashAddMax} tabs, at most {StashTabCap} visible per stash. Map, Unique and Breach: one root each. Merchant uses the trade stash.)", async args =>
         {
-            if (args.Length is < 1 or > 2) throw new ArgumentException("/stash_add <normal|premium|quad> [count]");
-            byte type = args[0].ToLowerInvariant() switch
+            string result;
+            try { result = AddStashTabs(player, args); }
+            catch (IOException e)
             {
-                "normal" or "0" => 0,
-                "premium" or "1" => 1,
-                "quad" or "7" => 7,
-                _ => throw new ArgumentException($"only the general tabs: normal, premium, quad (not \"{args[0]}\"); the special tabs hold one kind of item"),
-            };
-            int count = 1;
-            if (args.Length == 2 && (!int.TryParse(args[1], out count) || count is < 1 or > StashAddMax))
-                throw new ArgumentException($"count is 1-{StashAddMax}");
-            var stash = PersonalStashOf(player);
-            if (stash.VisibleCount + count > StashTabCap)
-            {
-                await player.Commands!.Reply($"Refused: the stash has {stash.VisibleCount} visible tab(s) and at most {StashTabCap} are allowed (asked for {count}).");
-                return;
+                Console.WriteLine($"[gm-commands] /stash_add save failed: {e.Message}");
+                result = "Could not save the stash. Check the Gateway log.";
             }
-            // The tab's name and colour are this command's choice, not the stash's.
-            (string Name, byte R, byte G, byte B) look = type switch
-            {
-                0 => ("Normal", (byte)0x7c, (byte)0x54, (byte)0x36),
-                1 => ("Premium", (byte)0x2c, (byte)0x6e, (byte)0xc8),
-                _ => ("Quad", (byte)0x8a, (byte)0x2b, (byte)0xe2),
-            };
-            var added = stash.AddTabs(type, count, look.Name, look.R, look.G, look.B);
-            string kind = type switch { 0 => "NormalStash", 1 => "PremiumStash", _ => "QuadStash" };
-            Console.WriteLine($"[gateway] {player.Connection.Remote} /stash_add {kind} {count} -> tabs {string.Join(",", added)} ({stash.VisibleCount} visible in all, account {player.Character.Account ?? CharacterName(player)}, league {player.Character.League ?? "Standard"})");
-            await player.Commands!.Reply($"Added {added.Count} {kind} tab(s) {string.Join(", ", added)}; {stash.VisibleCount}/{StashTabCap} tabs. Re-enter the area (or relog) to see them.");
+            Console.WriteLine($"[gateway] {player.Connection.Remote} /stash_add {result}");
+            await player.Commands!.Reply(result);
         })
         .Add("stash", "/stash (open the stash panel where the character stands: S→C 0x7b kind 1 on the area's stash object)", async args =>
         {
@@ -471,7 +597,7 @@ static class GmCommands
                 items.NextRevision(PlayerInventories.MainInventory), [], [added]), $"0x00bf inventory 1: /adorned {percent}%");
             await player.Commands!.Reply($"The Adorned ({percent}%) added to the inventory");
         })
-        .Add("unique_jewel", "/unique_jewel <name> | list (dev: a global unique jewel, max-rolled, into the inventory)", async args =>
+        .Add("unique_jewel", "/unique_jewel [<name> | list] (dev: a global unique jewel, max-rolled, into the inventory)", async args =>
         {
             if (args.Length == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase))
             {
@@ -494,7 +620,7 @@ static class GmCommands
                 items.NextRevision(PlayerInventories.MainInventory), [], [added]), $"0x00bf inventory 1: /unique_jewel {string.Join(' ', args)}");
             await player.Commands!.Reply($"{string.Join(' ', args)} added to the inventory");
         })
-        .Add("radius_jewel", "/radius_jewel <name> | list (dev: a radius unique jewel, max-rolled, into the inventory; pilot: the six attribute-conversion jewels)", async args =>
+        .Add("radius_jewel", "/radius_jewel [<name> | list] (dev: a radius unique jewel, max-rolled, into the inventory; pilot: the six attribute-conversion jewels)", async args =>
         {
             if (args.Length == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase))
             {
@@ -518,7 +644,7 @@ static class GmCommands
                 items.NextRevision(PlayerInventories.MainInventory), [], [added]), $"0x00bf inventory 1: /radius_jewel {string.Join(' ', args)}");
             await player.Commands!.Reply($"{string.Join(' ', args)} added to the inventory");
         })
-        .Add("impossible_escape", "/impossible_escape <keystone> | list (dev: Impossible Escape for that keystone, into the inventory)", async args =>
+        .Add("impossible_escape", "/impossible_escape [<keystone> | list] (dev: Impossible Escape for that keystone, into the inventory)", async args =>
         {
             if (args.Length == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase))
             {
@@ -545,7 +671,7 @@ static class GmCommands
             await player.Commands!.Reply($"Impossible Escape ({query}) added to the inventory" +
                 (keystoneAllocated ? "" : ". Allocate the chosen keystone first; the ring and bypass only apply around an allocated keystone."));
         })
-        .Add("timeless", "/timeless <name> [seed] [conqueror] | list (dev: a Legion timeless jewel into the inventory; Elegant Hubris seeds are the displayed x20 values 2000-160000)", async args =>
+        .Add("timeless", "/timeless [<name> [seed] [conqueror] | list] (dev: a Legion timeless jewel into the inventory; Elegant Hubris seeds are the displayed x20 values 2000-160000)", async args =>
         {
             if (args.Length == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase))
             {
@@ -640,11 +766,7 @@ static class GmCommands
                 "large" => 2,
                 _ => -1,
             } : -1;
-            if (size < 0)
-            {
-                await player.Commands!.Reply("small, medium or large");
-                return;
-            }
+            if (size < 0) throw new ArgumentException("small, medium or large");
             int passives = args.Length > 1 && int.TryParse(args[1], out int p) ? p : size switch { 2 => 8, 1 => 4, _ => 3 };
             int sockets = args.Length > 2 && int.TryParse(args[1], out _) && int.TryParse(args[2], out int s) ? s : size switch { 2 => 2, 1 => 1, _ => 0 };
             // The numbers may be left out: every word that is not one is a theme or a mod.
@@ -683,9 +805,9 @@ static class GmCommands
             if (ItemsFor(player).Error is { } error) { await player.Commands!.Reply(error); return; }
             string query = string.Join(' ', args);
             if (ItemsFor(player).FindGem(query) is not var (type, variant) || ItemsFor(player).Gem(type) is not { } gem) { await player.Commands!.Reply($"No gem \"{query}\""); return; }
-            if (!type.Supported)
+            if (!CanCreateStandalone(type))
             {
-                await player.Commands!.Reply($"{variant.Name} has components the server cannot write yet: {string.Join(", ", type.Components.Where(c => !Item.Supported.Contains(c)))}");
+                await player.Commands!.Reply(Unsupported(variant.Name, type));
                 return;
             }
             int level = numbers.Count > 0 ? numbers[0] : 1, quality = numbers.Count > 1 ? numbers[1] : 0;
@@ -745,7 +867,7 @@ static class GmCommands
             if (deviceId != 0) SendMapPortalsLater(player, deviceId, MapDevice.OpenOf(CharacterName(player))?.Area.Hash16 ?? player.Layout.Hash, MapPortalListMs);
             await player.Commands!.Reply($"Portal 0x{id:x}: type {type}, created {created}, " + (openMs >= 0 ? $"opens after {openMs} ms" : "not opened"));
         })
-        .Add("cosmetic", "/cosmetic portal <name, number or part of a name> | /cosmetic list [filter] | /cosmetic off (the portal cosmetic: the shop effect replaces the base portal visual)", async args =>
+        .Add("cosmetic", "/cosmetic [portal [name, number or part of a name] | list [filter] | off] (the portal cosmetic: the shop effect replaces the base portal visual)", async args =>
         {
             if (args.Length == 0)
             {
@@ -803,8 +925,8 @@ static class GmCommands
         })
         .Add("portal_rotation", "/portal_rotation <degrees> (dev: turn the map portals around the vertical axis; rebuilds the ones standing)", async args =>
         {
-            if (args.Length == 0) throw new ArgumentException("degrees");
-            player.PortalRotationDegrees = float.Parse(args[0], System.Globalization.CultureInfo.InvariantCulture);
+            if (args.Length != 1) throw new ArgumentException("degrees");
+            player.PortalRotationDegrees = FiniteNumber(args[0]) % 360;
             int rebuilt = await RebuildMapPortals(player);
             await player.Commands!.Reply(rebuilt == 0
                 ? $"Map portals will be created at {player.PortalRotationDegrees:0.#}°."
@@ -812,12 +934,12 @@ static class GmCommands
         })
         .Add("item_mod", "/item_mod [implicit|explicit|enchant|scourge|hidden] <Mods row, Id or part of it> [values…] | /item_mod set [section] <mod> [values…] | /item_mod remove [section] <mod> | /item_mod clear [section] (the held item; missing values are rolled)", async args =>
         {
-            if (args.Length == 0) throw new ArgumentException("which mod?");
+            if (args.Length == 0 || args.Length == 1 && ParseSection(args[0]) != null) throw new ArgumentException("which mod?");
             ModSection? section = null;
             if (args[0].Equals("set", StringComparison.OrdinalIgnoreCase))
             {
                 args = args[1..];
-                if (args.Length == 0) throw new ArgumentException("which mod?");
+                if (args.Length == 0 || args.Length == 1 && ParseSection(args[0]) != null) throw new ArgumentException("which mod?");
                 ModSection? setSection = null;
                 if (args.Length > 1 && ParseSection(args[0]) is { } parsed) { setSection = parsed; args = args[1..]; }
                 if (ItemsFor(player).Mods.Find(args[0]) is not { } setMod) { await player.Commands!.Reply($"No mod \"{args[0]}\" in Mods.dat"); return; }
@@ -842,7 +964,7 @@ static class GmCommands
             if (args[0].Equals("remove", StringComparison.OrdinalIgnoreCase))
             {
                 args = args[1..];
-                if (args.Length == 0) throw new ArgumentException("which mod?");
+                if (args.Length == 0 || args.Length == 1 && ParseSection(args[0]) != null) throw new ArgumentException("which mod?");
                 ModSection? removeSection = null;
                 if (args.Length > 1 && ParseSection(args[0]) is { } parsed) { removeSection = parsed; args = args[1..]; }
                 if (ItemsFor(player).Mods.Find(args[0]) is not { } removeMod) { await player.Commands!.Reply($"No mod \"{args[0]}\" in Mods.dat"); return; }
@@ -857,6 +979,8 @@ static class GmCommands
             if (args.Length > 1 && ParseSection(args[0]) is { } s) { section = s; args = args[1..]; }
             if (args[0].Equals("clear", StringComparison.OrdinalIgnoreCase))
             {
+                if (args.Length > 2 || args.Length == 2 && (section != null || ParseSection(args[1]) == null))
+                    throw new ArgumentException("expected one known mod section");
                 var only = args.Length > 1 ? ParseSection(args[1]) : section;
                 await ChangeHeldItem(player, i => i with { Mods = [.. i.Mods.Where(m => only is { } o && m.Section != o)] },
                     $"mods cleared{(only is { } o ? $" ({o})" : "")}");
@@ -1013,8 +1137,9 @@ static class GmCommands
             }
             if (args[0].Equals("refund", StringComparison.OrdinalIgnoreCase))
             {
+                if (args.Length != 2) throw new ArgumentException("a node or all");
                 if (player.Character.DescendancyNodes.Count == 0) { await player.Commands!.Reply("No descendancy nodes are allocated."); return; }
-                ushort[] nodes = args.Length > 1 && !args[1].Equals("all", StringComparison.OrdinalIgnoreCase)
+                ushort[] nodes = !args[1].Equals("all", StringComparison.OrdinalIgnoreCase)
                     ? [ushort.Parse(args[1])]
                     : [.. player.Character.DescendancyNodes];
                 foreach (ushort n in nodes)
@@ -1154,9 +1279,9 @@ static class GmCommands
         })
         .Add("suppression_luck", "/suppression_luck <lucky|unlucky|off> (dev: force a lucky/unlucky suppression roll)", async args =>
         {
-            string mode = args.Length == 0 ? "" : args[0].ToLowerInvariant();
+            string mode = args.Length == 1 ? args[0].ToLowerInvariant() : "";
             bool lucky = mode == "lucky", unlucky = mode == "unlucky";
-            if (mode is not ("lucky" or "unlucky" or "off" or "")) throw new ArgumentException("lucky, unlucky or off");
+            if (mode is not ("lucky" or "unlucky" or "off")) throw new ArgumentException("lucky, unlucky or off");
             player.ForceSpellSuppressionLucky = lucky;
             player.ForceSpellSuppressionUnlucky = unlucky;
             player.Pools = PoolsFor(player, player.Pools.Level);
@@ -1269,9 +1394,9 @@ static class GmCommands
         })
         .Add("block_luck", "/block_luck <attack|spell|both|off> (dev: force lucky block)", async args =>
         {
-            string mode = args.Length == 0 ? "" : args[0].ToLowerInvariant();
+            string mode = args.Length == 1 ? args[0].ToLowerInvariant() : "";
             bool attack = mode is "attack" or "both", spell = mode is "spell" or "both";
-            if (mode is not ("attack" or "spell" or "both" or "off" or "")) throw new ArgumentException("attack, spell, both or off");
+            if (mode is not ("attack" or "spell" or "both" or "off")) throw new ArgumentException("attack, spell, both or off");
             player.ForceAttackBlockLucky = attack;
             player.ForceSpellBlockLucky = spell;
             player.Pools = PoolsFor(player, player.Pools.Level);
@@ -1307,8 +1432,8 @@ static class GmCommands
                 await PlayerDied(player, $"0x0055 death screen ({player.Character.League ?? "?"} league, dev block hit)");
             await player.Commands!.Reply($"{(spell ? "Spell" : "Attack")} hit: {amount} → {dealt}; {(blocked ? "blocked" : "not blocked")} ({chance}% chance); life {life}/{player.PlayerMaxLife}.");
         })
-        .Add("god", "/god [on | off | immune] (toggles, or on/off: 1000% increased attack and cast speed, 100% of life and 10 000 mana regenerated per second, 200% increased area of effect, +10 000 life, +1000 attributes; immune: also no damage taken; kept across area changes)",
-            args => GodCommand(player, args))
+        .Add("god", "/god [on | stats | immune | off] (toggles, or on/off: damage immunity (coverage depends on server version), 1000% increased attack and cast speed, 100% of life and 10 000 mana regenerated per second, 200% increased area of effect, +10 000 life, +1000 attributes; stats: the boosts alone, taking damage; immune is the same as on; kept across area changes)",
+            args => god.Command(player, args))
         .Add("set_aoe", "/set_aoe <percent> | off (adds to the character's increased area of effect, base_skill_area_of_effect_+%, while in this area)", async args =>
         {
             if (args.Length == 0) throw new ArgumentException("percent or off");
@@ -1330,23 +1455,26 @@ static class GmCommands
             byte flags = args.Length > 0 ? Convert.ToByte(args[0].Replace("0x", ""), 16) : DeathScreenFlags(player);
             await Send(player, InstanceProtocol.DeathScreen(flags), $"0x0055 death screen flags 0x{flags:x2}");
         })
-        .Add("transition", "/transition [pos [here | x y | +dx +dy] | rot <degrees> | z <z | none> | model <path | none> | index <n>] " +
+        .Add("transition", "/transition [pos <here | x y | +dx +dy> | rot <degrees> | z <z | none> | model <path | none> | index <n>] " +
             "(dev: show or change the first area transition; it is re-created)", async args =>
         {
+            string? what = args.FirstOrDefault()?.ToLowerInvariant();
+            string[] rest = args.Skip(1).ToArray();
+            if (what is not (null or "pos" or "rot" or "z" or "model" or "index")) throw new ArgumentException("pos, rot, z, model or index");
+            if (what is not null && rest.Length == 0) throw new ArgumentException($"{what} needs a value");
+            if (what == "pos" && rest.Length != (rest[0] == "here" ? 1 : 2)) throw new ArgumentException("pos here | x y | +dx +dy");
+            if (what is "rot" or "z" or "index" && rest.Length != 1) throw new ArgumentException($"{what} needs one value");
             var (px, py) = player.Walk.Position(player.Clock.Elapsed.TotalSeconds);
             if (player.Layout.AreaTransitions.Length == 0) { await player.Commands!.Reply("This area has no area transition."); return; }
             var (id, at) = player.Layout.AreaTransitions[0];
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
-            string? what = args.Length > 0 ? args[0] : null;
-            string[] rest = args.Skip(1).ToArray();
             AreaTransitionObject? changed = what switch
             {
-                "pos" when rest.Length > 0 => rest[0] == "here" ? at with { GridX = px, GridY = py }
+                "pos" => rest[0] == "here" ? at with { GridX = px, GridY = py }
                     : rest[0].StartsWith('+') || rest[0].StartsWith('-')
-                        ? at with { GridX = at.GridX + int.Parse(rest[0]), GridY = at.GridY + int.Parse(rest[1]) }
+                        ? at with { GridX = checked(at.GridX + int.Parse(rest[0])), GridY = checked(at.GridY + int.Parse(rest[1])) }
                         : at with { GridX = int.Parse(rest[0]), GridY = int.Parse(rest[1]) },
-                "rot" => at with { Rotation = float.Parse(rest[0], inv) * MathF.PI / 180f },
-                "z" => at with { Height = rest[0] == "none" ? null : float.Parse(rest[0], inv) },
+                "rot" => at with { Rotation = FiniteNumber(rest[0]) % 360 * MathF.PI / 180f },
+                "z" => at with { Height = rest[0] == "none" ? null : FiniteNumber(rest[0]) },
                 "model" => at with { Model = rest[0] == "none" ? null : string.Join(' ', rest) },
                 "index" => at with { Index = int.Parse(rest[0]) },
                 _ => null,
@@ -1361,7 +1489,7 @@ static class GmCommands
                 await Send(player, InstanceProtocol.EnterWakeZone(id), $"0x01a9 area transition 0x{id:x} enters wake zone");
             }
             await player.Commands!.Reply($"Area transition 0x{id:x} at ({at.GridX}, {at.GridY}), {at.Rotation * 180 / MathF.PI:0.#} degrees, " +
-                $"height {at.Height?.ToString(inv) ?? "terrain"}, model {at.Model ?? "none"}; you at ({px}, {py}).");
+                $"height {at.Height?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "terrain"}, model {at.Model ?? "none"}; you at ({px}, {py}).");
         })
         .Add("quest_flag", "/quest_flag [<QuestFlags Id> [off]] (dev: list, set or clear quest flags, e.g. /quest_flag a1q1-KilledHillock)", async args =>
         {
@@ -1400,8 +1528,9 @@ static class GmCommands
         })
         .Add("trial_spike_hit", "/trial_spike_hit [<from ms> <to ms>] (dev: how long after firing the Trials of Ascendancy spike traps hit, up to 3000 ms, e.g. /trial_spike_hit 1000 1250)", async args =>
         {
-            if (args.Length >= 2 && int.TryParse(args[0], out int from) && int.TryParse(args[1], out int to) && from >= 0 && to > from && to <= 3000)
+            if (args.Length == 2 && int.TryParse(args[0], out int from) && int.TryParse(args[1], out int to) && from >= 0 && to > from && to <= 3000)
                 LabyrinthTrials.SpikeHitWindow = (from / 1000.0, to / 1000.0);
+            else if (args.Length != 0) throw new ArgumentException("two times, 0 <= from < to <= 3000");
             var (f, t) = LabyrinthTrials.SpikeHitWindow;
             await player.Commands!.Reply($"Trial spike traps hit from {f * 1000:0} to {t * 1000:0} ms after firing.");
         })
@@ -1419,23 +1548,27 @@ static class GmCommands
         })
         .Add("trial_roomba_damage", "/trial_roomba_damage [<life %> <energy shield %> [<radius>]] (dev: what a Trials of Ascendancy roomba deals a second of maximum life and energy shield while the player is in it, and how near its centre that is in cells, e.g. /trial_roomba_damage 40 25 10)", async args =>
         {
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
-            if (args.Length >= 2 && double.TryParse(args[0], System.Globalization.NumberStyles.Float, inv, out double life)
-                && double.TryParse(args[1], System.Globalization.NumberStyles.Float, inv, out double shield) && life is >= 0 and <= 1000 && shield is >= 0 and <= 1000)
-                LabyrinthTrials.RoombaDamagePerSecond = (life / 100, shield / 100);
-            if (args.Length >= 3 && double.TryParse(args[2], System.Globalization.NumberStyles.Float, inv, out double radius) && radius is > 0 and <= 50)
+            if (args.Length != 0)
+            {
+                if (args.Length is < 2 or > 3) throw new ArgumentException("life and energy shield percentages");
+                var damage = (TrialValue(args[0], 1000) / 100, TrialValue(args[1], 1000) / 100);
+                double radius = args.Length > 2 ? TrialValue(args[2], 50, allowZero: false) : LabyrinthTrials.RoombaRadius;
+                LabyrinthTrials.RoombaDamagePerSecond = damage;
                 LabyrinthTrials.RoombaRadius = radius;
+            }
             var (l, e) = LabyrinthTrials.RoombaDamagePerSecond;
             await player.Commands!.Reply($"Trial roombas deal {l * 100:0.#}% of maximum life and {e * 100:0.#}% of maximum energy shield a second within {LabyrinthTrials.RoombaRadius:0.#} cells.");
         })
         .Add("trial_saw_damage", "/trial_saw_damage [<life %> <energy shield %> [<radius>]] (dev: what a Trials of Ascendancy sawblade deals a second of maximum life and energy shield while the player is in it, and how near its centre that is in cells, e.g. /trial_saw_damage 40 50 5)", async args =>
         {
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
-            if (args.Length >= 2 && double.TryParse(args[0], System.Globalization.NumberStyles.Float, inv, out double life)
-                && double.TryParse(args[1], System.Globalization.NumberStyles.Float, inv, out double shield) && life is >= 0 and <= 1000 && shield is >= 0 and <= 1000)
-                LabyrinthTrials.SawDamagePerSecond = (life / 100, shield / 100);
-            if (args.Length >= 3 && double.TryParse(args[2], System.Globalization.NumberStyles.Float, inv, out double radius) && radius is > 0 and <= 50)
+            if (args.Length != 0)
+            {
+                if (args.Length is < 2 or > 3) throw new ArgumentException("life and energy shield percentages");
+                var damage = (TrialValue(args[0], 1000) / 100, TrialValue(args[1], 1000) / 100);
+                double radius = args.Length > 2 ? TrialValue(args[2], 50, allowZero: false) : LabyrinthTrials.SawRadius;
+                LabyrinthTrials.SawDamagePerSecond = damage;
                 LabyrinthTrials.SawRadius = radius;
+            }
             var (l, e) = LabyrinthTrials.SawDamagePerSecond;
             await player.Commands!.Reply($"Trial sawblades deal {l * 100:0.#}% of maximum life and {e * 100:0.#}% of maximum energy shield a second within {LabyrinthTrials.SawRadius:0.#} cells.");
         })
@@ -1447,14 +1580,16 @@ static class GmCommands
         })
         .Add("trial_lava", "/trial_lava [<life %> <energy shield %> [<peak s> [<cold s>]]] (dev: what a Trials of Ascendancy hot plate deals a second of maximum life and energy shield, before fire resistance, while its lava lies on it, and how long it stays at its peak and rests cold between its 6 s heating and 7 s cooling, from its next cycle, e.g. /trial_lava 40 50 5 6)", async args =>
         {
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
-            if (args.Length >= 2 && double.TryParse(args[0], System.Globalization.NumberStyles.Float, inv, out double life)
-                && double.TryParse(args[1], System.Globalization.NumberStyles.Float, inv, out double shield) && life is >= 0 and <= 1000 && shield is >= 0 and <= 1000)
-                LabyrinthTrials.LavaDamagePerSecond = (life / 100, shield / 100);
-            if (args.Length >= 3 && double.TryParse(args[2], System.Globalization.NumberStyles.Float, inv, out double burn) && burn is > 0 and <= 60)
+            if (args.Length != 0)
+            {
+                if (args.Length is < 2 or > 4) throw new ArgumentException("life and energy shield percentages");
+                var damage = (TrialValue(args[0], 1000) / 100, TrialValue(args[1], 1000) / 100);
+                double burn = args.Length > 2 ? TrialValue(args[2], 60, allowZero: false) : LabyrinthTrials.LavaBurnSeconds;
+                double rest = args.Length > 3 ? TrialValue(args[3], 60) : LabyrinthTrials.LavaRestSeconds;
+                LabyrinthTrials.LavaDamagePerSecond = damage;
                 LabyrinthTrials.LavaBurnSeconds = burn;
-            if (args.Length >= 4 && double.TryParse(args[3], System.Globalization.NumberStyles.Float, inv, out double rest) && rest is >= 0 and <= 60)
                 LabyrinthTrials.LavaRestSeconds = rest;
+            }
             var (l, e) = LabyrinthTrials.LavaDamagePerSecond;
             await player.Commands!.Reply($"Trial hot plates deal {l * 100:0.#}% of maximum life and {e * 100:0.#}% of maximum energy shield a second (before fire resistance), " +
                 $"at the peak {LabyrinthTrials.LavaBurnSeconds:0.#} s, cold {LabyrinthTrials.LavaRestSeconds:0.#} s.");
@@ -1502,13 +1637,19 @@ static class GmCommands
         .Add("goto", "/goto <area id or name> [seed] (dev: change area as if through an area transition, e.g. /goto 1_1_3; with a seed, a new instance at that seed, e.g. /goto 1_1_5 1384217569)", async args =>
         {
             // A last number is the seed: a new instance at it, as the capture tour's stops (towns keep seed 1).
+            // Nothing named: an empty target matched the atlas's nameless placeholder areas (InvasionBoss,
+            // AnyCorruptedSideArea, AnyUberTabTrial), which have no level, and the client crashed entering one.
+            if (args.Length == 0) throw new ArgumentException("which area?");
             uint seed = args.Length > 1 && uint.TryParse(args[^1], out var s) && s != 0 ? s : 0;
             string target = string.Join(' ', seed != 0 ? args[..^1] : args);
+            if (string.IsNullOrWhiteSpace(target)) throw new ArgumentException("which area?");
             if (AreaTransitionCatalog.HashOf(target) is not { } hash) { await player.Commands!.Reply($"Unknown area \"{target}\" (needs data/area-transitions.json)."); return; }
+            if (string.IsNullOrWhiteSpace(AreaTransitionCatalog.NameOf(hash)))
+                throw new ArgumentException("a playable area, not an unnamed placeholder");
             await ChangeArea(player, new PendingTransfer(hash, 0, seed != 0) { Seed = seed },
                 seed != 0 ? $"/goto {target} seed {seed}" : $"/goto {target}");
         }, "area")
-        .Add("tour", "/tour <list file> | stop | status (dev, live.ps1 -Walkmaps: visit every \"<area id> <seed>\" of the file in a new instance and record it; levelgen tourlist writes one)", async args =>
+        .Add("tour", "/tour [<list file> | stop | status] (dev, live.ps1 -Walkmaps: visit every \"<area id> <seed>\" of the file in a new instance and record it; levelgen tourlist writes one)", async args =>
         {
             string character = CharacterName(player);
             string what = args.Length > 0 ? args[0] : "status";
@@ -1534,9 +1675,13 @@ static class GmCommands
         })
         .Add("hideout_keys", "/hideout_keys <a> <b> (dev: the Player component's two Hideouts.dat keys, HASH16 hex or a hideout area id)", async args =>
         {
+            // Both keys are needed: a missing or unreadable one used to be sent as 0, clearing the player's hideout key.
+            if (args.Length != 2) throw new ArgumentException("two keys");
             ushort Key(string s) => HideoutCatalog.Hideouts.FirstOrDefault(h => h.AreaId.Equals(s, StringComparison.OrdinalIgnoreCase)) is { } h ? h.Hash16
-                : ushort.TryParse(s.Replace("0x", ""), System.Globalization.NumberStyles.HexNumber, null, out var k) ? k : (ushort)0;
-            ushort a = args.Length > 0 ? Key(args[0]) : (ushort)0, b = args.Length > 1 ? Key(args[1]) : (ushort)0;
+                : ushort.TryParse(s.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? s[2..] : s,
+                    System.Globalization.NumberStyles.AllowHexSpecifier, null, out var k) ? k
+                : throw new ArgumentException($"\"{s}\" is neither a hideout area id nor a HASH16");
+            ushort a = Key(args[0]), b = Key(args[1]);
             await Send(player, InstanceEntities.PlayerHideoutsUpdate(player.Id, a, b), $"0x02bc player hideout keys 0x{a:x4} 0x{b:x4}");
             await Send(player, InstanceChat.ChatLine($"Hideout keys 0x{a:x4} 0x{b:x4}."), "0x0017 chat line: hideout keys");
         })
@@ -1570,19 +1715,22 @@ static class GmCommands
         .Add("npc", "/npc <NPCs row, Id or name> [rotation°] (spawns an NPC next to you)", async args =>
         {
             if (args.Length == 0) throw new ArgumentException("which NPC");
+            float? deg = args.Length > 1 && float.TryParse(args[^1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float d) ? d : null;
+            if (deg is float angle && !float.IsFinite(angle)) throw new ArgumentException("degrees: a finite number");
             if (Npcs.Error is { } error) { await player.Commands!.Reply(error); return; }
-            float? deg = args.Length > 1 && float.TryParse(args[^1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float d) ? d : null;
             string query = string.Join(' ', deg is null ? args : args[..^1]);
             if (Npcs.Find(query) is not { } npc) { await player.Commands!.Reply($"No NPC {query}."); return; }
-            if (!npc.Supported) { await player.Commands!.Reply($"{npc} has components the server cannot write: {string.Join(", ", npc.Components ?? [])}."); return; }
+            if (!npc.Supported) { await player.Commands!.Reply(NpcUnsupported(npc)); return; }
             var (x, y) = NextToPlayer(player);
-            await SpawnNpc(player, npc, x, y, (deg ?? 0) * MathF.PI / 180);
+            await SpawnNpc(player, npc, x, y, (deg ?? 0) % 360 * MathF.PI / 180);   // % 360: a huge finite angle (3e38) would overflow to Infinity
         }, "npc")
         // Turns an NPC: it is created again with the new facing (0x2bd, then 0x2bb).
         .Add("npc_place", "/npc_place <name> <x> <y> <degrees> (dev: move and turn an NPC here)", async args =>
         {
             if (args.Length < 4 || !int.TryParse(args[^3], out int x) || !int.TryParse(args[^2], out int y)) throw new ArgumentException("/npc_place <name> <x> <y> <degrees>");
             float deg = float.Parse(args[^1], System.Globalization.CultureInfo.InvariantCulture);
+            if (!float.IsFinite(deg)) throw new ArgumentException("degrees: a finite number");
             string name = string.Join(' ', args[..^3]);
             KeyValuePair<uint, SpawnedNpc> found;
             lock (player.Npcs) found = player.Npcs.FirstOrDefault(n => n.Value.Npc.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
@@ -1590,13 +1738,14 @@ static class GmCommands
             lock (player.Npcs) player.Npcs.Remove(found.Key);
             player.RemoveBlocker(found.Key);
             await Send(player, InstanceProtocol.RemoveObject(found.Key), $"0x02bd remove npc 0x{found.Key:x} {npc.Npc.Name}");
-            await SpawnNpc(player, npc.Npc, x, y, deg * MathF.PI / 180);
+            await SpawnNpc(player, npc.Npc, x, y, deg % 360 * MathF.PI / 180);
             await player.Commands!.Reply($"{npc.Npc.Name} at ({x}, {y}), {deg}°");
         })
         .Add("npc_face", "/npc_face <name> <degrees> (turn an NPC here)", async args =>
         {
             if (args.Length < 2) throw new ArgumentException("name and degrees");
             float deg = float.Parse(args[^1], System.Globalization.CultureInfo.InvariantCulture);
+            if (!float.IsFinite(deg)) throw new ArgumentException("degrees: a finite number");
             string name = string.Join(' ', args[..^1]);
             KeyValuePair<uint, SpawnedNpc> found;
             lock (player.Npcs) found = player.Npcs.FirstOrDefault(n => n.Value.Npc.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
@@ -1604,7 +1753,7 @@ static class GmCommands
             lock (player.Npcs) player.Npcs.Remove(found.Key);
             player.RemoveBlocker(found.Key);
             await Send(player, InstanceProtocol.RemoveObject(found.Key), $"0x02bd remove npc 0x{found.Key:x} {npc.Npc.Name}");
-            float rad = deg * MathF.PI / 180;
+            float rad = deg % 360 * MathF.PI / 180;
             await SpawnNpc(player, npc.Npc, npc.X, npc.Y, rad);
             await player.Commands!.Reply($"{npc.Npc.Name} at ({npc.X}, {npc.Y}) faces {deg}° ({rad:0.###} rad).");
         })
@@ -1645,6 +1794,7 @@ static class GmCommands
             List<uint> ids = args.Length == 0 ? [.. player.Area.Monsters.Keys.Concat(MonsterEmerge.Buried(player).Keys).OrderBy(k => k).TakeLast(1)]
                 : args[0].Equals("all", StringComparison.OrdinalIgnoreCase) ? [.. player.Area.Monsters.Keys, .. MonsterEmerge.Buried(player).Keys]
                 : [Convert.ToUInt32(args[0], args[0].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? 16 : 10)];
+            if (ids.Count == 0) { await player.Commands!.Reply("No monsters."); return; }
             foreach (uint id in ids)
             {
                 bool removed = player.Area.Monsters.Remove(id) || MonsterEmerge.Buried(player).Remove(id);
@@ -1696,27 +1846,24 @@ static class GmCommands
         {
             if (MonsterArg(player, args, 0) is not { } id) { await player.Commands!.Reply("No such monster."); return; }
             var (x, y) = NextToPlayer(player);
-            await Send(player, InstanceProtocol.Teleport(id, x, y), $"0x01b7 teleport monster 0x{id:x} to ({x}, {y})");
+            await Send(player, TeleportPacket(id, x, y), $"0x01b7 teleport monster 0x{id:x} to ({x}, {y})");
             player.Area.Monsters[id].Walk = player.NewMonsterWalk(id, x, y, player.Area.Monsters[id].Walk.Speed,
                 LivingCollision.Size(player.Area.Monsters[id]), player.Area.Monsters[id].Rarity == MonsterRarity.Unique);
         })
         // One entity, any monster: its own actor skills (by the GrantedEffects Id the client shows), its life or its
         // animation, without its AI choosing them. The verb comes first so it reads as an action; the entity id (hex)
         // may lead or trail the verb, and without one the nearest living monster is used and named in the reply.
-        .Add("entity", "/entity <id or nearest> <skills | skill <name or 0x skill id> | kill | life <pct> | anim <index> [speed] | list> (dev: one action of any monster; /entity skills names its own, /entity list shows what is near)",
+        .Add("entity", "/entity [id] <skills | skill <name or 0x skill id> | kill | life <pct> | anim <index> [speed] | list> (dev: one action of any monster; /entity skills names its own, /entity list shows what is near)",
             async args =>
         {
+            string? prefix = args.Length > 0 && args[0].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? args[0] : null;
+            if (prefix is not null) args = args[1..];
+            if (args.Length == 0) throw new ArgumentException("which action?");
+            string verb = args[0].ToLowerInvariant();
+            if (verb is "skill" or "life" or "anim" && args.Length < 2) throw new ArgumentException($"{verb} needs a value");
             double now = player.Clock.Elapsed.TotalSeconds;
             var here = player.Walk.Position(now);
             uint? id = null;
-            if (args.Length > 0 && args[0].StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-            {
-                uint parsed = Convert.ToUInt32(args[0], 16);
-                if (player.Area.Monsters.ContainsKey(parsed)) id = parsed;
-                if (id is null) { await player.Commands!.Reply($"No monster {args[0]}."); return; }
-                args = args[1..];
-            }
-            string verb = args.Length > 0 ? args[0].ToLowerInvariant() : "";
             string? idText = verb switch
             {
                 "skill" or "life" => args.Length > 2 && args[2].StartsWith("0x", StringComparison.OrdinalIgnoreCase)
@@ -1727,7 +1874,8 @@ static class GmCommands
                     ? args[^1] : null,
                 _ => null,
             };
-            if (id is null && idText is not null)
+            idText = prefix ?? idText;
+            if (idText is not null)
             {
                 uint parsed = Convert.ToUInt32(idText, 16);
                 if (player.Area.Monsters.ContainsKey(parsed)) id = parsed;
@@ -1758,7 +1906,6 @@ static class GmCommands
                         : $"{who}: the server knows no skill of its actor.");
                     return;
                 case "skill":
-                    if (args.Length < 2) { await player.Commands!.Reply("A skill name or a 0x skill id."); return; }
                     if (!args[1].StartsWith("0x", StringComparison.OrdinalIgnoreCase))
                     {
                         bool taken = await MonsterActions.Use(player, id.Value, args[1]);

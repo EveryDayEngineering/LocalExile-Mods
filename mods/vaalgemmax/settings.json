@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "settings": {
+    "enabled": {
+      "type": "bool",
+      "default": true,
+      "label": "Enabled",
+      "description": "Enables or disables custom Vaal Orb gem corruption overrides (/vgm_toggle)."
+    },
+    "forceLevel21": {
+      "type": "bool",
+      "default": true,
+      "label": "Force Max Level +1 (Level 21)",
+      "description": "Sets the corrupted gem to its maximum level +1, such as Level 21 for standard gems (/vgm_lvl)."
+    },
+    "forceQuality23": {
+      "type": "bool",
+      "default": true,
+      "label": "Force 23% Quality",
+      "description": "Sets the corrupted gem's quality to 23% when supported (/vgm_qual)."
+    },
+    "forceVaalVariant": {
+      "type": "bool",
+      "default": true,
+      "label": "Convert to Vaal Variant",
+      "description": "Converts the skill gem into its creatable Vaal variant when one exists in the game (/vgm_vaal)."
+    }
+  }
+}
