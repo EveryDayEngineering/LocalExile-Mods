@@ -320,7 +320,7 @@ public sealed partial class EndlessStrandMod
         int mode = 0, zone = 0, pick = 0;   // pick: rewards to take before the next zone (client v22's "Pick Reward")
         if (InEndless(player) && EndlessOf(player) is { } r) { mode = 2; zone = r.P.Depth + (r.Cleared ? 0 : 1); lock (r.P.Rogue) pick = r.P.Rogue.Offers; }
         else if (EndlessEnabled && Game.OwnHideout(player)) mode = 1;   // always shown: with a Strand open, the click says why it can't start
-        return $"{{\"mode\":{mode},\"best\":{EndlessBestOf(CharacterKey(player))},\"zone\":{zone},\"pick\":{pick}{(mode == 1 ? $",\"records\":{EndlessRecordsJson()}" : "")}}}";
+        return $"{{\"mode\":{mode},\"best\":{EndlessBestOf(CharacterKey(player))},\"zone\":{zone},\"pick\":{pick}{(mode == 1 ? $",\"records\":{EndlessRecordsJson()},\"me\":{J(Name(player))},\"cl\":{EndlessClaimsJson(CharacterKey(player))}" : "")}}}";
     }
 
     void LoadEndless()
@@ -725,6 +725,7 @@ public sealed partial class EndlessStrandMod
             run.Moving = false;
             if (!fresh) { _ = PushState(player); return; }   // back in the same zone (a login)
             run.Instance = player.InstanceNumber;
+            _ = EndlessNoStartPortal(player);   // Dec 13: no portal home at the start
             run.Cleared = false;
             run.PickAsked = false;
             run.Boss = 0;
@@ -801,5 +802,22 @@ public sealed partial class EndlessStrandMod
             _mod.Log($"endlessstrand {Name(player)}: endless packs for {area.AreaId} level {level}: {from} ({result.Scattered.Count} scattered, {result.Pool.Count} pool)");
             return result;
         });
+    }
+
+    // Dec 13 (design): an Endless zone has no portal home at its start: only your own portal or the cleared card (Portal Home).
+    // Core's SpawnMapReturnPortal places one on entry (modules' hooks run before mods'); close it, as a replaced portal closes.
+    async Task EndlessNoStartPortal(Player player)
+    {
+        try
+        {
+            for (int i = 0; i < 15 && player.ReturnPortal is null && !player.Closed; i++) await Task.Delay(100, _stopping);
+            if (player.Closed || player.LeavingArea || !InEndlessZone(player) || player.ReturnPortal is not { } rp) return;
+            player.ReturnPortal = null;
+            player.ReturnPortalTo = 0;
+            await Program.PlayerOf(player).Send(InstanceMapDevice.Portals(0, [new InstanceMapDevice.Portal(rp.Id, 0)]), $"0x008f Endless: close the start portal 0x{rp.Id:x}");
+            Game.RemoveAfterDelay(player, rp.Id, 0.5, $"remove the Endless start portal 0x{rp.Id:x}");
+            _mod.Log($"endlessstrand {Name(player)}: endless start portal 0x{rp.Id:x} closed");
+        }
+        catch (Exception e) { _mod.Log($"endlessstrand: endless start portal not closed: {e.GetBaseException().Message}"); }
     }
 }

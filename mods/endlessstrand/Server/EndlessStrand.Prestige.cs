@@ -164,6 +164,15 @@ public sealed partial class EndlessStrandMod
             if (rec.Rank > rec.Seen) PrestigeReset(player, rec);
 
             if (NavaliInHideout && Game.OwnHideout(player)) _ = PlaceChronicler(player);
+            // v38.6: hideout travel needs a last town (Travel.HasReachedTown); the reset cleared it. Set before the Loop's hook,
+            // so its "not part of the league" redirect off the intro beach works. 0x235c = Lioneye's Watch (core's default).
+            if (rec.Rank > 0 && player.Character.LastTown == 0)
+            {
+                player.Character.LastTown = 0x235c;
+                _mod.Log($"endlessstrand {name}: prestige: last town set to Lioneye's Watch");
+            }
+            if (rec.Rank > 0) _ = PrestigeSkipTutorials(player);   // v38.4: a prestiged character never sees the tutorials again
+            if (rec.Rank > 0 && player.Layout.Id == GameServer.Core.Accounts.AccountService.StartingArea) _ = PrestigeHome(player);   // v38.5
         });
 
         GameEvents.CharacterAtRest.Add(id, async player =>
@@ -240,6 +249,35 @@ public sealed partial class EndlessStrandMod
             await ClosePrestigeWindow(player, o, "closed");
             return true;
         });
+    }
+
+    // v38.4: the same flags the HUD "Skip All Tutorials" button sets (Quests.AllTutorialFlags). The prestige reset writes a
+    // fresh save without quest flags, so tutorials came back; set them again on every entry while they're missing.
+    async Task PrestigeSkipTutorials(Player player)
+    {
+        try
+        {
+            await Task.Delay(1500, _stopping);
+            if (player.Closed || player.LeavingArea) return;
+            var world = Program.WorldOf(player);
+            if (world.HasQuestFlag(Quests.CompletedAllTutorials)) return;
+            await world.SetQuestFlagsAsync(Quests.AllTutorialFlags);
+            _mod.Log($"endlessstrand {Name(player)}: prestige: tutorials skipped ({Quests.AllTutorialFlags.Count} flags)");
+        }
+        catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: prestige tutorial skip failed: {e.GetBaseException().Message}"); }
+    }
+
+    // v38.5: a prestiged character logging in on the intro beach (the reset puts the account record there) goes home.
+    async Task PrestigeHome(Player player)
+    {
+        try
+        {
+            await Task.Delay(1500, _stopping);
+            if (player.Closed || player.LeavingArea || Game.OwnHideout(player)) return;
+            _mod.Log($"endlessstrand {Name(player)}: prestige: intro beach skipped, sent home");
+            await Game.WarpToHideout(player, "Endless Strand: prestige home");
+        }
+        catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: prestige home failed: {e.GetBaseException().Message}"); }
     }
 
     PrestigeOffer OfferOf(string name)
@@ -377,7 +415,7 @@ public sealed partial class EndlessStrandMod
     }
 
     // After the session is saved: the character becomes a fresh level-1 start. Gear rows (CharacterBuildImports.Replaced) are
-    // moved to the Life tab in the reset transaction and replaced by the class start kit.
+    // moved to a Prestige tab in the reset transaction and replaced by the class start kit.
     void ApplyPrestigeReset(Player player, PrestigeRec rec)
     {
         string name = CharacterKey(player);
@@ -410,6 +448,18 @@ public sealed partial class EndlessStrandMod
             var inv = prev.Inventories.Where(kv => !CharacterBuildImports.Replaced.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
             uint next = inv.Values.SelectMany(l => l).Select(i => i.Id).DefaultIfEmpty(0u).Max();
             var (weapon, tutorial) = StartKit(catalog, player.Character.ClassRow, inv, ref next, ref kitItems);
+            // v38.5: no intro beach after a prestige (the character is sent home): the start weapon goes straight into the
+            // main hand with the start skill + support gems socketed. No StartWeapon / Tutorial record = no beach weapon,
+            // no tutorial chest, and core starts the character with every tutorial flag (Progression: Tutorial null).
+            if (weapon is not null)
+            {
+                var gems = new[] { tutorial?.SkillGem, tutorial?.SupportGem };
+                var socks = (weapon.Sockets ?? []).Select((sk, i) => sk with { Gem = i < gems.Length ? gems[i] : null }).ToList();
+                inv[PlayerInventories.Weapon1] = [new CharacterSaves.SavedPlacement(++next, 0, 0, weapon with { Sockets = socks })];
+                kitItems++;
+                weapon = null;
+                tutorial = null;
+            }
             var data = prev.ModuleData?.Where(kv => !PrestigeDroppedData.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
             var fresh = new CharacterSaves.Save(inv, Experience: 0, Waypoints: prev.Waypoints, Gold: prev.Gold,
                 StartWeapon: weapon, PortalCosmetic: prev.PortalCosmetic, Cosmetics: prev.Cosmetics, SkillCosmetics: prev.SkillCosmetics,
@@ -418,7 +468,7 @@ public sealed partial class EndlessStrandMod
                 AtlasPassivePoints: prev.AtlasPassivePoints, SelectedAtlasLayout: prev.SelectedAtlasLayout,
                 ModuleData: data is { Count: > 0 } ? data : null) { Unknown = prev.Unknown };
             CharacterSaves.Write(character, fresh);
-            store.UpdateCharacter(record with { Level = 1, AreaId = GameServer.Core.Accounts.AccountService.StartingArea, LastTown = null });
+            store.UpdateCharacter(record with { Level = 1, AreaId = GameServer.Core.Accounts.AccountService.StartingArea });   // LastTown kept: hideout travel needs a reached town (v38.6)
             if (store.GetCharacter(record.Id)?.Level != 1) throw new InvalidOperationException("Account reset failed");
             Saves.FlushSession(character, player.Character.Account, record.League);
         });
@@ -496,7 +546,7 @@ public sealed partial class EndlessStrandMod
         }
         if (ids.Count == 0) return "";
         var stash = Game.PersonalStashOf(player);
-        int tab = stash.AddTabs(GearTabType, 1, "Life", 0xd4, 0xaf, 0x37)[0];
+        int tab = stash.AddTabs(GearTabType, 1, "Prestige", 0xd4, 0xaf, 0x37)[0];
         foreach (uint id in ids)
             if (ItemMoves.InventoryToStash(stash, items, tab, id, Game.ShapeOf, out string why) is null)
                 throw new InvalidOperationException($"Cannot stash gear {id}: {why}");

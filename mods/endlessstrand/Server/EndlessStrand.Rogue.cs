@@ -26,7 +26,24 @@ public sealed partial class EndlessStrandMod
     // Dec 11 (design): power boons start tiny and ramp with Tier (+10%/tier, T16 2.5x) so they build over Depth 1-100;
     // loot/content boons (LootBoons) +5%/tier.
     const double CurseTierStep = 0.10, BoonTierStep = 0.10, LootBoonTierStep = 0.05;
-    static readonly HashSet<string> LootBoons = ["Fortune", "Bounty", "Teeming", "Elite Hunt", "Swarm", "Diviner", "Boss Tithe", "Fracturing", "Trophy Hunter"];   // Fortune/Bounty keep +5%/tier (design, Dec 10)
+    static readonly HashSet<string> LootBoons = ["Greed", "Fortune", "Bounty", "Teeming", "Elite Hunt", "Swarm", "Diviner", "Boss Tithe", "Fracturing", "Trophy Hunter"];   // Fortune/Bounty keep +5%/tier (design, Dec 10)
+
+    // v0.2 Greed cards (design, Dec 10): in 1 of 3 pick windows (normal Strands) one card becomes Greed: no boon for you,
+    // item quantity + rarity (+ pack size from Depth 68) for two curses of the card's size. +5%/tier (LootBoons), own caps.
+    static readonly bool GreedEnabled = true;
+    const double GreedChance = 1.0 / 3;
+    const int GreedPackDepth = 68;
+    static readonly RogueEffect[] GreedParts =
+    [
+        new("Greed", "{0}% increased item quantity", ["greed_quantity"], 8, [3698], 0),
+        new("Greed", "{0}% increased item rarity", ["greed_rarity"], 15, [48995], 0),
+        new("Greed", "{0}% increased pack size", ["greed_pack"], 4, [9732], 0),
+    ];
+    static RogueEffect Greed => GreedParts[0];
+    static IEnumerable<RogueEffect> GreedShown(int depth) => GreedParts.Where(g => g.Keys[0] != "greed_pack" || depth >= GreedPackDepth);
+    static IEnumerable<RogueEffect?> PickEffects(RoguePick p) =>
+        (p.Boon == "Greed" ? GreedParts : new RogueEffect?[] { BoonBy(p.Boon) }).Concat(new[] { CurseBy(p.Curse), p.Curse2 is null ? null : CurseBy(p.Curse2) });
+    readonly HashSet<string> _greedNext = new(StringComparer.Ordinal);   // dev: /rogue greed
 
     // Tooltip rows are text only: the atlas "more" stats have no client text, so Savage/Stubborn/Bulwark/Culling borrow
     // look-alike rows (watchstone, heist sextant, beyond); the applied stat is always RogueMapStats.
@@ -108,6 +125,7 @@ public sealed partial class EndlessStrandMod
         ["monster_pen"] = (0, 25), ["monster_phys_dr"] = (0, 50), ["monster_ailments"] = (0, 40),
         ["pack_size"] = (0, 40), ["rare_packs"] = (0, 60), ["magic_packs"] = (0, 80), ["div_cards"] = (0, 100),
         ["boss_currency"] = (0, 5), ["rare_fracture"] = (0, 30), ["hunter"] = (0, 30),
+        ["greed_quantity"] = (0, 300), ["greed_rarity"] = (0, 300), ["greed_pack"] = (0, 60),
     };
 
     // Keys that ride on the Strand's map mods (core applies them: MapMonsterEffects, AtlasPairs "more", MapPlayerHexes,
@@ -135,7 +153,7 @@ public sealed partial class EndlessStrandMod
         ["monster_ailments"] = ["map_monsters_%_chance_to_inflict_status_ailments"],
         ["pack_size"] = ["map_pack_size_+%"], ["rare_packs"] = ["map_number_of_rare_packs_+%"], ["magic_packs"] = ["map_number_of_magic_packs_+%"],
         ["div_cards"] = ["map_divination_card_drop_chance_+%"], ["boss_currency"] = ["map_boss_drops_additional_currency_items"],
-        ["rare_fracture"] = ["map_rare_monster_fracture_on_death_chance_%"], ["hunter"] = ["map_players_gain_rare_monster_mods_on_kill_%_chance"],
+        ["rare_fracture"] = ["map_rare_monster_fracture_on_death_chance_%"], ["hunter"] = ["map_players_gain_rare_monster_mods_on_kill_%_chance"], ["greed_pack"] = ["map_pack_size_+%"],
     };
 
     static readonly Dictionary<string, uint> RogueStatIds = new()
@@ -157,7 +175,7 @@ public sealed partial class EndlessStrandMod
         ("Elite", Stat.MapNumberOfRarePacksPlusPct, 20, 100, 5),
     ];
 
-    sealed record RoguePick(string Boon, string Curse, int Size);
+    sealed record RoguePick(string Boon, string Curse, int Size, string? Curse2 = null);   // Curse2: Greed cards (v0.2); old saves: null
 
     sealed class RogueData
     {
@@ -170,7 +188,7 @@ public sealed partial class EndlessStrandMod
         public int Tier = 1;
     }
 
-    sealed record RogueChoice(uint Id, RogueEffect Boon, RogueEffect Curse, int Size);
+    sealed record RogueChoice(uint Id, RogueEffect Boon, RogueEffect Curse, int Size, RogueEffect? Curse2 = null);
 
     sealed class OpenOffer { public List<RogueChoice> Choices = []; public bool Open; public bool Card; public object? PactRerolled; public DateTime ClosedAt; public uint SkipId; public (string Base, string Name, int N)? Cur; public List<PactChoice> Pacts = []; }
 
@@ -262,7 +280,7 @@ public sealed partial class EndlessStrandMod
         _mod.Log($"endlessstrand {Name(player)}: pick earned for {cleared} ({from}, {waiting} waiting)");
     }
 
-    static RogueEffect? BoonBy(string name) => Boons.FirstOrDefault(b => b.Name == name);
+    static RogueEffect? BoonBy(string name) => name == "Greed" ? Greed : Boons.FirstOrDefault(b => b.Name == name);
     static RogueEffect? CurseBy(string name) => Curses.FirstOrDefault(c => c.Name == name);
     static int Value(RogueEffect e, int size, int tier = 1) => (int)Math.Round(e.Fixed ? e.Per
         : e.Per * size * (1 + (Array.IndexOf(Curses, e) >= 0 ? CurseTierStep : LootBoons.Contains(e.Name) ? LootBoonTierStep : BoonTierStep) * (Math.Max(1, tier) - 1)));
@@ -286,7 +304,7 @@ public sealed partial class EndlessStrandMod
         lock (r)
         {
             static string Mods(ulong at, List<ItemMod> mods) => mods.Count == 0 ? "" : at + "/" + string.Join("/", mods.Select(m => m.Hash + ":" + string.Join(";", m.Values)));
-            return string.Join("|", string.Join(",", r.Picks.Select(p => $"{p.Boon}.{p.Curse}.{p.Size}")), Mods(r.StealFrom, r.Steals), Mods(r.ActiveIn, r.Active), $"{r.Offers},{r.LastGranted},{ProcessStamp().Replace(':', '-')}");
+            return string.Join("|", string.Join(",", r.Picks.Select(p => p.Curse2 is null ? $"{p.Boon}.{p.Curse}.{p.Size}" : $"{p.Boon}.{p.Curse}.{p.Size}.{p.Curse2}")), Mods(r.StealFrom, r.Steals), Mods(r.ActiveIn, r.Active), $"{r.Offers},{r.LastGranted},{ProcessStamp().Replace(':', '-')}");
         }
     }
 
@@ -307,8 +325,8 @@ public sealed partial class EndlessStrandMod
         }
         if (f.Length > at)
             foreach (var p in f[at].Split(',', StringSplitOptions.RemoveEmptyEntries))
-                if (p.Split('.') is [var b0, var c0, var s] && (b0 switch { "Wisdom" => "Vigor", "Executioner" => "Diviner", "Bulwark" => "Swarm", "Culling" => "Teeming", _ => b0 }) is var b && (c0 switch { "Exposed" => "Piercing", "Drained" => "Armoured", "Hexproof" => "Volatile", "Dim" => "Armoured", _ => c0 }) is var c && BoonBy(b) is not null && CurseBy(c) is not null && int.TryParse(s, out int size))
-                    r.Picks.Add(new RoguePick(b, c, size));
+                if (p.Split('.') is [var b0, var c0, var s, ..] pp && (b0 switch { "Wisdom" => "Vigor", "Executioner" => "Diviner", "Bulwark" => "Swarm", "Culling" => "Teeming", _ => b0 }) is var b && (c0 switch { "Exposed" => "Piercing", "Drained" => "Armoured", "Hexproof" => "Volatile", "Dim" => "Armoured", _ => c0 }) is var c && BoonBy(b) is not null && CurseBy(c) is not null && int.TryParse(s, out int size))
+                    r.Picks.Add(new RoguePick(b, c, size, pp.Length > 3 && CurseBy(pp[3]) is not null ? pp[3] : null));
         if (f.Length > at + 1) (r.StealFrom, r.Steals) = Mods(f[at + 1]);
         if (f.Length > at + 2) (r.ActiveIn, r.Active) = Mods(f[at + 2]);
         if (f.Length > at + 3 && f[at + 3].Split(',') is [var o, var g, ..] parts)
@@ -331,7 +349,7 @@ public sealed partial class EndlessStrandMod
         {
             var t = new Dictionary<string, double>(StringComparer.Ordinal);
             foreach (var p in r.Picks)
-                foreach (var e in new[] { BoonBy(p.Boon), CurseBy(p.Curse) })
+                foreach (var e in PickEffects(p))
                     if (e is not null) foreach (var k in e.Keys) t[k] = t.GetValueOrDefault(k) + Value(e, p.Size, r.Tier);
             foreach (var k in t.Keys.ToList()) if (RogueCaps.TryGetValue(k, out var cap)) t[k] = Math.Clamp(t[k], cap.Min, cap.Max);
             r.Totals = t;
@@ -373,7 +391,7 @@ public sealed partial class EndlessStrandMod
         var rolls = StackRolls(CharacterKey(player), depth);
         var picked = new List<(string Key, int Value)>();
         var r = Of(player).Rogue;
-        lock (r) foreach (var (key, _) in RogueMapStats) if (Math.Round(r.Totals.GetValueOrDefault(key)) is var v && v != 0) picked.Add((key, (int)v));
+        lock (r) foreach (var (key, _) in RogueMapStats) if ((key != "greed_pack" || depth >= GreedPackDepth) && Math.Round(r.Totals.GetValueOrDefault(key)) is var v && v != 0) picked.Add((key, (int)v));
         if (rolls.Count == 0 && picked.Count == 0) return baseMods;
         var stats = new Dictionary<uint, int>(baseMods?.Stats ?? new Dictionary<uint, int>());
         foreach (var (key, v) in picked)
@@ -414,6 +432,15 @@ public sealed partial class EndlessStrandMod
             usedBoons.Add(boon.Name); usedCurses.Add(curse.Name);
             choices.Add(new RogueChoice(Interlocked.Increment(ref _choiceIds), boon, curse, size));
         }
+        bool forced; lock (_greedNext) forced = _greedNext.Remove(CharacterKey(player));
+        if (GreedEnabled && !InEndless(player) && (forced || rng.NextDouble() < GreedChance))   // Greed card (v0.2): replaces one card, keeps its curse, adds a second
+        {
+            int gi = rng.Next(choices.Count);
+            var g = choices[gi];
+            var curse2 = RogueRoll(Curses, r, g.Size, rng, usedCurses, false);
+            usedCurses.Add(curse2.Name);
+            choices[gi] = g with { Boon = Greed, Curse2 = curse2 };
+        }
         if (TreeRank(CharacterKey(player), "keeneye") > 0)   // Keen Eye (Tree): a 4th jewel of a random size
         {
             int size = rng.Next(1, 4);
@@ -441,7 +468,8 @@ public sealed partial class EndlessStrandMod
         if (type is null) return null;
         var mods = new List<ItemMod>();
         // Boon lines in the explicit section (blue), curse lines in the Scourge section (the client's red-orange).
-        foreach (var (e, section) in new[] { (c.Boon, ModSection.Explicit), (c.Curse, ModSection.Scourge) })
+        foreach (var (e, section) in (c.Boon.Name == "Greed" ? GreedShown(Of(player).Depth + 1) : new[] { c.Boon }).Select(b => (b, ModSection.Explicit))
+            .Concat(new[] { c.Curse, c.Curse2 }.OfType<RogueEffect>().Select(k => (k, ModSection.Scourge))))
         {
             int v = Value(e, c.Size, TierOf(player));
             string[] slots = e.Slots.Length == 0 ? Array.Empty<string>() : e.Slots.Split(',');
@@ -473,7 +501,7 @@ public sealed partial class EndlessStrandMod
     async Task<string?> OpenRogueOffer(Player player, bool fromLilly = false)
     {
         var r = Of(player).Rogue;
-        if (player.Closed || player.LeavingArea || !Game.OwnHideout(player) && !InEndlessZone(player)) return "only in your hideout";   // Endless: in the zone
+        if (player.Closed || player.LeavingArea || !Game.OwnHideout(player) && !InEndlessZone(player) && !InClearedStrand(player)) return "only in your hideout";   // Dec 13: + a cleared Strand (cleared card)   // Endless: in the zone
         if (r.Offers <= 0) return "no pick waiting";
         if (player.NpcRewardOffer is not null || player.InNpcTalk && !fromLilly) return "another window is open";
         if (fromLilly) player.InNpcTalk = false;   // her dialogue gives way to the window, as a quest reward's does
@@ -505,7 +533,7 @@ public sealed partial class EndlessStrandMod
         o.Open = true;
         await ip.Send(InstanceInventories.AddInventory(0x600, NpcShops.Tab, NpcShops.Manager, QuestRewardCatalog.Arrange(built, items)), $"0x00c0 Endless Strand pick: {built.Count} choices");
         await ip.Send(InstanceNpcs.OpenQuestReward(0x600, PickOfferRow), "0x0087 Endless Strand pick window");
-        _mod.Log($"endlessstrand {Name(player)}: pick window opened (league {Program.LeagueFor(player).Id}, {r.Offers} waiting): {string.Join(" | ", o.Choices.Select(c => $"{c.Boon.Name} {Value(c.Boon, c.Size, TierOf(player))} / {c.Curse.Name} {Value(c.Curse, c.Size, TierOf(player))}"))}");
+        _mod.Log($"endlessstrand {Name(player)}: pick window opened (league {Program.LeagueFor(player).Id}, {r.Offers} waiting): {string.Join(" | ", o.Choices.Select(c => $"{c.Boon.Name} {Value(c.Boon, c.Size, TierOf(player))} / {c.Curse.Name} {Value(c.Curse, c.Size, TierOf(player))}{(c.Curse2 is { } k2 ? $" + {k2.Name} {Value(k2, c.Size, TierOf(player))}" : "")}"))}");
         return null;
     }
 
@@ -556,7 +584,7 @@ public sealed partial class EndlessStrandMod
         int held, left;
         lock (r)
         {
-            r.Picks.Add(new RoguePick(c.Boon.Name, c.Curse.Name, c.Size));
+            r.Picks.Add(new RoguePick(c.Boon.Name, c.Curse.Name, c.Size, c.Curse2?.Name));
             r.Offers = Math.Max(0, r.Offers - 1);
             held = r.Picks.Count; left = r.Offers;
         }
@@ -564,7 +592,7 @@ public sealed partial class EndlessStrandMod
         Save();
         await CloseRogueWindow(player, o, "picked");
         lock (_offers) o.Choices = [];
-        _mod.Log($"endlessstrand {Name(player)}: picked {c.Boon.Name} {Value(c.Boon, c.Size, TierOf(player))} / {c.Curse.Name} {Value(c.Curse, c.Size, TierOf(player))} (size {c.Size}), {held} held, totals {RogueTotalsLine(r)}");
+        _mod.Log($"endlessstrand {Name(player)}: picked {c.Boon.Name} {Value(c.Boon, c.Size, TierOf(player))} / {c.Curse.Name} {Value(c.Curse, c.Size, TierOf(player))}{(c.Curse2 is { } k2 ? $" + {k2.Name} {Value(k2, c.Size, TierOf(player))}" : "")} (size {c.Size}), {held} held, totals {RogueTotalsLine(r)}");
         _ = RoguePushStats(player);
         _ = PushState(player);
         if (left > 0) _ = OpenOfferLater(player, 800);
@@ -602,6 +630,7 @@ public sealed partial class EndlessStrandMod
         ("monster_life_red", "Monsters have {0}% reduced life"), ("monster_damage_inc", "Monsters deal {0}% increased damage"),
         ("monster_life_inc", "Monsters have {0}% increased life"), ("flask", "{0}% flask effect"), ("cooldown", "{0}% cooldown recovery rate"),
         ("life_recovery", "{0}% life recovery rate"), ("es_recovery", "{0}% ES recovery rate"),
+        ("greed_quantity", "Greed: {0}% item quantity"), ("greed_rarity", "Greed: {0}% item rarity"), ("greed_pack", "Greed: {0}% pack size (Depth 68+)"),
     ];
 
     string RoguePicksJson(Player player)
@@ -805,6 +834,7 @@ public sealed partial class EndlessStrandMod
 
         GameEvents.PlayerDeath.Add(id, async ctx =>
         {
+            if (InPinnacle(ctx.Player)) return;   // pinnacle arenas: no Endless Strand death penalty (Pinnacles.cs)
             int keep = TreeValue(CharacterKey(ctx.Player), "stubborn");
             int n = WipeRogue(ctx.Player, keep);
             if (keep > 0) _mod.Log($"endlessstrand {Name(ctx.Player)}: tree stubborn fate: death keeps up to {keep} largest pick(s)");
@@ -841,7 +871,7 @@ public sealed partial class EndlessStrandMod
         GameEvents.Drops.Add(id, drops =>
         {
             if (IsStrand(drops.Player) && IsRunBoss(drops.Player, drops.Monster)) return;   // bosses: feeds the chase roll (Loot)
-            double rar = RogueTotal(drops.Player, "rarity"), qty = RogueTotal(drops.Player, "quantity");
+            double rar = RogueTotal(drops.Player, "rarity") + RogueTotal(drops.Player, "greed_rarity"), qty = RogueTotal(drops.Player, "quantity") + RogueTotal(drops.Player, "greed_quantity");   // + Greed cards (v0.2)
             if (rar != 0) drops.Rarity *= Math.Max(0, 1 + rar / 100);
             if (qty != 0) drops.Quantity *= Math.Max(0, 1 + qty / 100);
             if (rar != 0 || qty != 0) Proof(drops.Player, "drops", $"rarity x{1 + rar / 100:0.00}, quantity x{1 + qty / 100:0.00}");
@@ -856,7 +886,7 @@ public sealed partial class EndlessStrandMod
             Proof(gain.Player, "experience", $"{before} -> {gain.Experience}");
         });
 
-        GameEvents.Command(id, "rogue", "/rogue [offer | grant | force <boon> <curse> [size] | steal | random [count] | wipe] (Endless Strand picks: list; offer: open the waiting pick; dev: grant a pick, force a pick (names without spaces), steal from a live magic/rare, wipe as on death)", async (player, args) =>
+        GameEvents.Command(id, "rogue", "/rogue [offer | grant | greed | force <boon> <curse> [size] | steal | random [count] | wipe] (Endless Strand picks: list; offer: open the waiting pick; dev: grant a pick, force a pick (names without spaces), steal from a live magic/rare, wipe as on death)", async (player, args) =>
         {
             if (await DevOnly(player, "rogue", args)) return;   // beta: dev commands off
             var r = Of(player).Rogue;
@@ -865,6 +895,13 @@ public sealed partial class EndlessStrandMod
             {
                 case "offer":
                     await player.Commands!.Reply(await OpenRogueOffer(player) is { } why ? $"No pick window: {why}." : "Pick window open.");
+                    return;
+                case "greed":   // dev: a free pick whose window has a Greed card
+                    lock (_greedNext) _greedNext.Add(CharacterKey(player));
+                    lock (r) r.Offers++;
+                    lock (_offers) if (_offers.TryGetValue(CharacterKey(player), out var go)) { go.Choices = []; go.Cur = null; go.SkipId = 0; }
+                    Save();
+                    await player.Commands!.Reply(await OpenRogueOffer(player) is { } gw ? $"Greed pick granted ({r.Offers} waiting); window: {gw}." : "Greed pick granted, window open with a Greed card.");
                     return;
                 case "grant":
                     lock (r) r.Offers++;
@@ -929,7 +966,7 @@ public sealed partial class EndlessStrandMod
             lock (r)
             {
                 lines = [$"Picks ({r.Picks.Count}), waiting: {r.Offers}. Totals: {RogueTotalsLine(r)}."];
-                lines.AddRange(r.Picks.Select(p => BoonBy(p.Boon) is { } b && CurseBy(p.Curse) is { } c ? $"  {b.Name} {Describe(b, p.Size, TierOf(player))} / {c.Name} {Describe(c, p.Size, TierOf(player))}" : "  ?"));
+                lines.AddRange(r.Picks.Select(p => BoonBy(p.Boon) is { } b && CurseBy(p.Curse) is { } c ? $"  {b.Name} {(p.Boon == "Greed" ? string.Join(", ", GreedShown(Of(player).Depth + 1).Select(g => Describe(g, p.Size, TierOf(player)))) : Describe(b, p.Size, TierOf(player)))} / {c.Name} {Describe(c, p.Size, TierOf(player))}{(p.Curse2 is { } n2 && CurseBy(n2) is { } c2 ? $" + {c2.Name} {Describe(c2, p.Size, TierOf(player))}" : "")}" : "  ?"));
                 lines.Add($"Steals pending: {r.Steals.Count}, active: {r.Active.Count}. Next Strand mods: {StackLine(StackRolls(CharacterKey(player), Of(player).Depth + 1))}.");
             }
             foreach (var l in lines) await player.Commands!.Reply(l);

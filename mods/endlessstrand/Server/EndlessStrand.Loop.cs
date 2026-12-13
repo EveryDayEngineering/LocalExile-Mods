@@ -37,6 +37,24 @@ public sealed partial class EndlessStrandMod
 
     readonly HashSet<string> _goNext = new(StringComparer.Ordinal);    // "Portal to next": home, open, straight in
 
+    // Dec 13 (design): no exit portal on a clear (it sat in the loot); the cleared card (Next Strand / Hideout) or your own portal.
+    static readonly bool ExitPortalEnabled = false;
+
+    bool InClearedStrand(Player player) => IsStrand(player) && !InEndless(player) && Of(player).ClearedInstance == player.InstanceNumber;
+
+    async Task SendStrandCleared(Player player, int delayMs)
+    {
+        try
+        {
+            if (delayMs > 0) await Task.Delay(delayMs, _stopping);   // after the boss kill's pick (Rogue grants it 0.5 s after the kill)
+            if (player.Closed || player.LeavingArea || !InClearedStrand(player) || !KnownLece(player)) return;
+            await PushState(player);
+            await Lece(player, "StrandCleared", $"{{\"depth\":{Of(player).Depth},\"home\":true,\"strand\":true}}");
+            _mod.Log($"endlessstrand {Name(player)}: cleared card sent (depth {Of(player).Depth}, picks waiting {RogueWaiting(player)})");
+        }
+        catch (Exception e) { _mod.Log($"endlessstrand: cleared card failed: {e.GetBaseException().Message}"); }
+    }
+
     // On a clear: a portal home (the player's hideout) next to the player, through the mod API's custom portals.
 
     async Task ExitPortal(Player player)
@@ -75,7 +93,7 @@ public sealed partial class EndlessStrandMod
                 await Say(player, "Strand cleared: its portals stay for your loot. Next Strand: the tracker button, Activate on the map device, or /strand next.");
                 return;
             }
-            if (StrandArea(player, StrandMap) is not { } area || MapDevice.OpenPortalsFromDevice is not { } open) return;
+            if (StrandArea(player, StrandMapFor(player)) is not { } area || MapDevice.OpenPortalsFromDevice is not { } open) return;
             var p = Of(player);
             var map = await open(player, area, StrandOpeningMods(player, StrandMods(area.Level), p.Depth + 1), new Dictionary<string, string> { ["endlessstrand.depth"] = (p.Depth + 1).ToString() }, MapDevice.PortalCount);
             if (map is null) { _mod.Log($"endlessstrand {Name(player)}: auto-open refused (no device here?)"); return; }
@@ -126,8 +144,9 @@ public sealed partial class EndlessStrandMod
         // home: the boss was at the end of the map (character 10+), so the pop-up offers Portal Home instead of Keep Going.
         // Dec 7: no Strand Cleared pop-up (it missed under Delirium and flashed in the hideout); the exit portal is the way on.
         if (KnownLece(player)) _ = PushState(player);
-        await Say(player, $"Strand cleared! Depth {p.Depth}. A portal home opened: take it for Strand {p.Depth + 1}, or keep exploring. /strand next: straight into the next one.");
-        _ = ExitPortal(player);
+        await Say(player, $"Strand cleared! Depth {p.Depth}. Next Strand or Hideout: the card at the top of your screen (or your own portal).");
+        if (ExitPortalEnabled) _ = ExitPortal(player);
+        _ = SendStrandCleared(player, 1500);   // Dec 13: the cleared card instead of a portal
     }
 
     // Cleared: the run says so, or (the mod reloaded and forgot the run) no Strand boss is left alive in this instance.
@@ -290,6 +309,12 @@ public sealed partial class EndlessStrandMod
         Run? run;
         lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
         if (!IsStrand(player) || !ClearedHere(player, run)) { await Say(player, "Endless Strand: clear the Strand first."); return; }
+        if (RogueWaiting(player) > 0)   // Dec 13: the pick first (it would be lost in the next Strand); the card turns into Next Strand
+        {
+            string? why = await OpenRogueOffer(player);
+            _mod.Log($"endlessstrand {Name(player)}: next with a pick waiting: {why ?? "window opened"}");
+            return;
+        }
         lock (_goNext) _goNext.Add(CharacterKey(player));
         _mod.Log($"endlessstrand {Name(player)}: portal to next");
         await Game.WarpToHideout(player, "Endless Strand: next Strand");
@@ -372,6 +397,7 @@ public sealed partial class EndlessStrandMod
                 if (place) { _ = PlaceBoss(player); _ = PlaceChampion(player); }
                 return;
             }
+            if (InPinnacle(player)) return;   // pinnacle arenas (Pinnacles.cs) stay in the league
             if (HideoutCatalog.ByArea(player.Layout.Hash) is null)
             {
                 _mod.Log($"endlessstrand {Name(player)}: {player.Layout.Id} is not part of the league, sending to the hideout");
@@ -402,7 +428,7 @@ public sealed partial class EndlessStrandMod
                 Save();
                 _mod.Log($"endlessstrand {Name(player)}: re-rolled, depth now {p.Depth}");
             }
-            area = StrandArea(player, StrandMap)!;
+            area = StrandArea(player, StrandMapFor(player))!;   // favorite map (MapPick)
             lock (_runs) _runs[CharacterKey(player)] = new Run();
             request.Opening = new MapDevice.Opening(area, StrandMods(area.Level)) { ContentData = new Dictionary<string, string> { ["endlessstrand.depth"] = (p.Depth + 1).ToString() } };
             request.ConsumeSlots = [];
@@ -467,7 +493,7 @@ public sealed partial class EndlessStrandMod
         // campaign's magic/rare chances (core GameEvents.InstancePacks + AreaPacks.MapRarity).
         GameEvents.InstancePacks.Add(id, (player, area) =>
         {
-            if (area.AreaId != StrandMap || !IsStrand(player)) return area;
+            if ((area.AreaId != StrandMap && (InEndless(player) || !MapPicks.Any(m => m.Id == area.AreaId))) || !IsStrand(player)) return area;   // + a picked map (MapPick)
             int level = Game.MapRunOf(player)?.Area.Level ?? 0;
             var picked = BossStrandOf(player, level);
             lock (_here) _here[CharacterKey(player)] = picked;

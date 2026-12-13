@@ -88,7 +88,10 @@ public sealed partial class EndlessStrandMod
         return list[^1].Item;
     }
 
-    static List<(PackCatalog.Pack Pack, int Weight)> ChampionPacks(int zone)
+    // Kamikazes out (NoKamikaze): champions and exile packs draw from these too.
+    static List<(PackCatalog.Pack Pack, int Weight)> ChampionPacks(int zone) => WithoutKamikazes(ChampionPacksRaw(zone));
+
+    static List<(PackCatalog.Pack Pack, int Weight)> ChampionPacksRaw(int zone)
     {
         var acts = Acts();
         int i = Array.FindIndex(acts, a => zone <= a.Top);

@@ -165,6 +165,7 @@ public sealed partial class EndlessStrandMod
     void ForgeWipe(string name)
     {
         lock (_forge) _forge.Remove(name);
+        FocusWipe(name);   // Focus.cs
         SaveForge();
         _mod.Log($"endlessstrand {name}: forge wiped (retire)");
     }
@@ -214,6 +215,7 @@ public sealed partial class EndlessStrandMod
                 foreach (var (b, v) in f.Active) if (Boosts.FirstOrDefault(x => x.Id == b) is { } bo) { lines.Add(($"Forge: {string.Format(bo.Text, v.Val)}", "m")); lines.Add(($"{char.ToUpperInvariant(bo.DangerText[0])}{string.Format(bo.DangerText[1..], BoostDanger(bo, v.Size))}  (Forge)", "c")); }
             foreach (var (b, v) in f.Next) if (Boosts.FirstOrDefault(x => x.Id == b) is { } bo) lines.Add(($"Next Strand: {string.Format(bo.Text, v.Val)}", "m"));
         }
+        lines.AddRange(FocusTrackerLines(player));   // Focus.cs
         return lines;
     }
     // Rogue.ForfeitWaitingPicks: the old Tribute bank is gone.
@@ -500,6 +502,7 @@ public sealed partial class EndlessStrandMod
                 return $"Melted {plan.Items} items into {plan.Fuel} Fuel.";
             }
         }
+        if (kind is "focus" or "focusroll" or "focusrepeat") return await FocusAct(player, kind, arg);   // Focus.cs
         return "unknown action";
     }
 
@@ -666,7 +669,7 @@ public sealed partial class EndlessStrandMod
                 }
                 rows.Add($"{{\"id\":{J(bo.Id)},\"n\":{J(bo.Name)},\"d\":{J(bo.About)},\"i\":{Art(bo.Icon)},\"t\":{got.Size},\"v\":{got.Val},\"u\":{J(bo.Unit)},\"s\":{J(got.Size > 0 ? string.Format(bo.Text, got.Val) : "")},\"w\":{J(string.Format(bo.DangerText, got.Size > 0 ? BoostDanger(bo, got.Size).ToString() : string.Join(" / ", bo.Danger)))},\"o\":[{string.Join(",", opts)}]}}");
             }
-            return $"{{\"fuel\":{Have(scan, "fuel")},\"rows\":[],\"boosts\":[{string.Join(",", rows)}],\"pacts\":{PactTabJson(player, scan)},\"gold\":{Game.PersonalStashOf(player).Gold},\"melt\":{MeltPlan(scan).Fuel},"
+            return $"{{\"fuel\":{Have(scan, "fuel")},\"rows\":[],\"boosts\":[{string.Join(",", rows)}],\"pacts\":{PactTabJson(player, scan)},\"focus\":{FocusJson(player, Have(scan, "fuel"))},\"gold\":{Game.PersonalStashOf(player).Gold},\"melt\":{MeltPlan(scan).Fuel},"
                 + $"\"buyA\":{ForgeGoldBuySmall},\"buyB\":{ForgeGoldBuyBig},\"price\":{ForgeGoldPerFuel}}}";
         }
         catch (Exception e)

@@ -6,6 +6,10 @@ every 5th pick is a Pact that brings a league mechanic (Breach, Ritual, Delirium
 trades currency for one-Strand boosts, Endless runs chain zone after zone for a bank you lose on death, and Prestige
 starts you over at level 1 for a tree of permanent bonuses.
 
+Since 0.2: divination cards drop in every Strand and the Forge can Focus one map's card pool; Greed cards (more loot for
+two curses); Prestige and Forge windows; a favorite map after your first Prestige; an Endless window with one free claim
+of each unlocked Endless unique; a cleared card (Next Strand / Hideout) instead of an exit portal; Escape closes the windows.
+
 It brings its own league, **Endless Strand** (own characters and stash). Make a new character there.
 
 ## Needs
@@ -28,8 +32,8 @@ Progress lives in `data/mods/endlessstrand/endlessstrand*.txt`. Records are keye
 Older name-only records are kept but no longer applied automatically, so a reused name cannot inherit someone else’s progress.
 Renaming a character starts a new progress record.
 
-Remove passive jewels before retiring. Prestige moves equipped gear to a Life tab. The Forge spends from private
-personal stash tabs in your hideout. Empty Life and Endless Haul tabs remain yours to manage.
+Remove passive jewels before retiring. Prestige moves equipped gear to a Prestige tab. The Forge spends from private
+personal stash tabs in your hideout. Empty Prestige, Endless Haul and Endless Rewards tabs remain yours to manage.
 
 ## Bugs and feedback
 Post in the Endless Strand forum thread with `logs/live-gateway.log`, your Depth, level and what you were doing.

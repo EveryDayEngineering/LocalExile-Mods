@@ -110,7 +110,7 @@ public sealed partial class EndlessStrandMod
         catch (Exception e) { return $"card window failed: {e.GetBaseException().Message}"; }
         o.Open = true; o.Card = true;
         try { await Program.PlayerOf(player).Send(InstanceNpcs.Talk(0), "0x0084 Endless Strand cards: dialogue ended"); } catch { }
-        _mod.Log($"endlessstrand {Name(player)}: card window opened ({(o.Pacts.Count > 0 ? "pact" : "pick")}, {o.Choices.Count + o.Pacts.Count + (o.SkipId != 0 ? 1 : 0)} cards)");
+        _mod.Log($"endlessstrand {Name(player)}: card window opened ({(o.Pacts.Count > 0 ? "pact" : "pick")}, {o.Choices.Count + o.Pacts.Count + (o.SkipId != 0 ? 1 : 0)} cards){(o.Choices.FirstOrDefault(c => c.Curse2 is not null) is { } gc ? $", Greed size {gc.Size}: {gc.Curse.Name} + {gc.Curse2!.Name}" : "")}: {string.Join(" | ", o.Choices.Select(c => c.Boon.Name + " " + c.Size))}");
         await Lece(player, "PickOffer", json);
         return null;
     }
@@ -315,6 +315,16 @@ public sealed partial class EndlessStrandMod
         {
             foreach (var c in o.Choices)
             {
+                if (c.Curse2 is { } c2)   // Greed card (v0.2): loot lines for you, two curses (one per line: client v37.4)
+                {
+                    int gHeld = held.Count(h => h.Boon == "Greed");
+                    var gLines = GreedShown(Of(player).Depth + 1).Select(g => CapFirst(Describe(g, c.Size, tier))).ToList();
+                    cards.Add(Card(c.Id, "Greed", c.Size, CardSizes[Math.Clamp(c.Size, 0, 3)], false, false, gLines,
+                        $"{c.Curse.Name} + {c2.Name}", $"{CapFirst(Describe(c.Curse, c.Size, tier))}\n{CapFirst(Describe(c2, c.Size, tier))}",
+                        [gHeld > 0 ? $"You hold {gHeld} Greed already." : "No boon for you: more loot for two curses.",
+                         Of(player).Depth + 1 < GreedPackDepth ? $"Pack size joins at Depth {GreedPackDepth}." : ""]));
+                    continue;
+                }
                 var same = held.Where(h => h.Boon == c.Boon.Name).ToList();
                 int have = same.Sum(h => BoonBy(h.Boon) is { } e ? Value(e, h.Size, tier) : 0), v = Value(c.Boon, c.Size, tier);
                 string note = c.Boon.Fixed ? (same.Count > 0 ? $"You hold {same.Count} already." : "")

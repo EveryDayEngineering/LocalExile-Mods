@@ -65,7 +65,7 @@ public sealed partial class EndlessStrandMod
         int lilly = WaitingRewards(player).Count + (AscendancyPending(player) ? 1 : 0);
         _mod.Log($"endlessstrand {Name(player)}: state depth {p.Depth + 1} best {p.Best} portals {portals} reroll {reroll} lilly {lilly}");
         return Lece(player, "StrandState",
-            $"{{\"depth\":{p.Depth + 1},\"best\":{p.Best},\"next\":{J(NextMilestone(player))},\"portals\":{portals},\"canReroll\":{(reroll ? "true" : "false")},\"lilly\":{lilly},\"pickWait\":{PickWaiting(player)},\"cleared\":{(cleared ? "true" : "false")},\"wait\":{RogueWaiting(player)},\"picks\":{EndlessPicks(player, RoguePicksJson(player))},\"prestige\":{TreePrestigeJson(CharacterKey(player))},\"tree\":{TreeStateJson(CharacterKey(player))},\"forge\":{ForgeStateJson(player)},\"endless\":{EndlessStateJson(player)}}}");
+            $"{{\"focus\":{FocusHudJson(player)},\"depth\":{p.Depth + 1},\"best\":{p.Best},\"next\":{J(NextMilestone(player))},\"portals\":{portals},\"canReroll\":{(reroll ? "true" : "false")},\"lilly\":{lilly},\"pickWait\":{PickWaiting(player)},\"cleared\":{(cleared ? "true" : "false")},\"wait\":{RogueWaiting(player)},\"picks\":{EndlessPicks(player, RoguePicksJson(player))},\"prestige\":{TreePrestigeJson(CharacterKey(player))},\"tree\":{TreeStateJson(CharacterKey(player), player)},\"forge\":{ForgeStateJson(player)},\"endless\":{EndlessStateJson(player)},\"maps\":{MapPickJson(player)}}}");
     }
 
     static string NextMilestone(Player player)
@@ -157,6 +157,7 @@ public sealed partial class EndlessStrandMod
             {
                 _leceReady.AddOrUpdate(player, new object());
                 await PushState(player);
+                if (InClearedStrand(player)) _ = SendStrandCleared(player, 300);   // the cleared card again after a relog
                 return true;
             }
             if (!_leceReady.TryGetValue(player, out _) || player.PlayerLife == 0 || player.PendingTransfer is not null) return true;
@@ -166,8 +167,11 @@ public sealed partial class EndlessStrandMod
                 case "RerollRequest": await Reroll(player); break;
                 case "PortalNextRequest": if (InEndless(player)) await EndlessNext(player); else await PortalNext(player); break;
                 case "EndlessStartRequest": await EndlessStart(player); break;
+                case "EndlessClaimRequest": await EndlessClaimFromTracker(player, json); break;
+                case "MapPickRequest": await MapPickFromTracker(player, json); break;
                 case "PortalHomeRequest": if (InEndless(player)) await EndlessHome(player); else await PortalHome(player); break;
                 case "TreeBuyRequest": await TreeBuyFromTracker(player, json); break;
+                case "PrestigeRequest": _ = PrestigeFromTracker(player, json); break;   // not awaited: a retire ends the session from this queue
                 case "ForgeRequest" when Game.OwnHideout(player) && !InEndless(player): await ForgeFromTracker(player, json); break;
                 case "PickRequest": await CardFromTracker(player, json); break;
                 case "PickOpenRequest": await CardOpenFromTracker(player); break;

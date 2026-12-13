@@ -48,7 +48,7 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
         // The league's rules: gem vendors (hideout Lilly) follow the character's level (core LeagueRules.GemVendorsFollowLevel).
         _mod.ProvideLeagueRules(() => LeagueRules.Standard with { GemVendorsFollowLevel = true, QuestRewardsAtAnyNpc = true, AscendancyChoiceInHideout = true });
 
-        HookPrestige(id); HookTree(id); HookLoop(id); HookLoot(id); HookMilestones(id); HookLece(id); HookDev(id); HookRogue(id); HookPacts(id); HookCards(id); HookForge(id); HookScarabs(id); HookDeadDrops(id); HookZones(id); HookExiles(id); HookGearBoost(id);
+        HookPrestige(id); HookTree(id); HookLoop(id); HookLoot(id); HookMilestones(id); HookLece(id); HookDev(id); HookRogue(id); HookPacts(id); HookCards(id); HookForge(id); HookScarabs(id); HookDeadDrops(id); HookZones(id); HookExiles(id); HookGearBoost(id); HookMapPick(id); HookNoKamikaze(id); HookPinnacles(id); HookFocus(id);
 
     }
 

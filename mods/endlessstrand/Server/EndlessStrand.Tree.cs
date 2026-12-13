@@ -36,10 +36,10 @@ public sealed partial class EndlessStrandMod
         new("vigor", "Vigor", 0, 5, 1, 5, "+{0}% maximum life", 35463, 5),
         new("wisdom", "Wisdom of the Tide", 0, 5, 1, 8, "+{0}% experience", 56819, 8),
         new("headstart", "Head Start", 0, 3, 1, 3, "new lives start at Depth {0}", 43754, 3),
-        new("steady", "Steady Footing", 0, 2, 1, 1, "a lost Strand costs {0} less Depth", 43754, -1),
+        new("steady", "Steady Footing", 0, 2, 1, 1, "failed runs cost {0} less Depth", 43754, -1),
         new("keeneye", "Keen Eye", 1, 1, 2, 1, "pick window: {0} extra choice (4, not 3)", 54661, 100),
         new("charmed", "Charmed", 1, 2, 1, 10, "+{0}% chance of a currency choice", 20857, 100),
-        new("stubborn", "Stubborn Fate", 1, 2, 1, 1, "death keeps your {0} biggest pick(s)", 60547, 1),
+        new("stubborn", "Stubborn Fate", 1, 2, 1, 1, "keep your {0} biggest pick(s) when you die", 60547, 1),
         new("lodestar", "Lodestar", 1, 1, 2, 1, "+{0} stolen champion affix (4, not 3)", 23702, 60000),
         new("glint", "Glint", 2, 3, 1, 2, "+{0}% boss chase drop chance", 32755, 20),
         new("tidal", "Tidal Hoard", 2, 3, 1, 5, "+{0}% boss item quantity", 3698, 5),
@@ -208,7 +208,7 @@ public sealed partial class EndlessStrandMod
             : $"{n.Name}: {string.Format(TreeShort[n.Id], TreeValue(name, n.Id))}"))) + "]";
 
     string TreeApplied(string name) => string.Join(", ", TreeNodes.Where(n => TreeRank(name, n.Id) > 0)
-        .Select(n => $"{n.Id} {TreeRank(name, n.Id)} ({string.Format(n.Text, TreeValue(name, n.Id))})"));
+        .Select(n => $"{n.Id} {TreeRank(name, n.Id)} ({TreeFmt(n.Text, TreeValue(name, n.Id))})"));
 
     // ---- hooks (HookTree runs before HookLoop: the Steady Footing snapshot is taken before the Loop's lost-run check)
     void HookTree(string id)
@@ -447,8 +447,8 @@ public sealed partial class EndlessStrandMod
         SaveTree();
         _ = PushState(player);
         int r = TreeRank(name, n.Id);
-        _mod.Log($"endlessstrand {name}: tree buy {n.Id} {r}/{n.Max} ({from}), points left {TreeLeft(name)} ({string.Format(n.Text, TreeValue(name, n.Id))})");
-        await Say(player, $"{n.Name} {r}/{n.Max}: {string.Format(n.Text, TreeValue(name, n.Id))}. Points left {TreeLeft(name)}.", "Prestige tree");
+        _mod.Log($"endlessstrand {name}: tree buy {n.Id} {r}/{n.Max} ({from}), points left {TreeLeft(name)} ({TreeFmt(n.Text, TreeValue(name, n.Id))})");
+        await Say(player, $"{n.Name} {r}/{n.Max}: {TreeFmt(n.Text, TreeValue(name, n.Id))}. Points left {TreeLeft(name)}.", "Prestige tree");
         if (n.Id == "vigor") _ = TreeLifeCheck(player, "vigor buy");
         return true;
     }
@@ -468,7 +468,7 @@ public sealed partial class EndlessStrandMod
     }
 
     // StrandState "tree" (client v14): points left, owned nodes and the ones buyable now, in tree order.
-    string TreeStateJson(string name)
+    string TreeStateJson(string name, Player? player = null)
     {
         var rows = new List<string>();
         foreach (var n in TreeNodes)
@@ -478,8 +478,8 @@ public sealed partial class EndlessStrandMod
             int r = TreeRank(name, n.Id);
             string? err = n.Branch >= 0 && r < n.Max ? TreeBuyError(name, n) : null;
             bool buy = n.Branch >= 0 && r < n.Max && err is null;
-            string now = r > 0 ? string.Format(n.Text, TreeValue(name, n.Id)) : "";
-            string next = r < n.Max ? string.Format(n.Text, (r + 1) * n.Per) : "";
+            string now = r > 0 ? TreeFmt(n.Text, TreeValue(name, n.Id)) : "";
+            string next = r < n.Max ? TreeFmt(n.Text, (r + 1) * n.Per) : "";
             string why = n.Branch < 0 && r == 0 ? "reach prestige rank 1" : err ?? "";
             string label = n.Max > 1 ? $"{n.Name} {r}/{n.Max}" : n.Name;   // v14.1 fields kept (t, e, owned) for an old client
             rows.Add($"{{\"id\":{J(n.Id)},\"n\":{J(n.Name)},\"b\":{n.Branch},\"r\":{r},\"m\":{n.Max},\"cost\":{n.Cost},\"now\":{J(now)},\"next\":{J(next)},\"why\":{J(why)},"
@@ -487,7 +487,78 @@ public sealed partial class EndlessStrandMod
         }
         PrestigeRec? rec;
         lock (_prestigeSaves) _prestigeSaves.TryGetValue(name, out rec);
-        return $"{{\"points\":{TreeLeft(name)},\"earned\":{TreeEarned(name)},\"rank\":{rec?.Rank ?? 0},\"needs\":{TreeCapstoneNeeds},\"nodes\":[{string.Join(",", rows)}]}}";
+        // v38 window: spent, level, the level the next prestige needs, why retiring is blocked, past prestiges.
+        int rank = rec?.Rank ?? 0;
+        string elig = player is null ? "" : PrestigeEligible(player, rec ?? new PrestigeRec()) ?? "";
+        var hist = new List<string>();
+        foreach (var l in rec?.Lives ?? [])
+        {
+            var f = l.Split(':');
+            if (f.Length < 2 || !int.TryParse(f[0], out int hr)) continue;
+            int.TryParse(f[1], out int hd);
+            var secs = Enumerable.Range(0, RecordLevels.Length).Select(i => f.Length > 2 + i && long.TryParse(f[2 + i], out long v) ? v : 0L);
+            hist.Add($"{{\"r\":{hr},\"d\":{hd},\"s\":[{string.Join(",", secs)}]}}");
+        }
+        return $"{{\"points\":{TreeLeft(name)},\"earned\":{TreeEarned(name)},\"rank\":{rank},\"needs\":{TreeCapstoneNeeds},\"spent\":{TreeSpent(name)},"
+            + $"\"lvl\":{player?.Pools.Level ?? 0},\"need\":{PrestigeLevelFor(rank + 1)},\"elig\":{J(elig)},\"hist\":[{string.Join(",", hist)}],\"nodes\":[{string.Join(",", rows)}]}}";
+    }
+
+    // v38.3: node text with plurals fixed: "pick(s)" -> "pick"/"picks", "your 1 biggest" -> "your biggest".
+    static string TreeFmt(string text, object v)
+    {
+        bool one = Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture) == 1;
+        string t = string.Format(text, v);
+        t = System.Text.RegularExpressions.Regex.Replace(t, @"(\w+)\(s\)", m => one ? m.Groups[1].Value : m.Groups[1].Value + "s");
+        return one ? t.Replace("your 1 ", "your ") : t;
+    }
+
+    // v38: Prestige window buttons, PrestigeRequest {"a":"respec"|"retire"}. Rechecked here (hideout, alive, level);
+    // Navali keeps her own Respec/Retire path. Not awaited by the packet hook (it shares the player's queue).
+    readonly HashSet<string> _retiring = new(StringComparer.Ordinal);
+    async Task PrestigeFromTracker(Player player, string json)
+    {
+        string name = CharacterKey(player);
+        try
+        {
+            string a = "";
+            using (var doc = System.Text.Json.JsonDocument.Parse(json))
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                    if (prop.Name.Equals("a", StringComparison.OrdinalIgnoreCase)) a = prop.Value.GetString() ?? "";
+            if (!Game.OwnHideout(player)) { _mod.Log($"endlessstrand {name}: prestige {a} from window refused: not in hideout"); await Say(player, "Only in your hideout.", "Prestige"); return; }
+            if (a == "respec")
+            {
+                int had = TreeSpent(name);
+                if (had == 0) { _ = PushState(player); return; }
+                lock (_tree) _tree.Remove(name);
+                SaveTree();
+                _ = PushState(player);
+                _mod.Log($"endlessstrand {name}: tree reset (respec, window): {had} points back, points left {TreeLeft(name)}");
+                await Say(player, $"Tree reset: {had} points back ({TreeLeft(name)} to spend).", "Prestige tree");
+                _ = TreeLifeCheck(player, "respec");
+            }
+            else if (a == "retire")
+            {
+                var rec = PrestigeRecOf(name);
+                if (PrestigeEligible(player, rec) is { } why)
+                {
+                    _mod.Log($"endlessstrand {name}: prestige retire from window refused: {why}");
+                    _ = PushState(player);
+                    await Say(player, $"Prestige: {why}", "Prestige");
+                    return;
+                }
+                lock (_retiring) if (!_retiring.Add(name)) return;
+                try
+                {
+                    var po = OfferOf(name);
+                    po.Picked = RetirePick; po.Value = 0; po.Rank = rec.Rank; po.PickedAt = DateTime.UtcNow;
+                    _mod.Log($"endlessstrand {name}: prestige pick rank {rec.Rank + 1}: {RetirePick} (window)");
+                    await PrestigeRetire(player, po, rec);
+                }
+                finally { lock (_retiring) _retiring.Remove(name); }
+            }
+            else _mod.Log($"endlessstrand {name}: prestige window: unknown action '{a}'");
+        }
+        catch (Exception e) { _mod.Log($"endlessstrand {name}: prestige window request failed: {e.GetBaseException().Message}"); }
     }
 
     // /strand tree [points n | reset] (dev: points are memory only, never saved)

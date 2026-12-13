@@ -272,7 +272,7 @@ public sealed partial class EndlessStrandMod
             drops.Stacks.Add((c, 1));
             got.Add(c);
         }
-        int curses; var rg = Of(player).Rogue; lock (rg) curses = rg.Picks.Count;
+        int curses; var rg = Of(player).Rogue; lock (rg) curses = rg.Picks.Sum(p => p.Curse2 is null ? 1 : 2);   // Greed = two curses (v0.2)
         double juice = (StackQuantity + StackRarity) * stacks + Math.Max(0, RogueTotal(player, "rarity"))
             + Math.Max(0, RogueTotal(player, "quantity")) + JuicePerCurse * curses + PactJuice(player);   // Pacts
         int glint = TreeValue(CharacterKey(player), "glint");   // Glint (Tree): chance and cap

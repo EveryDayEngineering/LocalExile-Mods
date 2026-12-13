@@ -391,6 +391,7 @@ public sealed partial class EndlessStrandMod
         // Death: each Pact drops one tier (soft failure), never below I (design: Pacts never disappear until prestige).
         GameEvents.PlayerDeath.Add(id, async ctx =>
         {
+            if (InPinnacle(ctx.Player)) return;   // pinnacle arenas: no Endless Strand death penalty (Pinnacles.cs)
             if (InEndless(ctx.Player)) return;   // an Endless run's Pacts end with the run: no tier loss, no Forge seal spent
             var d = PactsOf(PactKey(ctx.Player));
             string before, after;
