@@ -44,5 +44,5 @@ Until your next area change, `/merc326 status` then shows LECE as a vanilla clie
 ## Compatibility
 
 Version 1.1.1 requires a LocalExile build containing [#1968](https://github.com/LocalExile/LocalExile/pull/1968).
-LocalExile 0.7.3-beta and earlier lack the destination area fields. Use a build of main with that change
+LocalExile 0.7.4-beta and earlier lack the destination area fields. Use a build of main with that change
 for testing. The encounter roll uses the destination even when a player opens a map from a hideout.
