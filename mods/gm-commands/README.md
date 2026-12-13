@@ -54,20 +54,20 @@ as "Nothingness". Each `mod` is the Mods Id of an affix: a notable, or an "also 
 stat as a buff on the character in its area (no icon; the character panel shows the stat): every other source still
 counts, and the buff is gone in the next area. `off` takes it away.
 
-**God mode.** `/god` (or `/god on`) makes the character take no damage and lose no life or energy shield to enemies or
-the area (skill life and mana costs still apply), on top of its stat boosts. On LocalExile releases up to 0.7.3-beta a
-few core paths still take life (executes, map hit mods, Essence Drain); later builds guard them (LocalExile#2113).
-`/god stats` gives the stat boosts alone, so the character still takes real damage; `/god off` ends it, and it is kept
-across area changes and relogs. `/god immune` is the old name for `/god on` and still works. Disabling, reloading or
-rebuilding the mod (and any reload of LocalExile's Game module, which reloads it) ends god mode for everyone: send
-`/god on` again.
+**God mode.** `/god` toggles the mode. `/god on` and `/god immune` boost stats and enable the server's damage immunity.
+`/god stats` keeps just the boosts. `/god off` removes both. Skill costs still apply. On LocalExile through v0.7.3-beta,
+some effects can still cause damage, including executes, map hit modifiers and Essence Drain. Builds containing
+[LocalExile#2113](https://github.com/LocalExile/LocalExile/pull/2113) guard those paths.
+The mode follows the character across area changes and relogs while the mod stays loaded. Disabling or reloading the
+mod, including a reload of the Game module, ends the mode. When upgrading from 1.8.3 or earlier, restart Gateway once
+to clear any god modes the older mod stored by name.
 
 LocalExile's own dev scripts (the campaign driver, the level generator's tour loop, `client_control.py`) and Waypoint's
 item crafter send these commands: install this mod for them.
 
 `/item_tab` fills (slotted, Flask and Gem tabs) refresh unloaded inventories before publishing their changes, including tabs kept in the client cache. Existing items are preserved; quantities are added only once.
 
-Works with: 1.8.3 supports LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta and v0.7.3-beta.
+Works with: 1.8.4 supports LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta and v0.7.3-beta.
 1.7.2 works with LocalExile v0.6.1-beta, v0.7.0-beta and v0.7.1-beta (a maximum roll keeps a Forbidden Flame's or Flesh's notable). 1.7.0 requires LocalExile v0.6.1-beta (`MonsterActions` for `/entity`, LocalExile/LocalExile#1354). 1.6.1 requires LocalExile v0.6.1-beta (`AscendancyFamilies`, LocalExile/LocalExile#1578). 1.6.0 requires LocalExile v0.6.0-beta (`Player`, `GameArea`, `AreaStatBuffs`, LocalExile/LocalExile#1040).
 1.5.0, 1.4.1 and 1.4.0 need LocalExile v0.5.2-beta (from 1.4.1 `/god` and `/set_aoe` relight a
 burning Righteous Fire through its `RelightRighteousFire`, LocalExile/LocalExile#1070; `/cluster_jewel` uses its

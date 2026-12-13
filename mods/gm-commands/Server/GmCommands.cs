@@ -119,8 +119,9 @@ static class GmCommands
         });
     }
 
-    internal static ChatCommands Register(ChatCommands commands, Player player)
+    internal static ChatCommands Register(ChatCommands commands, Player player, GodMode god)
     {
+        if (player is { Commands: null }) god.Restore(player);
         return commands
         .Add("raw","/raw <hex> (send one S→C message)", async args =>
         {
@@ -1348,8 +1349,8 @@ static class GmCommands
                 await PlayerDied(player, $"0x0055 death screen ({player.Character.League ?? "?"} league, dev block hit)");
             await player.Commands!.Reply($"{(spell ? "Spell" : "Attack")} hit: {amount} → {dealt}; {(blocked ? "blocked" : "not blocked")} ({chance}% chance); life {life}/{player.PlayerMaxLife}.");
         })
-        .Add("god", "/god [on | stats | off] (toggles, or on/off: takes no damage from enemies or the area, and 1000% increased attack and cast speed, 100% of life and 10 000 mana regenerated per second, 200% increased area of effect, +10 000 life, +1000 attributes; stats: the boosts alone, taking damage; immune is the same as on; kept across area changes)",
-            args => GodCommand(player, args))
+        .Add("god", "/god [on | stats | immune | off] (toggles, or on/off: damage immunity (coverage depends on server version), 1000% increased attack and cast speed, 100% of life and 10 000 mana regenerated per second, 200% increased area of effect, +10 000 life, +1000 attributes; stats: the boosts alone, taking damage; immune is the same as on; kept across area changes)",
+            args => god.Command(player, args))
         .Add("set_aoe", "/set_aoe <percent> | off (adds to the character's increased area of effect, base_skill_area_of_effect_+%, while in this area)", async args =>
         {
             if (args.Length == 0) throw new ArgumentException("percent or off");

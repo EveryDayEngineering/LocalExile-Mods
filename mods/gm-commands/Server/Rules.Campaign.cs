@@ -132,29 +132,6 @@ static partial class GmCommandsRules
         return h.Life == 0 || m.ThresholdReached;
     }
 
-    // /god [on | stats | off]: on is the stat boosts and no damage from enemies or the area (Player.Immune; skill costs
-    // still apply); stats is the boosts alone, taking real damage. "immune" is the old name for on and still accepted.
-    // Kept per character for the Gateway's lifetime (GodCharacters, ImmuneCharacters), so area changes and relogs keep it.
-    internal static async Task GodCommand(Player player, string[] args)
-    {
-        string mode = args.Length > 0 ? args[0].ToLowerInvariant() : "";
-        bool on = mode switch
-        {
-            "" => !player.God, "on" or "immune" or "stats" => true, "off" => false,
-            _ => throw new ArgumentException("on, stats or off"),
-        };
-        bool immune = on && mode != "stats";
-        player.Immune = immune;
-        // The Righteous Fire burning now, before this command's own sends: the relight below is for that one only.
-        RighteousFireState? burning = player.RighteousFire;
-        if (immune) ImmuneCharacters[CharacterName(player)] = true;
-        else ImmuneCharacters.TryRemove(CharacterName(player), out _);
-        await SetGod(player, on);
-        // A burning Righteous Fire takes its radius when lit: light it again with the new area.
-        await RelightRighteousFire(player, "/god", burning);
-        await player.Commands!.Reply(!on ? "God mode off." : immune ? "God mode on, immune to damage." : "God mode on (stats only, takes damage).");
-    }
-
     // /state's JSON (the schema is in Agents/docs/dev/campaign-automation.md).
     internal static JsonObject StateJson(Player player, bool brief, bool allMonsters = false)
     {
