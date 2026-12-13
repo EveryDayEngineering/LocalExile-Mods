@@ -19,7 +19,7 @@ public sealed class SkipCampaignClientMod : IClientMod
 {
     private const float CreateCharacterBarWidth = 760f;
     private const float CreateCharacterBarHeight = 76f;
-    private const float CreateCharacterBarGapAboveParent = 8f;
+    private const float CreateCharacterBarGapAboveParent = 22f;
     private const float PositionToleranceVu = 1.0f;
     private const float ArrivalToastDurationSeconds = 7.0f;
 
@@ -644,10 +644,10 @@ public sealed class SkipCampaignClientMod : IClientMod
             return;
         }
 
-        float targetX = parentRect.X + ((parentRect.Width - CreateCharacterBarWidth) / 2f);
-        float targetY = parentRect.Height < 600f && parentRect.Y >= CreateCharacterBarHeight + CreateCharacterBarGapAboveParent
+        float targetX = MathF.Round(parentRect.X + ((parentRect.Width - CreateCharacterBarWidth) / 2f));
+        float targetY = MathF.Round(parentRect.Height < 600f && parentRect.Y >= CreateCharacterBarHeight + CreateCharacterBarGapAboveParent
             ? parentRect.Y - CreateCharacterBarHeight - CreateCharacterBarGapAboveParent
-            : Math.Max(0f, parentRect.Y + parentRect.Height - 218f - CreateCharacterBarHeight - CreateCharacterBarGapAboveParent);
+            : Math.Max(0f, parentRect.Y + parentRect.Height - 218f - CreateCharacterBarHeight - CreateCharacterBarGapAboveParent));
 
         if (Math.Abs(rect.X - targetX) > PositionToleranceVu ||
             Math.Abs(rect.Y - targetY) > PositionToleranceVu)
