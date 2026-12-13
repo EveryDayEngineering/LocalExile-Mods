@@ -58,9 +58,13 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         string RawName,
         string RawDescription);
 
-    readonly Dictionary<string, (string? Name, string? Description)> _localizedCache = new(StringComparer.OrdinalIgnoreCase);
-    bool _localizedBuilt;
+    // Built and used on the game thread. LECE owns the tables and indexes BaseItemTypes by Id.
+    IDatTable? _baseTypes;
+    IDatTable? _currencyItems;
+    Dictionary<ulong, string> _descriptions = [];
     bool _isZh;
+    bool _currencyTabVisible;
+    bool _refreshLocalization;
 
     string L(string en, string zh) => _isZh ? zh : en;
 
@@ -70,6 +74,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     {
         if (_isZh)
         {
+            if (category.Equals("Stored", StringComparison.OrdinalIgnoreCase)) return "已存";
             for (int i = 0; i < Categories.Length; i++)
             {
                 if (string.Equals(Categories[i], category, StringComparison.OrdinalIgnoreCase))
@@ -80,7 +85,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     }
 
     IClientContext? _ctx;
-    bool _unloading;
+    volatile bool _unloading;
     bool _areaTransition;
     bool _dirty = true;
     bool _renderDirty = true;
@@ -165,8 +170,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _unloading = false;
         IGameServices game = context.Game;
 
-        EnsureLocalizedCache();
-        _btnUiTemplate = BuildButtonTemplate(L("Expanded", "扩展通货"), BtnW, BtnH);
+        RefreshLocalization();
 
         context.TrackDisposable(game.Input.Keybinds.Register(
             "expandedcurrencies.toggle",
@@ -226,6 +230,10 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _btnParentHandle = 0;
         ReplaceReg(ref _btnFileReg, null);
         _ctx = null;
+        _baseTypes = _currencyItems = null;
+        _descriptions = [];
+        _filteredScratch.Clear();
+        _isZh = _currencyTabVisible = _refreshLocalization = false;
     }
 
     static void ReplaceReg(ref IDisposable? slot, IDisposable? next)
@@ -255,7 +263,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     {
         _areaTransition = true;
         _showPanel = false;
-        _stashOpen = false;
+        _stashOpen = _currencyTabVisible = false;
         _searchFocused = false;
         _dirty = true;
     }
@@ -270,7 +278,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     void OnDisconnected(string? _)
     {
         _showPanel = false;
-        _stashOpen = false;
+        _stashOpen = _currencyTabVisible = false;
         ClosePanel();
         lock (_dataLock)
         {
@@ -305,7 +313,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
     void OnCatalogChunk(ExpandedCatalogChunk chunk)
     {
-        if (_unloading || chunk.TotalChunks <= 0) return;
+        if (_unloading || chunk.TotalChunks <= 0 || (uint)chunk.ChunkIndex >= (uint)chunk.TotalChunks) return;
 
         bool assembled = false;
         lock (_dataLock)
@@ -319,13 +327,14 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
             if (_pendingChunks.Count >= chunk.TotalChunks)
             {
-                var merged = new List<ExpandedSlotMeta>(chunk.TotalChunks * 30);
+                var merged = new List<ExpandedSlotMeta>();
                 var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < chunk.TotalChunks; i++)
                 {
                     if (!_pendingChunks.TryGetValue(i, out var part)) continue;
                     foreach (var s in part)
                     {
+                        if (s is null || string.IsNullOrWhiteSpace(s.Id)) continue;
                         merged.Add(s);
                         ids.Add(s.Id);
                     }
@@ -377,7 +386,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
     void OnToastNotice(ExpandedToastNotice toast)
     {
         if (_unloading || _ctx is null || string.IsNullOrWhiteSpace(toast.Message)) return;
-        ToastSeverity sev = toast.Severity.ToLowerInvariant() switch
+        ToastSeverity sev = toast.Severity?.ToLowerInvariant() switch
         {
             "warning" => ToastSeverity.Warning,
             "error" => ToastSeverity.Error,
@@ -412,7 +421,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         _sinceApply += dt;
         _sinceHeartbeat += dt;
-        bool needWork = _dirty || _renderDirty || _areaTransition || _settle > 0 || _uiFailed || _rectSettleTicks > 0;
+        bool needWork = _dirty || (_showPanel && _renderDirty) || _areaTransition || _settle > 0 || _uiFailed || _rectSettleTicks > 0;
         if (!needWork)
         {
             if (_sinceHeartbeat < 1.5) return;
@@ -435,6 +444,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         _uiFailed = false;
         _btnWindow = null;
         _btnFace = null;
+        ReplaceReg(ref _btnFileReg, null);
         _btnParentHandle = 0;
         _btnSetX = _btnSetY = float.NaN;
         ForgetPanelRefs();
@@ -574,7 +584,14 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
         bool currencyTab = stashPanelOpen && activeTab?.Type == StashTabType.Currency;
         _stashOpen = stashPanelOpen;
-        if (currencyTab) EnsureLocalizedCache();
+        // Retry unavailable tables on open or manual sync, never on every frame.
+        bool openingPanel = _showPanel && stashPanelOpen && _panelWindow is not { IsOpen: true };
+        if (openingPanel || _refreshLocalization || (currencyTab && !_currencyTabVisible))
+        {
+            _refreshLocalization = false;
+            RefreshLocalization();
+        }
+        _currencyTabVisible = currencyTab;
 
         int storedKinds;
         lock (_dataLock) storedKinds = _storedKinds;
@@ -1186,97 +1203,119 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
         return count.ToString(CultureInfo.InvariantCulture);
     }
 
-    static bool ContainsCjk(string text)
+    static bool UseChineseUi(string? language, IDatTable? items)
     {
-        for (int i = 0; i < text.Length; i++)
+        // Community patches can replace the English tables. Han characters alone also
+        // occur in Japanese and in custom items, so probe specific stock translations.
+        string locale = (language ?? "").Trim().Replace('_', '-').ToLowerInvariant();
+        if (locale == "zh" || locale.StartsWith("zh-", StringComparison.Ordinal)
+            || locale is "chinese" or "simplified chinese" or "traditional chinese"
+                or "chinesesimplified" or "chinesetraditional" or "simplifiedchinese" or "traditionalchinese"
+                or "chinese (simplified)" or "chinese (traditional)" or "中文" or "简体中文" or "繁體中文")
+            return true;
+        if (locale is not ("" or "english" or "en") && !locale.StartsWith("en-", StringComparison.Ordinal))
+            return false;
+
+        if (items is null) return false;
+
+        string? Probe(string id)
         {
-            char ch = text[i];
-            if (ch >= '\u4e00' && ch <= '\u9fff') return true;
+            try { return items.FindById("Metadata/Items/Currency/" + id)?.GetString("Name")?.Trim(); }
+            catch (Exception) { return null; }
         }
-        return false;
+
+        return Probe("CurrencyRerollRare")
+                is "混沌石" or "混沌宝珠" or "混沌寶珠"
+            || Probe("CurrencyIdentification")
+                is "知识卷轴" or "知識卷軸" or "智慧卷軸" or "智慧卷轴";
     }
 
-    void EnsureLocalizedCache()
+    void RefreshLocalization()
     {
-        if (_localizedBuilt || _ctx is null) return;
+        if (_unloading || _ctx is not { } ctx) return;
+        IDatTable? items = null;
+        IDatTable? currencies = null;
+        bool zh = false;
+        Dictionary<ulong, string> descriptions = [];
         try
         {
-            IDatTableService tables = _ctx.Game.DatTables;
-            if (!string.IsNullOrEmpty(tables.ActiveLanguage)
-                && (tables.ActiveLanguage.Contains("Chinese", StringComparison.OrdinalIgnoreCase)
-                    || tables.ActiveLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)))
+            var tables = ctx.Game.DatTables;
+            string? language = tables.ActiveLanguage;
+            zh = UseChineseUi(language, null);
+            items = tables.GetTable("BaseItemTypes", language);
+            if (items is not null)
             {
-                _isZh = true;
+                zh = UseChineseUi(string.IsNullOrWhiteSpace(language) ? items.Language : language, items);
+                currencies = tables.GetTable("CurrencyItems", language);
+                if (currencies is not null)
+                    descriptions = ReferenceEquals(currencies, _currencyItems)
+                        ? _descriptions : ReadDescriptions(currencies);
             }
-
-            IDatTable? baseTypes = tables.GetTable("BaseItemTypes");
-            if (baseTypes is null) return;
-            _localizedBuilt = true;
-
-            Dictionary<ulong, string> descByBaseRow = [];
-            IDatTable? currencyItems = tables.GetTable("CurrencyItems");
-            if (currencyItems is not null)
-            {
-                foreach (IDatRow row in currencyItems.Rows)
-                {
-                    if (row.GetForeignRow("BaseItemTypesKey") is ulong idx)
-                    {
-                        string desc = row.GetString("Description");
-                        if (!string.IsNullOrWhiteSpace(desc))
-                            descByBaseRow[idx] = desc;
-                    }
-                }
-            }
-
-            foreach (IDatRow row in baseTypes.Rows)
-            {
-                string id = row.GetString("Id");
-                if (string.IsNullOrWhiteSpace(id)) continue;
-                string name = row.GetString("Name");
-                descByBaseRow.TryGetValue((ulong)row.RowIndex, out string? desc);
-                if (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(desc))
-                {
-                    if (!_isZh && !string.IsNullOrWhiteSpace(name)
-                        && id.StartsWith("Metadata/Items/Currency/", StringComparison.OrdinalIgnoreCase)
-                        && ContainsCjk(name))
-                    {
-                        _isZh = true;
-                    }
-                    _localizedCache[id] = (
-                        string.IsNullOrWhiteSpace(name) ? null : name,
-                        string.IsNullOrWhiteSpace(desc) ? null : desc);
-                }
-            }
-
-            if (_isZh && _btnWindow is null)
-                _btnUiTemplate = BuildButtonTemplate("扩展通货", BtnW, BtnH);
-
-            _ctx.Logger.Info($"[expandedcurrencies] Loaded {_localizedCache.Count} localized item entries from client tables (lang={baseTypes.Language}, zh={_isZh}).");
         }
         catch (Exception ex)
         {
-            _localizedBuilt = true;
-            _ctx.Logger.Warn($"[expandedcurrencies] Failed to load localized client tables, falling back to server text: {ex.Message}");
+            // Keep names available even if CurrencyItems failed. Retry on the next open.
+            currencies = null;
+            descriptions = [];
+            ctx.Logger.Warn($"expandedcurrencies: client localization unavailable: {ex.Message}");
         }
+
+        if (_unloading || _ctx != ctx) return;
+        _baseTypes = items;
+        _currencyItems = currencies;
+        _descriptions = descriptions;
+        if (_isZh != zh && _panelWindow is not null)
+            ClosePanel(); // Static labels and control widths belong to the previous language.
+        _isZh = zh;
+        _btnUiTemplate = BuildButtonTemplate(L("Expanded", "扩展通货"), BtnW, BtnH);
+        _renderDirty = true;
+    }
+
+    static Dictionary<ulong, string> ReadDescriptions(IDatTable currencies)
+    {
+        Dictionary<ulong, string> descriptions = [];
+        foreach (var row in currencies.Rows)
+        {
+            try
+            {
+                if (row?.GetForeignRow("BaseItemTypesKey") is not ulong index) continue;
+                string? text = CleanText(row.GetString("Description"));
+                if (text is not null) descriptions[index] = text;
+            }
+            catch (Exception) { /* A bad row only loses its own translation. */ }
+        }
+        return descriptions;
+    }
+
+    static string? CleanText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        string text = value.ReplaceLineEndings(" ").Replace('\0', ' ').Trim();
+        return text.Length == 0 ? null : text;
     }
 
     DisplaySlot MakeDisplaySlot(ExpandedSlotMeta s, long count)
     {
-        if (_localizedCache.TryGetValue(s.Id, out var loc))
+        string rawName = string.IsNullOrWhiteSpace(s.Name) ? s.Id : s.Name;
+        string rawDesc = s.Desc ?? "";
+        string name = rawName, desc = rawDesc;
+        // A registered mod may override a stock base type with its own name and effect.
+        if (string.Equals(s.Mod, "vanilla", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(s.Mod, "saved", StringComparison.OrdinalIgnoreCase))
         {
-            return new DisplaySlot(
-                s.Id,
-                loc.Name ?? s.Name,
-                s.Cat,
-                s.Mod,
-                s.Icon,
-                loc.Description ?? s.Desc,
-                s.MaxStack,
-                count,
-                s.Name,
-                s.Desc);
+            try
+            {
+                if (_baseTypes?.FindById(s.Id) is { } row)
+                {
+                    if (_descriptions.TryGetValue((ulong)row.RowIndex, out string? localized))
+                        desc = localized;
+                    name = CleanText(row.GetString("Name")) ?? rawName;
+                }
+            }
+            catch (Exception) { /* Fall back to the synced fields for this item. */ }
         }
-        return new DisplaySlot(s.Id, s.Name, s.Cat, s.Mod, s.Icon, s.Desc, s.MaxStack, count, s.Name, s.Desc);
+        return new DisplaySlot(s.Id, name, s.Cat ?? "", s.Mod ?? "", s.Icon ?? "", desc,
+            s.MaxStack, count, rawName, rawDesc);
     }
 
     bool MatchesSearch(DisplaySlot s, string[] terms)
@@ -1512,7 +1551,6 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
 
     void RenderOrRebuildPanel(float screenWidth, UiRect stashRect)
     {
-        EnsureLocalizedCache();
         List<DisplaySlot> all;
         int storedKinds;
         long totalUnits;
@@ -1528,6 +1566,7 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             for (int i = 0; i < _extraSlots.Count; i++)
             {
                 var s = _extraSlots[i];
+                if (s is null || string.IsNullOrWhiteSpace(s.Id)) continue;
                 long c = _countsById.GetValueOrDefault(s.Id);
                 if (c > 0)
                     all.Add(MakeDisplaySlot(s, c));
@@ -1710,7 +1749,11 @@ public sealed class ExpandedCurrenciesClientMod : IClientMod
             depBtn.Clicked += () => SendAction(new ExpandedActionRequest("deposit"));
 
         if (w.Find<IButton>("refresh_button") is { } refBtn)
-            refBtn.Clicked += () => RequestSync(forceCatalog: true);
+            refBtn.Clicked += () =>
+            {
+                _refreshLocalization = _dirty = true;
+                RequestSync(forceCatalog: true);
+            };
 
         if (w.Find<IButton>("prev_button") is { } prevBtn)
             prevBtn.Clicked += () =>
