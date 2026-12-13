@@ -6,7 +6,7 @@
       "label": "Kill experience", "description": "How many times the experience every kill gives (/fast_xp)."
     },
     "speed": {
-      "type": "integer", "default": 50, "min": 0, "max": 300, "unit": "%", "applies": "nextArea",
+      "type": "integer", "default": 50, "min": 0, "max": 300, "unit": "%",
       "label": "Movement speed", "description": "Extra movement speed (/fast_speed)."
     },
     "language": {
