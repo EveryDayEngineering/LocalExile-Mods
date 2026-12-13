@@ -9,6 +9,10 @@ Forces newly rolled explicit modifiers on Magic and Rare items to select the hig
 - **Leagues:** All (`"leagues": "all"`)
 - **Hot Reload:** Supported (`/mod_reload toptieronly`, `/mod_disable toptieronly`)
 
+### Interactions with other mods
+
+Top Tier Only leaves Forbidden Crafting's Orb of Empowerment result untouched. When a drop, transfer or craft produces a modifier with a value outside its roll range, the entire modifier keeps its tier and values. Other modifiers are processed as usual. An explicit reroll such as a Divine Orb can still replace an empowered roll.
+
 ## Features
 
 - **Mod Base**

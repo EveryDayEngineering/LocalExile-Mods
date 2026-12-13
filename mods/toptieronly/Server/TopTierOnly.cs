@@ -42,7 +42,9 @@ public sealed class TopTierOnlyMod : IMod
             var settings = _settings;
             if (!settings.ModBase.Enabled) return;
             string? currency = Game.ItemsFor(ctx.Player).ByHash(ctx.CurrencyTypeHash)?.Id;
-            if (currency == CurrencyEffects.HinekorasLock) return;
+            // Empowerment scales an existing roll and stores the exact result, even if still in range.
+            if (currency == CurrencyEffects.HinekorasLock ||
+                currency == "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfEmpowerment") return;
             ctx.Result = ProcessItem(ctx.Player, settings, ctx.Before, ctx.Result, ctx.Random, currency);
         });
         GameEvents.GroundItemPreparing.Add(id, (player, item) =>
@@ -143,7 +145,8 @@ public sealed class TopTierOnlyMod : IMod
             var current = item.Mods[i];
             if (current.Section != ModSection.Explicit || fractured.Contains(i)
                 || catalog.Mods.ByHash(current.Hash) is not { Domain: 9 } craft
-                || previous.Item.Mods.Any(old => SameRoll(old, current))) continue;
+                || previous.Item.Mods.Any(old => SameRoll(old, current))
+                || OutsideRollRange(current, craft, null)) continue;
             var max = craft.MaxValues();
             if (!current.Values.SequenceEqual(max))
                 (mods ??= item.Mods.ToArray())[i] = current with { Values = max };
@@ -159,6 +162,18 @@ public sealed class TopTierOnlyMod : IMod
 
     static bool SameRoll(ItemMod a, ItemMod b) => ReferenceEquals(a, b)
         || (a.Section == b.Section && a.Hash == b.Hash && a.Values.SequenceEqual(b.Values));
+
+    // Another mod may deliberately scale or transfer a roll beyond its natural range.
+    // Preserve the whole modifier, including paired values, before selecting a new tier.
+    static bool OutsideRollRange(ItemMod current, ModCatalog.Mod row, UniqueCatalog.StatRoll? uniqueRanges)
+    {
+        for (int i = 0; i < current.Values.Count && i < row.Stats.Count; i++)
+        {
+            var (min, max) = uniqueRanges?.Invoke(row, current.Section, i) ?? row.RangeAt(i);
+            if (current.Values[i] < Math.Min(min, max) || current.Values[i] > Math.Max(min, max)) return true;
+        }
+        return false;
+    }
 
     static bool Excluded(SettingsModel settings, Item item, ItemCatalog.BaseType type) =>
         settings.Exclude.ExcludeMaps && (type.Class == "MiscMapItem" || CurrencyEffects.IsMap(item, type));
@@ -194,6 +209,7 @@ public sealed class TopTierOnlyMod : IMod
                 : currency == CurrencyEffects.DivineOrb;
             if (before is not null && before.Mods.Any(old => ReferenceEquals(old, current)
                 || (!reroll && SameRoll(old, current)))) continue;
+            if (OutsideRollRange(current, row, uniqueRanges)) continue;
 
             var tier = row;
             bool perfect;
