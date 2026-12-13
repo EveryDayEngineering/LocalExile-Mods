@@ -116,7 +116,7 @@ internal sealed class NativeBridgeProtocol
                 if (ClaimReply(client.ConnectionId, message.Sequence))
                     await SendAsync(player, SystemChannel, "ServerHandshake", new
                     {
-                        serverVersion = "LocalExile", bridgeVersion = "1.6.11", protocolVersion = ProtocolVersion,
+                        serverVersion = "LocalExile", bridgeVersion = "1.7.0", protocolVersion = ProtocolVersion,
                         hostRulesetId = HostRulesetId, preferredTransport = 1,
                         requiredMods = Array.Empty<string>(), serverCapabilities = new[] { ModChannel }
                     });

@@ -32,7 +32,7 @@
   <ItemGroup Condition="'$(_Sdk)' != ''">
     <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
     <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_Sdk)' == 'project'" Private="false" />
-    <PackageReference Include="LocalExile.Client.Sdk" Version="1.6.11" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.7.0" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
 
     <Compile Include="..\Mercenaries326Messages.cs" Link="Shared\Mercenaries326Messages.cs" />
     <None Include="..\settings.json" Link="settings.json" CopyToOutputDirectory="PreserveNewest" />
