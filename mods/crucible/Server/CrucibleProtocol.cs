@@ -17,6 +17,8 @@ public static class CrucibleProtocol
 
     /// <summary>S→C 0x7b UI kind 0x4a (<c>CrucibleCombiningWindow</c>).</summary>
     public const byte CrucibleCombiningUi = 0x4a;
+    /// <summary>S→C 0x7b UI kind 0x4b (<c>CrucibleAddWeaponTreeToItemWindow</c>: Antique Furnace / Scouring Furnace).</summary>
+    public const byte CrucibleFurnaceUi = 0x4b;
 
     /// <summary>ActiveSkills row 1815 (<c>crucible_channel</c>, ActionTypes 1163 <c>CrucibleChannel</c>) action id
     /// (<c>HASH16 0x5f29 &amp; 0x3fff = 0x1f29</c>, matching <c>SkillCatalog</c>'s 14-bit action/skill id space).</summary>
@@ -48,6 +50,11 @@ public static class CrucibleProtocol
     /// <summary>S→C 0x7b kind 0x4a (CrucibleCombiningWindow): arg1 = 0 normal, 1 uber (also takes unique and corrupted items).</summary>
     public static byte[] OpenCombiningUi(bool uber) =>
         InstanceWaypoints.OpenUi(CrucibleCombiningUi, uber ? 1u : 0u);
+
+    /// <summary>S→C 0x7b kind 0x4b (Antique/Scouring Furnace): mode 0 = add tree to uncorrupted Unique,
+    /// 1 = add tree to any Unique (corrupted ok), 2 = remove tree from non-Unique.</summary>
+    public static byte[] OpenFurnaceUi(byte mode) =>
+        InstanceWaypoints.OpenUi(CrucibleFurnaceUi, mode);
 
     // ---- C→S 0x0116: Orb of Scouring weapon passive node unallocation --------------------------------------------------
 
@@ -109,4 +116,23 @@ public static class CrucibleProtocol
         foreach (var m in list) w.U32(m.Column).U32(m.Row).U8((byte)m.Flags);
         return w.ToArray();
     }
+
+    // ---- C→S 0x029b / S→C 0x029c: Crucible Antique Furnace / Scouring Furnace ------------------------------------------
+
+    public const ushort FurnaceCraftRequestId = 0x029b;
+    public const int FurnaceCraftRequestLength = 10;
+    public const ushort FurnaceCraftResultId = 0x029c;
+
+    /// <summary>C→S 0x029b (0x1403d7d70 → 0x141f98f90, 10 bytes BE): apply Antique/Scouring Furnace to one item.</summary>
+    public sealed record FurnaceCraftRequest(uint InventoryId, uint ItemId);
+
+    public static FurnaceCraftRequest ReadFurnaceCraftRequest(ReadOnlySpan<byte> m)
+    {
+        var r = new LoginReader(m[2..]);
+        return new(r.U32(), r.U32());
+    }
+
+    /// <summary>S→C 0x029c (0x1421b77f0 → 0x141fa51e0, 10 bytes BE): Antique/Scouring Furnace completion ack.</summary>
+    public static byte[] FurnaceCraftResult(uint inventoryId, uint itemId) =>
+        new LoginWriter().U16(FurnaceCraftResultId).U32(inventoryId).U32(itemId).ToArray();
 }

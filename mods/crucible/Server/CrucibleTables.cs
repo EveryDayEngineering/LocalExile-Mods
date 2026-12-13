@@ -35,6 +35,7 @@ public sealed class CrucibleTables
 
     public const string DeviceType = "Metadata/Terrain/Leagues/Crucible/Objects/CrucibleDevice";
     public const string CombiningBenchType = "Metadata/Terrain/Leagues/Crucible/Objects/CrucibleCombiningBench";
+    public const string UniqueForgeType = "Metadata/Terrain/Leagues/Crucible/Objects/CrucibleUniqueForge";
     public const string SpawnerBaseType = "Metadata/Terrain/Leagues/Crucible/Objects/CrucibleEndgameMonstersSpawnerBase";
     public const string FissureType = "Metadata/MiscellaneousObjects/Crucible/Fissure";
     public const string MoltenPoolType = "Metadata/MiscellaneousObjects/Crucible/MoltenPool";
@@ -200,6 +201,11 @@ public sealed class CrucibleTables
             null,
             5,
             false));
+        objects.TryAdd(UniqueForgeType, new(
+            ["Positioned", "BaseEvents", "Animated", "InteractionAction", "Transitionable", "StateMachine", "MinimapIcon"],
+            new StateMachineData([0], 0, ["removetreeforge"]),
+            10,
+            true));
         Objects = objects;
     }
 
