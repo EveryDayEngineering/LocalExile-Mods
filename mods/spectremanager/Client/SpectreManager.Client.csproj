@@ -47,6 +47,7 @@
       <Private>false</Private>
     </Reference>
 
+    <None Include="..\client-assets\**" Link="client-assets\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The unified mod.json beside spectremanager.Client.dll for the LECE ClientModLoader. -->
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

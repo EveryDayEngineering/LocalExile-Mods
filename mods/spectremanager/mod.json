@@ -3,7 +3,7 @@
   "name": "Spectre Manager",
   "description": "Remembers every spectre you raise, corpse-item spectres included, and lets you summon corpses with /spectres or manage your spectres from a window (Alt+L, needs LECE).",
   "author": "PonyWarrior",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "compatibleClientVersions": [
     "0.7.4-beta"
   ],
@@ -31,6 +31,57 @@
       "minVersion": "0.1.1",
       "supportsGracefulFallback": true,
       "channelName": "spectremanager"
-    }
+    },
+    "payloadDir": "client-assets",
+    "spritePatches": [
+      {
+        "name": "Art/2DArt/UIImages/InGame/SpectreManagerMenuNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/SpectreManager/MenuEntry.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/SpectreManagerMenuNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/SpectreManager/MenuEntry.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/SpectreManagerMenuHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/SpectreManager/MenuEntry.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/SpectreManagerMenuHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/SpectreManager/MenuEntry.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/SpectreManagerMenuDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/SpectreManager/MenuEntry.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/SpectreManagerMenuDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/SpectreManager/MenuEntry.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      }
+    ]
   }
 }

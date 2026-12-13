@@ -39,7 +39,8 @@ corpse-item spectres) are added; with `account`, that character's own library is
 
 The server saves libraries under `data/mods/spectremanager/`, separated by account and league.
 The client reads stock models and textures through LECE and renders previews in memory for the current page.
-It uses the game's World icon for the menu entry. No client files are written.
+Install the client half with Waypoint and restart the game to load the custom menu icon. A manual copy may leave
+the icon blank. Alt+L still opens the window. The mod never writes to the game archives.
 
 Requires LocalExile 0.7.4-beta (LocalExile#1937). The optional client needs LECE 1.6.11 or newer and client 3.29.3d.
 

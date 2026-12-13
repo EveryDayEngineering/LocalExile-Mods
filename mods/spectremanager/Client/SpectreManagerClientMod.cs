@@ -130,7 +130,7 @@ public sealed class SpectreManagerClientMod : IClientMod
             allowWhenTextInputFocused: false,
             suppressGameInput: true));
         // LECE writes the row into hud.ui and routes its click (it closes the popup first, then calls us on the game thread).
-        const string art = "Art/2DArt/UIImages/InGame/HUDWorldPanel";
+        const string art = "Art/2DArt/UIImages/InGame/SpectreManagerMenu";
         _menuEntry = game.Screens.RegisterHudMenuEntry("menu", MenuCaption(), art + "Normal",
             () => OnGameThread(() => { if (IsOpen) Close(); else Open(); }), art + "Hover", art + "Down");
         context.TrackDisposable(_menuEntry);
