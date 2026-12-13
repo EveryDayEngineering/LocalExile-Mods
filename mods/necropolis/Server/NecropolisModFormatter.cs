@@ -125,7 +125,6 @@ internal static partial class NecropolisModFormatter
             for (int i = 0; i < rawValues.Length; i++)
                 formattedArgs[i] = rawValues[i];
 
-            bool isNegated = false;
             foreach (var (handler, statOneBased) in variant.Handlers)
             {
                 int idx = statOneBased - 1;
@@ -136,11 +135,8 @@ internal static partial class NecropolisModFormatter
                 {
                     case "negate":
                         formattedArgs[idx] = -formattedArgs[idx];
-                        isNegated = true;
                         break;
                     case "per_minute_to_per_second":
-                        formattedArgs[idx] /= 60.0;
-                        break;
                     case "per_minute_to_per_second_2dp_if_required":
                     case "per_minute_to_per_second_0dp":
                     case "per_minute_to_per_second_1dp":
@@ -171,7 +167,6 @@ internal static partial class NecropolisModFormatter
                 }
             }
 
-            _ = isNegated;
             string result = PlaceholderRegex().Replace(variant.Text, m =>
             {
                 int argIdx = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);

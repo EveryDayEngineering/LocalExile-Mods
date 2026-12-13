@@ -1,16 +1,17 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Text;
 using GameServer.Core;
+using GameServer.Core.Accounts;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
+using GameServer.Storage;
 using LocalExile.Client.ServerBridge.Lite;
 
 namespace Necropolis;
 
 /// <summary>
 /// Necropolis Morgue UI, Undertaker Arimor hideout/dialogue integration,
-/// native Reward Tray (<c>0xc0</c> + <c>0x87</c>), LECE 1.6.0 2D Morgue/Stash bridge, auto-loot, and chat commands.
+/// native Reward Tray (<c>0xc0</c> + <c>0x87</c>), LECE 1.6.0 2D Morgue/Stash bridge, auto-loot, and <c>/necro_morgue</c>.
 /// </summary>
 public sealed partial class NecropolisMorgueUI
 {
@@ -43,7 +44,7 @@ public sealed partial class NecropolisMorgueUI
             sendFullPacketAsync: (player, packet, log) => Program.Send(player, packet, log),
             clientModId: id,
             isClientClosed: p => p.Closed || p.LeavingArea,
-            getConnectionKey: p => NecropolisMorgueService.GetCharacterKey(p),
+            getConnectionKey: NecropolisMorgueService.GetConnectionKey,
             sendChatReplyAsync: (p, text) => Program.PlayerOf(p).Tell(text),
             onError: (ctx, ex) => mod.Log($"[bridge] {ctx}: {ex.Message}"));
 
@@ -51,8 +52,11 @@ public sealed partial class NecropolisMorgueUI
 
         mod.Lifetime.Own(_bridge);
         mod.Lifetime.Own(GameEvents.Packet(InstanceRulesets.ActionId).Add(id, (player, bytes) =>
-            _bridge.TryHandleRulesetActionAsync(player, bytes)));
-        mod.Lifetime.Own(GameEvents.Packet(InstanceTransfer.UseSkillOnObjectId).Add(id, OnUseObjectPacketAsync));
+        {
+            if (!_service.TryResolveOwner(player, out _))
+                return Task.FromResult(false);
+            return _bridge.TryHandleRulesetActionAsync(player, bytes);
+        }));
         mod.Lifetime.Own(GameEvents.ObjectUse.Add(id, OnObjectUseAsync));
 
         mod.Lifetime.Own(GameEvents.HideoutReady.Add(id, OnHideoutReadyAsync));
@@ -81,52 +85,48 @@ public sealed partial class NecropolisMorgueUI
         mod.Lifetime.Own(GameEvents.Packet(InstanceNpcs.TakeAllRewardsId).Add(id, OnTakeAllPacketAsync));
 
         mod.Lifetime.Own(GameEvents.Command(id, "necro_morgue",
-            "/necro_morgue — open Craft & Morgue 2D UI (or show 14x7 grid in chat)",
+            "/necro_morgue — open Craft & Morgue 2D UI",
             (p, _) => SendMorgueOverviewAsync(p)));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_locker",
-            "/necro_locker [open|collect|take <id|all>] — open Coffin Stash UI & manage Locker",
-            OnLockerCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_stash",
-            "/necro_stash [open|collect|take <id|all>] — alias for /necro_locker",
-            OnLockerCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_autoloot",
-            "/necro_autoloot [on|off] — toggle automatic Filled Coffin pickup into Locker on maps (default: on)",
-            OnAutoLootCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_collect",
-            "/necro_collect — move all Filled Coffins from inventory into your Necropolis Locker",
-            OnCollectCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_bury",
-            "/necro_bury <slotId 0..63> [lockerId] — bury a coffin from locker/inventory into a grave slot",
-            OnBuryCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_bury_auto",
-            "/necro_bury_auto [count] — auto-bury coffins into clustered central slots",
-            OnAutoBuryCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_unbury",
-            "/necro_unbury <slotId|all> — return buried coffin(s) back to your Necropolis Locker",
-            OnUnburyCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_preview",
-            "/necro_preview [archetype] — preview CraftSummary & Top-5 probable bases",
-            OnPreviewCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_craft",
-            "/necro_craft [archetype] — craft item from buried coffins into the Reward Tray",
-            OnCraftCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_claim",
-            "/necro_claim [all] — open Reward Tray window or claim all crafted items to inventory",
-            OnClaimCommandAsync));
-        mod.Lifetime.Own(GameEvents.Command(id, "necro_arimor",
-            "/necro_arimor — summon Undertaker Arimor near you and show Morgue status",
-            OnArimorCommandAsync));
     }
 
     // -------------------------------------------------------------------------
-    // Undertaker Arimor (NPCs 658..663)
+    // Undertaker Arimor (NPCs 658..663) & Hideout Ownership
     // -------------------------------------------------------------------------
 
     static bool IsArimor(SpawnedNpc npc) => npc.Npc.Row is >= 658 and <= 663;
 
+    static bool IsOwnHideout(Player player)
+    {
+        if (player.InstanceOwner is not { Length: > 0 } owner)
+            return true;
+
+        if (string.Equals(owner, player.Character.Name, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (player.Character.Account is { Length: > 0 } account)
+        {
+            if (string.Equals(owner, account, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (Saves.IsOpen)
+            {
+                var store = new SqliteAccountStore(Saves.Db);
+                if (store.FindCharacter(owner) is { } ownerChar &&
+                    string.Equals(store.GetAccount(ownerChar.AccountId)?.Name, account, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     async Task OnHideoutReadyAsync(Player player)
     {
         if (HideoutCatalog.ByArea(player.Layout.Hash) is null)
+            return;
+        if (!_service.TryResolveOwner(player, out _) || !IsOwnHideout(player))
             return;
 
         var world = Program.WorldOf(player);
@@ -209,30 +209,15 @@ public sealed partial class NecropolisMorgueUI
         }
     }
 
-    async Task OnArimorCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        if (global::Game.Npcs.Find(ArimorHideoutId) is not { Supported: true } arimor)
-        {
-            await player.Commands.Reply("Undertaker Arimor NPC data is unavailable.");
-            return;
-        }
-
-        var world = Program.WorldOf(player);
-        var pos = Program.PlayerOf(player).Position;
-        var (x, y) = world.FindOpenSpot(pos, minRadius: 3, maxRadius: 14)
-            ?? player.Layout.Near(pos);
-        await global::Game.SpawnNpc(player, arimor, x, y, 4.0f);
-        await player.Commands.Reply($"Summoned Undertaker Arimor at ({x}, {y}).");
-
-        await SendArimorStatusAsync(player);
-    }
-
     async Task<bool> OnNpcTalkAsync(Player player, uint npcId, SpawnedNpc npc)
     {
         if (!IsArimor(npc))
+        {
+            _activeTrayItems.TryRemove(player, out _);
+            return false;
+        }
+
+        if (!_service.TryResolveOwner(player, out _))
             return false;
 
         await _service.SyncNativeLockerInventoryAsync(player);
@@ -252,6 +237,9 @@ public sealed partial class NecropolisMorgueUI
         if (npc is null || !IsArimor(npc))
             return true;
 
+        if (!_service.TryResolveOwner(player, out _))
+            return true;
+
         bool isStash = talk.Category == "ViewNecropolisCorpses";
         await Program.WorldOf(player).NpcClose(isStash
             ? "0x0084 close Arimor dialogue for Open Coffin Stash"
@@ -266,7 +254,7 @@ public sealed partial class NecropolisMorgueUI
         if (isStash)
         {
             var coffins = _service.GetLockerCoffins(player);
-            await Program.PlayerOf(player).Tell($"[Open Coffin Stash] Locker has {coffins.Count} coffin(s). Use /necro_locker take <id|all> or connect LECE UI.");
+            await Program.PlayerOf(player).Tell($"[Open Coffin Stash] Locker has {coffins.Count} coffin(s). Connect LECE client UI to manage your Coffin Locker.");
         }
         else
         {
@@ -287,6 +275,9 @@ public sealed partial class NecropolisMorgueUI
             npc = player.Npcs.GetValueOrDefault(player.TalkingTo);
 
         if (npc is null || !IsArimor(npc))
+            return false;
+
+        if (!_service.TryResolveOwner(player, out _))
             return false;
 
         if (option.Category == "VisitNecropolis")
@@ -311,6 +302,9 @@ public sealed partial class NecropolisMorgueUI
 
     async Task SendArimorStatusAsync(Player player)
     {
+        if (!_service.TryResolveOwner(player, out _))
+            return;
+
         var mp = Program.PlayerOf(player);
         var locker = _service.GetLockerCoffins(player);
         var graves = _service.GetGraves(player);
@@ -326,7 +320,7 @@ public sealed partial class NecropolisMorgueUI
                 await mp.Tell($"  Preview: iLvl {summary.FinalItemLevel}, {summary.TargetCraftItemTypeName}, Top Base: {topBase}");
             }
         }
-        await mp.Tell("  Menu: Open Coffin Stash (/necro_locker) | Open Craft Menu (/necro_morgue) | /necro_autoloot on|off");
+        await mp.Tell("  Open Morgue & Coffin Locker: /necro_morgue or click the Necropolis Locker in your Hideout.");
     }
 
     // -------------------------------------------------------------------------
@@ -335,6 +329,9 @@ public sealed partial class NecropolisMorgueUI
 
     public async Task OpenRewardTrayAsync(Player player)
     {
+        if (!_service.TryResolveOwner(player, out _))
+            return;
+
         var mp = Program.PlayerOf(player);
         var tray = _service.GetRewardTray(player);
         if (tray.Count == 0)
@@ -364,16 +361,18 @@ public sealed partial class NecropolisMorgueUI
             InstanceNpcs.OpenQuestReward(RewardTrayInventoryId, 0),
             $"0x0087 open Necropolis Reward Tray ({tray.Count} items)");
 
-        await mp.Tell($"Opened Necropolis Reward Tray ({tray.Count} item(s)). Click items to claim, or use /necro_claim all.");
+        await mp.Tell($"Opened Necropolis Reward Tray ({tray.Count} item(s)). Click items to claim.");
     }
 
     async Task<bool> OnBuyPacketAsync(Player player, byte[] bytes)
     {
+        if (bytes.Length < 14 || !_service.TryResolveOwner(player, out _))
+            return false;
         if (!_activeTrayItems.TryGetValue(player, out var map) || map.Count == 0)
             return false;
 
         var buy = InstanceNpcs.ReadBuy(bytes);
-        if (!map.TryGetValue(buy.ItemId, out var entry))
+        if (buy.InventoryId != RewardTrayInventoryId || !map.TryGetValue(buy.ItemId, out var entry))
             return false;
 
         await HandleTrayItemClaimAsync(player, buy.ItemId, entry, map);
@@ -382,6 +381,8 @@ public sealed partial class NecropolisMorgueUI
 
     async Task<bool> OnCtrlBuyPacketAsync(Player player, byte[] bytes)
     {
+        if (bytes.Length < 10 || player.NpcRewardOffer is not null || !_service.TryResolveOwner(player, out _))
+            return false;
         if (!_activeTrayItems.TryGetValue(player, out var map) || map.Count == 0)
             return false;
 
@@ -395,6 +396,8 @@ public sealed partial class NecropolisMorgueUI
 
     async Task<bool> OnTakeAllPacketAsync(Player player, byte[] bytes)
     {
+        if (bytes.Length < InstanceNpcs.TakeAllRewardsLength || player.NpcRewardOffer is not null || !_service.TryResolveOwner(player, out _))
+            return false;
         if (!_activeTrayItems.TryGetValue(player, out var map) || map.Count == 0)
             return false;
 
@@ -442,223 +445,14 @@ public sealed partial class NecropolisMorgueUI
     }
 
     // -------------------------------------------------------------------------
-    // Chat Commands & 14x7 Grid Renderer
+    // /necro_morgue Overview (opens LECE 2D UI or prints chat summary)
     // -------------------------------------------------------------------------
-
-    async Task OnCollectCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        int moved = await _service.CollectCoffinsFromInventoryAsync(player);
-        int total = _service.GetLockerCoffins(player).Count;
-        await player.Commands.Reply($"Collected {moved} Filled Coffin(s) into Necropolis Locker (total: {total}).");
-    }
-
-    async Task OnLockerCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        string sub = args.Length >= 1 ? args[0].ToLowerInvariant() : "";
-        if ((sub == "" || sub == "open") && _bridge?.IsPluginReady(player) == true)
-        {
-            await OpenClientMorgueAsync(player, "stash");
-            return;
-        }
-
-        if (sub == "collect")
-        {
-            await OnCollectCommandAsync(player, args);
-            return;
-        }
-
-        if (sub == "take")
-        {
-            long? targetId = null;
-            if (args.Length >= 2 && !args[1].Equals("all", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!long.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed))
-                {
-                    await player.Commands.Reply("Usage: /necro_locker take <id|all>");
-                    return;
-                }
-                targetId = parsed;
-            }
-
-            var (moved, full) = await _service.WithdrawCoffinsToInventoryAsync(player, targetId);
-            await player.Commands.Reply($"Withdrew {moved} coffin(s) to inventory{(full ? " (inventory full)" : "")}.");
-            return;
-        }
-
-        if (sub == "open")
-        {
-            await player.Commands.Reply("Use /necro_locker or talk to Undertaker Arimor to open the Necropolis Coffin Stash.");
-            return;
-        }
-
-        var coffins = _service.GetLockerCoffins(player);
-        await player.Commands.Reply($"Necropolis Locker: {coffins.Count} coffin(s). Commands: /necro_locker open | collect | take <id|all>");
-        foreach (var c in coffins.Take(12))
-        {
-            await player.Commands.Reply($"  #{c.Id}: Lv.{c.Data.CorpseLevel} {c.Data.CorpseType} — {c.Data.CraftingModId}");
-        }
-        if (coffins.Count > 12)
-            await player.Commands.Reply($"  ... and {coffins.Count - 12} more.");
-    }
-
-    async Task OnAutoLootCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        if (args.Length == 0)
-        {
-            bool enabled = _service.GetAutoLootEnabled();
-            await player.Commands.Reply($"Necropolis coffin auto-loot on maps is {(enabled ? "ON" : "OFF")}. Usage: /necro_autoloot on|off");
-            return;
-        }
-
-        string arg = args[0].Trim().ToLowerInvariant();
-        if (arg == "on")
-        {
-            _service.SetAutoLootEnabled(true);
-            await PushMorgueStateAsync(player);
-            await player.Commands.Reply("Necropolis coffin auto-loot is now ON (Filled Coffins in radius go straight to Locker).");
-        }
-        else if (arg == "off")
-        {
-            _service.SetAutoLootEnabled(false);
-            await PushMorgueStateAsync(player);
-            await player.Commands.Reply("Necropolis coffin auto-loot is now OFF.");
-        }
-        else
-        {
-            await player.Commands.Reply("Usage: /necro_autoloot on|off");
-        }
-    }
-
-    async Task OnBuryCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        if (args.Length < 1 || !int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slotId))
-        {
-            await player.Commands.Reply("Usage: /necro_bury <slotId 0..63> [lockerId]");
-            return;
-        }
-
-        long? lockerId = null;
-        if (args.Length >= 2 && long.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedLocker))
-            lockerId = parsedLocker;
-
-        var (ok, msg) = await _service.BuryCoffinAsync(player, slotId, lockerId);
-        await player.Commands.Reply(msg);
-        if (ok)
-            await SendPreviewSummaryLineAsync(player, null);
-    }
-
-    async Task OnAutoBuryCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        int maxCount = 64;
-        if (args.Length >= 1 && int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
-            maxCount = Math.Clamp(parsed, 1, 64);
-
-        int buried = await _service.AutoBuryAsync(player, maxCount);
-        await player.Commands.Reply($"Auto-buried {buried} coffin(s) into central Morgue graves.");
-        await SendPreviewSummaryLineAsync(player, null);
-    }
-
-    async Task OnUnburyCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        if (args.Length < 1)
-        {
-            await player.Commands.Reply("Usage: /necro_unbury <slotId|all>");
-            return;
-        }
-
-        if (args[0].Equals("all", StringComparison.OrdinalIgnoreCase))
-        {
-            int count = await _service.ClearAllGravesAsync(player);
-            await player.Commands.Reply($"Cleared {count} coffin(s) from the Morgue back to your Necropolis Locker.");
-            return;
-        }
-
-        if (!int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slotId))
-        {
-            await player.Commands.Reply("Usage: /necro_unbury <slotId|all>");
-            return;
-        }
-
-        var (_, msg) = await _service.UnburyCoffinAsync(player, slotId);
-        await player.Commands.Reply(msg);
-    }
-
-    async Task OnPreviewCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        string? archetype = args.Length >= 1 && !string.IsNullOrWhiteSpace(args[0]) ? args[0] : null;
-        var (summary, topBases) = _service.ComputePreview(player, archetype);
-        if (summary is null)
-        {
-            await player.Commands.Reply("Morgue is empty. Bury coffins with /necro_bury <slotId> or /necro_bury_auto.");
-            return;
-        }
-
-        await SendDetailedPreviewAsync(player, summary, topBases);
-    }
-
-    async Task OnCraftCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        string? archetype = args.Length >= 1 && !string.IsNullOrWhiteSpace(args[0]) ? args[0] : null;
-        var outcome = _service.ExecuteMorgueCraft(player, archetype);
-        if (!outcome.Success || outcome.Result is null)
-        {
-            await player.Commands.Reply(outcome.Error ?? "Craft failed.");
-            return;
-        }
-
-        var itemsCatalog = global::Game.ItemsFor(player);
-        string itemsText = string.Join(", ", outcome.Result.Items.Select(it =>
-        {
-            string baseName = itemsCatalog.ByHash(it.TypeHash)?.Name ?? "Item";
-            return $"{it.Rarity} {baseName} (Q{it.Quality}%, Frac={it.FracturedCount}{(it.Split ? ", Split" : "")}{(it.Mirrored ? ", Mirrored" : "")})";
-        }));
-
-        await player.Commands.Reply(
-            $"Crafted {outcome.Result.Items.Count} item(s) from {outcome.Result.Summary.CorpseCount} buried coffins: {itemsText}");
-        await OpenRewardTrayAsync(player);
-    }
-
-    async Task OnClaimCommandAsync(Player player, string[] args)
-    {
-        if (player.Commands is null)
-            return;
-
-        if (args.Length >= 1 && args[0].Equals("all", StringComparison.OrdinalIgnoreCase))
-        {
-            var (claimed, remaining) = await _service.ClaimAllRewardsAsync(player);
-            await player.Commands.Reply($"Claimed {claimed} item(s) from Reward Tray ({remaining} remaining).");
-            return;
-        }
-
-        await OpenRewardTrayAsync(player);
-    }
 
     public async Task SendMorgueOverviewAsync(Player player)
     {
+        if (!_service.TryResolveOwner(player, out _))
+            return;
+
         if (_bridge?.IsPluginReady(player) == true)
         {
             await OpenClientMorgueAsync(player);
@@ -693,19 +487,7 @@ public sealed partial class NecropolisMorgueUI
         if (summary is not null)
             await SendDetailedPreviewAsync(player, summary, topBases);
         else
-            await mp.Tell("Tip: /necro_collect -> /necro_bury <0..63> (or /necro_bury_auto) -> /necro_craft");
-    }
-
-    async Task SendPreviewSummaryLineAsync(Player player, string? archetype)
-    {
-        var (summary, topBases) = _service.ComputePreview(player, archetype);
-        if (summary is null)
-            return;
-        var mp = Program.PlayerOf(player);
-        string topText = topBases.Count > 0
-            ? string.Join(", ", topBases.Take(3).Select(b => $"{b.BaseType.Name} {b.ProbabilityPct:0.#}%"))
-            : "none";
-        await mp.Tell($"Preview: {summary.CorpseCount} coffins | iLvl {summary.FinalItemLevel} | {summary.TargetCraftItemTypeName} | Top: [{topText}]");
+            await mp.Tell("LECE client UI is required for interactive 2D Morgue crafting. Enable LECE and use /necro_morgue or the Hideout widget.");
     }
 
     static async Task SendDetailedPreviewAsync(Player player, CraftSummary s, IReadOnlyList<BasePreviewEntry> topBases)

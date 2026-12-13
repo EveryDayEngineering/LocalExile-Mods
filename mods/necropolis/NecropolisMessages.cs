@@ -136,13 +136,15 @@ public sealed record MorguePreviewDto(
     int MinLinkedSockets = 0,
     int RollBaseHigherLevelCount = 0,
     List<string>? SpecialEffects = null,
-    string? GlobalTierCutHint = null);
+    string? GlobalTierCutHint = null,
+    int MaxPossibleBaseSockets = 6);
 
 public sealed record MorgueTagSimOddsDto(
     string Tag,
     double Chance1PlusPct,
     double Chance2PlusPct,
-    double Chance3PlusPct);
+    double Chance3PlusPct,
+    double BaselineChance1PlusPct = 0);
 
 public sealed record MorgueSimulationDto(
     int Iterations,

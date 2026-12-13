@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
-using GameServer.Core;
+using GameServer.Core.Accounts;
 using GameServer.Core.Protocol.Instance;
+using GameServer.Storage;
 using Microsoft.Data.Sqlite;
 
 namespace Necropolis;
@@ -23,142 +26,278 @@ public sealed record MorgueCraftOutcome(
     NecropolisCraftResult? Result,
     IReadOnlyList<RewardTrayEntry> TrayItems);
 
+public sealed record MorgueOwner(
+    string AccountKey,
+    string AccountLabel,
+    string League,
+    string DbPath);
+
 /// <summary>
-/// Persistent Morgue service backed by <c>world.db</c>:
+/// Persistent Morgue service backed by isolated per-(Account, League) SQLite databases under
+/// <c>data/mods/necropolis/</c>:
 /// <list type="bullet">
-/// <item><c>necropolis_coffin_locker</c> — unlimited persistent coffin storage synced with <c>NecropolisStorage1</c> (row 85).</item>
-/// <item><c>necropolis_morgue_slots</c> — 64-slot graveyard layout (<c>NecropolisGraveyardGraph</c>).</item>
+/// <item><c>necropolis_coffin_locker</c> — persistent coffin storage synced with <c>NecropolisStorage1</c> (row 85).</item>
+/// <item><c>necropolis_morgue_slots</c> — 64-slot (8x8) graveyard layout (<c>NecropolisGraveyardGraph</c>).</item>
 /// <item><c>necropolis_reward_tray</c> — persistent output buffer for crafted items (including Split / Mirrored / Copy).</item>
+/// <item><c>necropolis_auto_delete_filter</c> — per-account, per-league auto-delete filter rules.</item>
 /// </list>
 /// </summary>
 public sealed class NecropolisMorgueService
 {
+    public const int MaxBatchLockerIds = 2000;
+    public const int MaxFilterRules = 64;
+    public const int MaxFilterRuleLength = 80;
+
     static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = false,
     };
 
-    readonly Lock _dbLock = new();
+    readonly string _dataRoot;
     readonly Action<NecropolisSettings>? _saveToWaypoint;
+    readonly ConcurrentDictionary<string, Lock> _dbLocks = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, byte> _ensuredDbs = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<(string Account, string League), (bool Enabled, List<string> Rules, int MinItemLevel)> _autoDeleteCache = new();
     volatile NecropolisSettings _settings;
-    bool _schemaEnsured;
 
     public NecropolisMorgueService(
         NecropolisSettings? initialSettings = null,
-        Action<NecropolisSettings>? saveToWaypoint = null)
+        Action<NecropolisSettings>? saveToWaypoint = null,
+        string? dataRootOverride = null)
     {
         _settings = NecropolisSettings.Clamp(initialSettings ?? new NecropolisSettings());
         _saveToWaypoint = saveToWaypoint;
-        SyncSettingsToDb(_settings);
+        _dataRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(dataRootOverride)
+            ? Path.Combine("data", "mods", "necropolis")
+            : dataRootOverride);
     }
 
-    public NecropolisSettings GetSettings() => _settings;
+    public string DataRoot => _dataRoot;
 
-    static string WorldDbPath => GameData.DefaultPath;
+    internal static byte[] GetAccessibleInventoryRows(Player player) =>
+        global::Game.ExpandedInventoryGranted(player)
+            ? [PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory]
+            : [PlayerInventories.MainInventory];
 
-    SqliteConnection OpenConnection()
+    internal static byte? TryFindFitInventoryRow(PlayerInventories inv, bool expanded, Item item) =>
+        inv.Fits(PlayerInventories.MainInventory, item, global::Game.ShapeOf)
+            ? PlayerInventories.MainInventory
+            : (expanded && inv.Fits(PlayerInventories.ExpandedInventory, item, global::Game.ShapeOf)
+                ? PlayerInventories.ExpandedInventory
+                : null);
+
+    internal static async Task AddStackedToInventoryAsync(
+        PlayerInventories inv,
+        IPlayer modPlayer,
+        byte row,
+        Item item,
+        string logContext)
     {
+        var placed = inv.AddStacked(row, item, global::Game.ShapeOf);
+        var removed = placed.Changed.Select(i => i.Id).ToList();
+        var added = placed.Changed.Concat(placed.Added).ToList();
+        await modPlayer.Send(
+            InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), inv.NextRevision(row), removed, added),
+            logContext);
+    }
+
+    /// <summary>
+    /// Resolves and verifies the authenticated account + league owner of <paramref name="player"/>.
+    /// Rejects closed/leaving connections, bots (<c>!player.HasClient</c>), missing account identity,
+    /// or character records that do not match the session account in <see cref="Saves"/>.
+    /// </summary>
+    public bool TryResolveOwner(Player? player, out MorgueOwner owner)
+    {
+        owner = default!;
+        if (player is null || player.Closed || player.LeavingArea || !player.HasClient)
+            return false;
+
+        string? sessionAccount = player.Character.Account;
+        if (string.IsNullOrWhiteSpace(sessionAccount))
+            return false;
+
+        string accountKey;
+        string accountLabel;
+        string league;
+
+        if (Saves.IsOpen)
+        {
+            if (player.Character.Id is not { } charId || charId == Guid.Empty)
+                return false;
+
+            var store = new SqliteAccountStore(Saves.Db);
+            var charRecord = store.GetCharacter(charId);
+            if (charRecord is null || charRecord.HardcoreDeath is { PermanentlyDead: true })
+                return false;
+
+            var accountRecord = store.GetAccount(charRecord.AccountId);
+            if (accountRecord is null)
+                return false;
+
+            if (!string.Equals(accountRecord.Name, sessionAccount.Trim(), StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(player.Character.Name) &&
+                !string.Equals(charRecord.Name, player.Character.Name.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            accountKey = charRecord.AccountId.ToString("N");
+            accountLabel = accountRecord.Name;
+            league = !string.IsNullOrWhiteSpace(charRecord.League)
+                ? charRecord.League.Trim()
+                : (!string.IsNullOrWhiteSpace(player.Character.League) ? player.Character.League.Trim() : LeagueCatalog.Standard);
+        }
+        else
+        {
+            accountLabel = sessionAccount.Trim();
+            accountKey = accountLabel.ToLowerInvariant();
+            league = !string.IsNullOrWhiteSpace(player.Character.League)
+                ? player.Character.League.Trim()
+                : LeagueCatalog.Standard;
+        }
+
+        string dbPath = BuildOwnerDbPath(_dataRoot, accountKey, accountLabel, league);
+        owner = new MorgueOwner(accountKey, accountLabel, league, dbPath);
+        return true;
+    }
+
+    public static string GetConnectionKey(Player player)
+    {
+        if (player.Character.Id is { } guid && guid != Guid.Empty)
+            return guid.ToString("N");
+        string acct = player.Character.Account?.Trim() ?? "";
+        string league = player.Character.League?.Trim() ?? LeagueCatalog.Standard;
+        return $"{acct}:{league}:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(player)}";
+    }
+
+    internal static string BuildOwnerDbPath(string dataRoot, string accountKey, string accountLabel, string league)
+    {
+        string baseDir = Path.GetFullPath(dataRoot);
+        string baseDirWithSep = baseDir.EndsWith(Path.DirectorySeparatorChar)
+            ? baseDir
+            : baseDir + Path.DirectorySeparatorChar;
+
+        string accSegment = $"{SanitizePrefix(accountLabel, "account")}_{ShortHash(accountKey)}";
+        string leagueSegment = $"{SanitizePrefix(league, "standard")}_{ShortHash(league)}";
+        string fullPath = Path.GetFullPath(Path.Combine(baseDir, accSegment, $"{leagueSegment}.db"));
+
+        if (!fullPath.StartsWith(baseDirWithSep, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Resolved Morgue storage path escapes data/mods/necropolis.");
+
+        return fullPath;
+    }
+
+    static string SanitizePrefix(string raw, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return fallback;
+
+        Span<char> buf = stackalloc char[Math.Min(raw.Length, 32)];
+        int len = 0;
+        foreach (char ch in raw.Trim())
+        {
+            if (len >= buf.Length)
+                break;
+            buf[len++] = char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'
+                ? char.ToLowerInvariant(ch)
+                : '_';
+        }
+
+        string clean = len > 0 ? new string(buf[..len]).Trim('_', '-') : fallback;
+        if (string.IsNullOrEmpty(clean))
+            clean = fallback;
+
+        if (clean is "con" or "prn" or "aux" or "nul" ||
+            (clean.Length == 4 &&
+             (clean.StartsWith("com", StringComparison.Ordinal) || clean.StartsWith("lpt", StringComparison.Ordinal)) &&
+             char.IsAsciiDigit(clean[3])))
+        {
+            clean = "_" + clean;
+        }
+
+        return clean;
+    }
+
+    static string ShortHash(string canonical)
+    {
+        string normalized = canonical.Trim().ToLowerInvariant();
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return Convert.ToHexStringLower(digest)[..10];
+    }
+
+    Lock GetDbLock(MorgueOwner owner) =>
+        _dbLocks.GetOrAdd(owner.DbPath, static _ => new Lock());
+
+    SqliteConnection OpenConnectionLocked(MorgueOwner owner)
+    {
+        string? dir = Path.GetDirectoryName(owner.DbPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
         var conn = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = WorldDbPath,
+            DataSource = owner.DbPath,
             Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
         }.ToString());
         conn.Open();
-        EnsureSchemaLocked(conn);
-        return conn;
+        try
+        {
+            using var pragma = conn.CreateCommand();
+            pragma.CommandText = """
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=FULL;
+                PRAGMA busy_timeout=5000;
+                """;
+            pragma.ExecuteNonQuery();
+            EnsureSchemaLocked(conn, owner.DbPath);
+            return conn;
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
+        }
     }
 
-    void EnsureSchemaLocked(SqliteConnection conn)
+    void EnsureSchemaLocked(SqliteConnection conn, string dbPath)
     {
-        if (_schemaEnsured)
+        if (_ensuredDbs.ContainsKey(dbPath))
             return;
 
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS "necropolis_morgue_slots" (
-                "character_id" TEXT NOT NULL,
-                "slot_id" INTEGER NOT NULL CHECK ("slot_id" >= 0 AND "slot_id" < 64),
+                "slot_id" INTEGER PRIMARY KEY CHECK ("slot_id" >= 0 AND "slot_id" < 64),
                 "item_json" TEXT NOT NULL,
-                "updated_at" TEXT NOT NULL,
-                PRIMARY KEY ("character_id", "slot_id")
+                "updated_at" TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS "necropolis_reward_tray" (
                 "id" INTEGER PRIMARY KEY AUTOINCREMENT,
-                "character_id" TEXT NOT NULL,
                 "item_json" TEXT NOT NULL,
                 "created_at" TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS "idx_necropolis_reward_tray_char"
-                ON "necropolis_reward_tray" ("character_id");
             CREATE TABLE IF NOT EXISTS "necropolis_coffin_locker" (
                 "id" INTEGER PRIMARY KEY AUTOINCREMENT,
-                "account_id" TEXT NOT NULL,
-                "league" TEXT NOT NULL,
                 "coffin_json" TEXT NOT NULL,
                 "corpse_level" INTEGER NOT NULL,
                 "mod_id" TEXT NOT NULL,
                 "corpse_type" TEXT NOT NULL,
                 "created_at" TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS "idx_necropolis_coffin_locker_owner"
-                ON "necropolis_coffin_locker" ("account_id", "league");
-            CREATE TABLE IF NOT EXISTS "necropolis_settings" (
-                "key" TEXT PRIMARY KEY,
-                "value" REAL NOT NULL,
-                "description" TEXT
-            );
             CREATE TABLE IF NOT EXISTS "necropolis_auto_delete_filter" (
-                "account_id" TEXT NOT NULL,
-                "league" TEXT NOT NULL,
+                "id" INTEGER PRIMARY KEY CHECK ("id" = 1),
                 "enabled" INTEGER NOT NULL DEFAULT 0,
                 "rules_json" TEXT NOT NULL DEFAULT '[]',
                 "min_item_level" INTEGER NOT NULL DEFAULT 0,
-                "updated_at" TEXT NOT NULL,
-                PRIMARY KEY ("account_id", "league")
+                "updated_at" TEXT NOT NULL
             );
             """;
         cmd.ExecuteNonQuery();
-
-        using (var pragma = conn.CreateCommand())
-        {
-            pragma.CommandText = "PRAGMA table_info(\"necropolis_auto_delete_filter\");";
-            bool hasMinIlvl = false;
-            using (var r = pragma.ExecuteReader())
-            {
-                while (r.Read())
-                {
-                    if (string.Equals(r.GetString(1), "min_item_level", StringComparison.OrdinalIgnoreCase))
-                    {
-                        hasMinIlvl = true;
-                        break;
-                    }
-                }
-            }
-            if (!hasMinIlvl)
-            {
-                using var alter = conn.CreateCommand();
-                alter.CommandText = "ALTER TABLE \"necropolis_auto_delete_filter\" ADD COLUMN \"min_item_level\" INTEGER NOT NULL DEFAULT 0;";
-                alter.ExecuteNonQuery();
-            }
-        }
-        _schemaEnsured = true;
-    }
-
-    public static string GetCharacterKey(Player player)
-    {
-        if (player.Character.Id is { } guid && guid != Guid.Empty)
-            return guid.ToString("N");
-        return Program.PlayerOf(player).Character;
-    }
-
-    public static (string AccountId, string League) GetLockerOwner(Player player)
-    {
-        var mp = Program.PlayerOf(player);
-        string account = !string.IsNullOrWhiteSpace(mp.Account) ? mp.Account : mp.Character;
-        string league = !string.IsNullOrWhiteSpace(mp.LeagueId) ? mp.LeagueId : "Standard";
-        return (account, league);
+        _ensuredDbs[dbPath] = 0;
     }
 
     public static string SerializeItem(Item item) => JsonSerializer.Serialize(item, JsonOptions);
@@ -171,37 +310,8 @@ public sealed class NecropolisMorgueService
     }
 
     // -------------------------------------------------------------------------
-    // Settings (Single Source of Truth: Waypoint + Memory + necropolis_settings)
+    // Settings (Waypoint + Memory; never written to world.db)
     // -------------------------------------------------------------------------
-
-    const string AutoLootSettingKey = "auto_loot_radius_enabled";
-    const string ToastDurationSettingKey = "toast_duration_sec";
-
-    void SyncSettingsToDb(NecropolisSettings s)
-    {
-        lock (_dbLock)
-        {
-            using var conn = OpenConnection();
-            UpsertSettingLocked(conn, AutoLootSettingKey, s.auto_collect_coffins ? 1.0 : 0.0,
-                "Magnetic auto-loot Filled Coffins in radius on maps (0 = off, 1 = on)");
-            UpsertSettingLocked(conn, ToastDurationSettingKey, s.toast_duration_sec,
-                "Coffin auto-loot toast duration in seconds (0.0 - 10.0)");
-        }
-    }
-
-    static void UpsertSettingLocked(SqliteConnection conn, string key, double value, string description)
-    {
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO necropolis_settings (key, value, description)
-            VALUES ($k, $v, $d)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value;
-            """;
-        cmd.Parameters.AddWithValue("$k", key);
-        cmd.Parameters.AddWithValue("$v", value);
-        cmd.Parameters.AddWithValue("$d", description);
-        cmd.ExecuteNonQuery();
-    }
 
     public double GetAutoCollectRadius() => _settings.auto_collect_radius;
 
@@ -213,42 +323,49 @@ public sealed class NecropolisMorgueService
 
     public void SetToastDurationSec(float seconds)
     {
+        if (!float.IsFinite(seconds) || seconds < 0f || seconds > 10f)
+            return;
+
         var next = NecropolisSettings.Clamp(_settings with { toast_duration_sec = seconds });
         if (next == _settings)
             return;
         _settings = next;
-        lock (_dbLock)
-        {
-            using var conn = OpenConnection();
-            UpsertSettingLocked(conn, ToastDurationSettingKey, next.toast_duration_sec,
-                "Coffin auto-loot toast duration in seconds (0.0 - 10.0)");
-        }
         _saveToWaypoint?.Invoke(next);
     }
 
     public bool GetAutoLootEnabled() => _settings.auto_collect_coffins;
 
+    public void SetAutoLootEnabled(bool enabled)
+    {
+        var next = NecropolisSettings.Clamp(_settings with { auto_collect_coffins = enabled });
+        if (next == _settings)
+            return;
+        _settings = next;
+        _saveToWaypoint?.Invoke(next);
+    }
+
     public (bool Enabled, IReadOnlyList<string> Rules, int MinItemLevel) GetAutoDeleteFilter(Player player)
     {
-        var owner = GetLockerOwner(player);
-        if (_autoDeleteCache.TryGetValue(owner, out var cached))
+        if (!TryResolveOwner(player, out var owner))
+            return (false, [], 0);
+
+        var cacheKey = (owner.AccountKey, owner.League);
+        if (_autoDeleteCache.TryGetValue(cacheKey, out var cached))
             return (cached.Enabled, cached.Rules, cached.MinItemLevel);
 
         bool enabled = false;
         int minItemLevel = 0;
         List<string> rules = [];
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT enabled, rules_json, min_item_level
                 FROM necropolis_auto_delete_filter
-                WHERE account_id = $acc AND league = $league
+                WHERE id = 1
                 LIMIT 1
                 """;
-            cmd.Parameters.AddWithValue("$acc", owner.AccountId);
-            cmd.Parameters.AddWithValue("$league", owner.League);
             using var reader = cmd.ExecuteReader();
             if (reader.Read())
             {
@@ -263,42 +380,34 @@ public sealed class NecropolisMorgueService
             }
         }
 
-        var normalized = rules
-            .Select(NecropolisCoffinFilter.NormalizeRule)
-            .Where(r => !string.IsNullOrWhiteSpace(r))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        _autoDeleteCache[owner] = (enabled, normalized, minItemLevel);
+        var normalized = NormalizeFilterRules(rules);
+        _autoDeleteCache[cacheKey] = (enabled, normalized, minItemLevel);
         return (enabled, normalized, minItemLevel);
     }
 
     public void SetAutoDeleteFilter(Player player, bool enabled, IReadOnlyList<string>? rules, int minItemLevel = 0)
     {
-        var owner = GetLockerOwner(player);
+        if (!TryResolveOwner(player, out var owner))
+            return;
+
         int clampedMinIlvl = Math.Clamp(minItemLevel, 0, 100);
-        var normalized = (rules ?? [])
-            .Select(NecropolisCoffinFilter.NormalizeRule)
-            .Where(r => !string.IsNullOrWhiteSpace(r))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var normalized = NormalizeFilterRules(rules);
         string json = JsonSerializer.Serialize(normalized, JsonOptions);
         string now = DateTimeOffset.UtcNow.ToString("O");
 
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO necropolis_auto_delete_filter (account_id, league, enabled, rules_json, min_item_level, updated_at)
-                VALUES ($acc, $league, $en, $json, $minIlvl, $now)
-                ON CONFLICT(account_id, league) DO UPDATE SET
+                INSERT INTO necropolis_auto_delete_filter (id, enabled, rules_json, min_item_level, updated_at)
+                VALUES (1, $en, $json, $minIlvl, $now)
+                ON CONFLICT(id) DO UPDATE SET
                     enabled = excluded.enabled,
                     rules_json = excluded.rules_json,
                     min_item_level = excluded.min_item_level,
                     updated_at = excluded.updated_at
                 """;
-            cmd.Parameters.AddWithValue("$acc", owner.AccountId);
-            cmd.Parameters.AddWithValue("$league", owner.League);
             cmd.Parameters.AddWithValue("$en", enabled ? 1 : 0);
             cmd.Parameters.AddWithValue("$json", json);
             cmd.Parameters.AddWithValue("$minIlvl", clampedMinIlvl);
@@ -306,33 +415,55 @@ public sealed class NecropolisMorgueService
             cmd.ExecuteNonQuery();
         }
 
-        _autoDeleteCache[owner] = (enabled, normalized, clampedMinIlvl);
+        _autoDeleteCache[(owner.AccountKey, owner.League)] = (enabled, normalized, clampedMinIlvl);
     }
+
+    static List<string> NormalizeFilterRules(IReadOnlyList<string>? rules)
+    {
+        if (rules is null || rules.Count == 0)
+            return [];
+
+        return rules
+            .Where(r => !string.IsNullOrWhiteSpace(r) && r.Length <= MaxFilterRuleLength && !HasControlChars(r))
+            .Select(NecropolisCoffinFilter.NormalizeRule)
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaxFilterRules)
+            .ToList();
+    }
+
+    static bool HasControlChars(string value)
+    {
+        foreach (char c in value)
+        {
+            if (char.IsControl(c))
+                return true;
+        }
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Coffin Locker (necropolis_coffin_locker + NecropolisStorage1 row 85 sync)
+    // -------------------------------------------------------------------------
 
     public async Task<int> DeleteCoffinsBatchAsync(Player player, IReadOnlyList<long> lockerIds)
     {
-        if (lockerIds.Count == 0)
+        if (lockerIds.Count == 0 || !TryResolveOwner(player, out var owner))
             return 0;
 
-        var owner = GetLockerOwner(player);
-        var distinctIds = lockerIds.Where(id => id > 0).Distinct().ToList();
+        var distinctIds = lockerIds.Where(id => id > 0).Distinct().Take(MaxBatchLockerIds).ToList();
         if (distinctIds.Count == 0)
             return 0;
 
         int deleted = 0;
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var tx = conn.BeginTransaction();
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = """
-                DELETE FROM necropolis_coffin_locker
-                WHERE id = $id AND account_id = $acc AND league = $league
-                """;
+            cmd.CommandText = "DELETE FROM necropolis_coffin_locker WHERE id = $id";
             var pId = cmd.Parameters.Add("$id", SqliteType.Integer);
-            cmd.Parameters.AddWithValue("$acc", owner.AccountId);
-            cmd.Parameters.AddWithValue("$league", owner.League);
 
             foreach (long id in distinctIds)
             {
@@ -353,7 +484,8 @@ public sealed class NecropolisMorgueService
         IReadOnlyList<string> rules,
         Func<NecropolisCoffinData, string> formatModText)
     {
-        if (rules.Count == 0)
+        var normalizedRules = NormalizeFilterRules(rules);
+        if (normalizedRules.Count == 0 || !TryResolveOwner(player, out _))
             return 0;
 
         var coffins = GetLockerCoffins(player);
@@ -361,7 +493,7 @@ public sealed class NecropolisMorgueService
         foreach (var entry in coffins)
         {
             string modText = formatModText(entry.Data);
-            if (NecropolisCoffinFilter.MatchesAnyRule(entry.Data.CraftingModId, modText, rules))
+            if (NecropolisCoffinFilter.MatchesAnyRule(entry.Data.CraftingModId, modText, normalizedRules))
                 matchingIds.Add(entry.Id);
         }
 
@@ -371,41 +503,21 @@ public sealed class NecropolisMorgueService
         return await DeleteCoffinsBatchAsync(player, matchingIds);
     }
 
-    public void SetAutoLootEnabled(bool enabled)
-    {
-        var next = NecropolisSettings.Clamp(_settings with { auto_collect_coffins = enabled });
-        if (next == _settings)
-            return;
-        _settings = next;
-        lock (_dbLock)
-        {
-            using var conn = OpenConnection();
-            UpsertSettingLocked(conn, AutoLootSettingKey, enabled ? 1.0 : 0.0,
-                "Magnetic auto-loot Filled Coffins in radius on maps (0 = off, 1 = on)");
-        }
-        _saveToWaypoint?.Invoke(next);
-    }
-
-    // -------------------------------------------------------------------------
-    // Coffin Locker (necropolis_coffin_locker + NecropolisStorage1 row 85 sync)
-    // -------------------------------------------------------------------------
-
     public List<LockerCoffinEntry> GetLockerCoffins(Player player)
     {
-        var (account, league) = GetLockerOwner(player);
+        if (!TryResolveOwner(player, out var owner))
+            return [];
+
         var list = new List<LockerCoffinEntry>();
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT id, coffin_json, created_at
                 FROM necropolis_coffin_locker
-                WHERE account_id = $acc AND league = $league
                 ORDER BY id ASC
                 """;
-            cmd.Parameters.AddWithValue("$acc", account);
-            cmd.Parameters.AddWithValue("$league", league);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -422,22 +534,22 @@ public sealed class NecropolisMorgueService
 
     public long AddCoffinToLocker(Player player, Item coffin, NecropolisCoffinData data)
     {
-        var (account, league) = GetLockerOwner(player);
+        if (!TryResolveOwner(player, out var owner))
+            return 0;
+
         string json = SerializeItem(coffin);
         string now = DateTimeOffset.UtcNow.ToString("O");
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO necropolis_coffin_locker
-                    (account_id, league, coffin_json, corpse_level, mod_id, corpse_type, created_at)
+                    (coffin_json, corpse_level, mod_id, corpse_type, created_at)
                 VALUES
-                    ($acc, $league, $json, $lvl, $mod, $type, $now);
+                    ($json, $lvl, $mod, $type, $now);
                 SELECT last_insert_rowid();
                 """;
-            cmd.Parameters.AddWithValue("$acc", account);
-            cmd.Parameters.AddWithValue("$league", league);
             cmd.Parameters.AddWithValue("$json", json);
             cmd.Parameters.AddWithValue("$lvl", data.CorpseLevel);
             cmd.Parameters.AddWithValue("$mod", data.CraftingModId);
@@ -449,38 +561,33 @@ public sealed class NecropolisMorgueService
 
     public void AddCoffinsToLockerBatch(Player player, IReadOnlyList<(Item Coffin, NecropolisCoffinData Data)> items)
     {
-        if (items.Count == 0)
+        if (items.Count == 0 || !TryResolveOwner(player, out var owner))
             return;
+
         if (items.Count == 1)
         {
             AddCoffinToLocker(player, items[0].Coffin, items[0].Data);
             return;
         }
 
-        var (account, league) = GetLockerOwner(player);
         string now = DateTimeOffset.UtcNow.ToString("O");
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var tx = conn.BeginTransaction();
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO necropolis_coffin_locker
-                    (account_id, league, coffin_json, corpse_level, mod_id, corpse_type, created_at)
+                    (coffin_json, corpse_level, mod_id, corpse_type, created_at)
                 VALUES
-                    ($acc, $league, $json, $lvl, $mod, $type, $now)
+                    ($json, $lvl, $mod, $type, $now)
                 """;
-            var pAcc = cmd.Parameters.Add("$acc", SqliteType.Text);
-            var pLeague = cmd.Parameters.Add("$league", SqliteType.Text);
             var pJson = cmd.Parameters.Add("$json", SqliteType.Text);
             var pLvl = cmd.Parameters.Add("$lvl", SqliteType.Integer);
             var pMod = cmd.Parameters.Add("$mod", SqliteType.Text);
             var pType = cmd.Parameters.Add("$type", SqliteType.Text);
             var pNow = cmd.Parameters.Add("$now", SqliteType.Text);
-
-            pAcc.Value = account;
-            pLeague.Value = league;
             pNow.Value = now;
 
             foreach (var (coffin, data) in items)
@@ -496,33 +603,32 @@ public sealed class NecropolisMorgueService
         }
     }
 
-    LockerCoffinEntry? PopLockerCoffin(Player player, long? lockerId)
+    LockerCoffinEntry? PopLockerCoffin(MorgueOwner owner, long? lockerId)
     {
-        var (account, league) = GetLockerOwner(player);
-        lock (_dbLock)
+        if (lockerId is <= 0)
+            return null;
+
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var tx = conn.BeginTransaction();
             using var sel = conn.CreateCommand();
             sel.Transaction = tx;
-            sel.CommandText = lockerId is long targetId
+            sel.CommandText = lockerId is long
                 ? """
                   SELECT id, coffin_json, created_at
                   FROM necropolis_coffin_locker
-                  WHERE id = $id AND account_id = $acc AND league = $league
+                  WHERE id = $id
                   LIMIT 1
                   """
                 : """
                   SELECT id, coffin_json, created_at
                   FROM necropolis_coffin_locker
-                  WHERE account_id = $acc AND league = $league
                   ORDER BY id ASC
                   LIMIT 1
                   """;
             if (lockerId is long idVal)
                 sel.Parameters.AddWithValue("$id", idVal);
-            sel.Parameters.AddWithValue("$acc", account);
-            sel.Parameters.AddWithValue("$league", league);
 
             LockerCoffinEntry? entry = null;
             using (var reader = sel.ExecuteReader())
@@ -545,7 +651,8 @@ public sealed class NecropolisMorgueService
             del.Transaction = tx;
             del.CommandText = "DELETE FROM necropolis_coffin_locker WHERE id = $id";
             del.Parameters.AddWithValue("$id", entry.Id);
-            del.ExecuteNonQuery();
+            if (del.ExecuteNonQuery() == 0)
+                return null;
             tx.Commit();
             return entry;
         }
@@ -559,11 +666,12 @@ public sealed class NecropolisMorgueService
         Func<NecropolisCoffinData, bool>? shouldAutoDelete = null,
         List<NecropolisCoffinData>? deletedOut = null)
     {
+        if (!TryResolveOwner(player, out _))
+            return [];
+
         var inv = global::Game.ItemsOf(player);
         var modPlayer = Program.PlayerOf(player);
-        byte[] rows = global::Game.ExpandedInventoryGranted(player)
-            ? [PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory]
-            : [PlayerInventories.MainInventory];
+        byte[] rows = GetAccessibleInventoryRows(player);
 
         var collected = new List<NecropolisCoffinData>();
         foreach (byte row in rows)
@@ -615,34 +723,46 @@ public sealed class NecropolisMorgueService
 
     public async Task<(int Moved, bool InventoryFull)> WithdrawMultipleCoffinsToInventoryAsync(Player player, IReadOnlyList<long> lockerIds)
     {
-        if (lockerIds.Count == 0)
+        if (lockerIds.Count == 0 || !TryResolveOwner(player, out var owner))
             return (0, false);
 
         var inv = global::Game.ItemsOf(player);
         var modPlayer = Program.PlayerOf(player);
         bool expanded = global::Game.ExpandedInventoryGranted(player);
 
+        var distinctIds = lockerIds.Where(id => id > 0).Distinct().Take(MaxBatchLockerIds).ToList();
+        if (distinctIds.Count == 0)
+            return (0, false);
+
         var coffinsById = GetLockerCoffins(player).ToDictionary(c => c.Id);
-        var toDelete = new List<long>(lockerIds.Count);
+        var toDelete = new List<long>(distinctIds.Count);
         var addedByRow = new Dictionary<byte, (List<uint> Removed, List<InventoryItem> Added)>();
         bool full = false;
 
-        foreach (long id in lockerIds)
+        foreach (long id in distinctIds)
         {
-            if (id <= 0 || !coffinsById.TryGetValue(id, out var target))
+            if (!coffinsById.TryGetValue(id, out var target))
                 continue;
 
-            byte? destRow = inv.Fits(PlayerInventories.MainInventory, target.Item, global::Game.ShapeOf)
-                ? PlayerInventories.MainInventory
-                : (expanded && inv.Fits(PlayerInventories.ExpandedInventory, target.Item, global::Game.ShapeOf)
-                    ? PlayerInventories.ExpandedInventory
-                    : null);
-
+            byte? destRow = TryFindFitInventoryRow(inv, expanded, target.Item);
             if (destRow is not byte row)
             {
                 full = true;
                 break;
             }
+
+            // Delete from DB atomically first so concurrent withdraws cannot duplicate the coffin.
+            bool removedFromDb;
+            lock (GetDbLock(owner))
+            {
+                using var conn = OpenConnectionLocked(owner);
+                using var del = conn.CreateCommand();
+                del.CommandText = "DELETE FROM necropolis_coffin_locker WHERE id = $id";
+                del.Parameters.AddWithValue("$id", id);
+                removedFromDb = del.ExecuteNonQuery() > 0;
+            }
+            if (!removedFromDb)
+                continue;
 
             coffinsById.Remove(id);
             toDelete.Add(id);
@@ -663,22 +783,6 @@ public sealed class NecropolisMorgueService
 
         if (toDelete.Count > 0)
         {
-            lock (_dbLock)
-            {
-                using var conn = OpenConnection();
-                using var tx = conn.BeginTransaction();
-                using var del = conn.CreateCommand();
-                del.Transaction = tx;
-                del.CommandText = "DELETE FROM necropolis_coffin_locker WHERE id = $id";
-                var pId = del.Parameters.Add("$id", SqliteType.Integer);
-                foreach (long id in toDelete)
-                {
-                    pId.Value = id;
-                    del.ExecuteNonQuery();
-                }
-                tx.Commit();
-            }
-
             foreach (var (row, (removed, added)) in addedByRow)
             {
                 await modPlayer.Send(
@@ -694,6 +798,9 @@ public sealed class NecropolisMorgueService
 
     public async Task<(int Moved, bool InventoryFull)> WithdrawCoffinsToInventoryAsync(Player player, long? lockerId)
     {
+        if (lockerId is <= 0 || !TryResolveOwner(player, out var owner))
+            return (0, false);
+
         var inv = global::Game.ItemsOf(player);
         var modPlayer = Program.PlayerOf(player);
         bool expanded = global::Game.ExpandedInventoryGranted(player);
@@ -709,28 +816,18 @@ public sealed class NecropolisMorgueService
             if (target is null)
                 break;
 
-            byte? destRow = inv.Fits(PlayerInventories.MainInventory, target.Item, global::Game.ShapeOf)
-                ? PlayerInventories.MainInventory
-                : (expanded && inv.Fits(PlayerInventories.ExpandedInventory, target.Item, global::Game.ShapeOf)
-                    ? PlayerInventories.ExpandedInventory
-                    : null);
-
+            byte? destRow = TryFindFitInventoryRow(inv, expanded, target.Item);
             if (destRow is not byte row)
             {
                 full = true;
                 break;
             }
 
-            var popped = PopLockerCoffin(player, target.Id);
+            var popped = PopLockerCoffin(owner, target.Id);
             if (popped is null)
                 break;
 
-            var placed = inv.AddStacked(row, popped.Item, global::Game.ShapeOf);
-            var removed = placed.Changed.Select(i => i.Id).ToList();
-            var added = placed.Changed.Concat(placed.Added).ToList();
-            await modPlayer.Send(
-                InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), inv.NextRevision(row), removed, added),
-                $"0x00bf withdraw coffin {popped.Id} from Necropolis Locker");
+            await AddStackedToInventoryAsync(inv, modPlayer, row, popped.Item, $"0x00bf withdraw coffin {popped.Id} from Necropolis Locker");
             moved++;
 
             if (lockerId is not null)
@@ -749,6 +846,9 @@ public sealed class NecropolisMorgueService
     /// </summary>
     public async Task SyncNativeLockerInventoryAsync(Player player)
     {
+        if (!TryResolveOwner(player, out _))
+            return;
+
         var inv = global::Game.ItemsOf(player);
         var modPlayer = Program.PlayerOf(player);
         const byte lockerRow = LeagueLockers.NecropolisRow;
@@ -776,25 +876,26 @@ public sealed class NecropolisMorgueService
     }
 
     // -------------------------------------------------------------------------
-    // 64-Graveyard Layout (necropolis_morgue_slots)
+    // 64-Graveyard Layout (necropolis_morgue_slots, isolated per Account + League)
     // -------------------------------------------------------------------------
 
     public Dictionary<int, (NecropolisCoffinData Data, Item Item)> GetGraves(Player player)
     {
-        string charKey = GetCharacterKey(player);
+        if (!TryResolveOwner(player, out var owner))
+            return new Dictionary<int, (NecropolisCoffinData, Item)>();
+
         var result = new Dictionary<int, (NecropolisCoffinData, Item)>();
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT slot_id, item_json FROM necropolis_morgue_slots WHERE character_id = $cid ORDER BY slot_id ASC";
-            cmd.Parameters.AddWithValue("$cid", charKey);
+            cmd.CommandText = "SELECT slot_id, item_json FROM necropolis_morgue_slots ORDER BY slot_id ASC";
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
                 int slotId = reader.GetInt32(0);
                 string json = reader.GetString(1);
-                if (NecropolisGraveyardGraph.GetNode(slotId) is null)
+                if ((uint)slotId >= NecropolisGraveyardGraph.GraveCount)
                     continue;
                 var item = DeserializeItem(json);
                 if (item is not null && NecropolisCoffin.TryRead(item, out var data) && data is not null)
@@ -804,22 +905,24 @@ public sealed class NecropolisMorgueService
         return result;
     }
 
-    void SaveGraveSlot(string charKey, int slotId, Item item)
+    void SaveGraveSlot(MorgueOwner owner, int slotId, Item item)
     {
+        if (slotId is < 0 or >= NecropolisGraveyardGraph.GraveCount)
+            throw new ArgumentOutOfRangeException(nameof(slotId));
+
         string json = SerializeItem(item);
         string now = DateTimeOffset.UtcNow.ToString("O");
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO necropolis_morgue_slots (character_id, slot_id, item_json, updated_at)
-                VALUES ($cid, $slot, $json, $now)
-                ON CONFLICT(character_id, slot_id) DO UPDATE SET
+                INSERT INTO necropolis_morgue_slots (slot_id, item_json, updated_at)
+                VALUES ($slot, $json, $now)
+                ON CONFLICT(slot_id) DO UPDATE SET
                     item_json = excluded.item_json,
                     updated_at = excluded.updated_at
                 """;
-            cmd.Parameters.AddWithValue("$cid", charKey);
             cmd.Parameters.AddWithValue("$slot", slotId);
             cmd.Parameters.AddWithValue("$json", json);
             cmd.Parameters.AddWithValue("$now", now);
@@ -827,16 +930,18 @@ public sealed class NecropolisMorgueService
         }
     }
 
-    Item? DeleteGraveSlot(string charKey, int slotId)
+    Item? DeleteGraveSlot(MorgueOwner owner, int slotId)
     {
-        lock (_dbLock)
+        if (slotId is < 0 or >= NecropolisGraveyardGraph.GraveCount)
+            return null;
+
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var tx = conn.BeginTransaction();
             using var sel = conn.CreateCommand();
             sel.Transaction = tx;
-            sel.CommandText = "SELECT item_json FROM necropolis_morgue_slots WHERE character_id = $cid AND slot_id = $slot";
-            sel.Parameters.AddWithValue("$cid", charKey);
+            sel.CommandText = "SELECT item_json FROM necropolis_morgue_slots WHERE slot_id = $slot";
             sel.Parameters.AddWithValue("$slot", slotId);
             string? json = sel.ExecuteScalar() as string;
             if (json is null)
@@ -844,10 +949,10 @@ public sealed class NecropolisMorgueService
 
             using var del = conn.CreateCommand();
             del.Transaction = tx;
-            del.CommandText = "DELETE FROM necropolis_morgue_slots WHERE character_id = $cid AND slot_id = $slot";
-            del.Parameters.AddWithValue("$cid", charKey);
+            del.CommandText = "DELETE FROM necropolis_morgue_slots WHERE slot_id = $slot";
             del.Parameters.AddWithValue("$slot", slotId);
-            del.ExecuteNonQuery();
+            if (del.ExecuteNonQuery() == 0)
+                return null;
             tx.Commit();
             return DeserializeItem(json);
         }
@@ -855,20 +960,25 @@ public sealed class NecropolisMorgueService
 
     public async Task<(bool Ok, string Message)> BuryCoffinAsync(Player player, int slotId, long? lockerId = null)
     {
-        if (NecropolisGraveyardGraph.GetNode(slotId) is not { } node)
+        if (!TryResolveOwner(player, out var owner))
+            return (false, "Unable to verify account ownership for Morgue.");
+
+        if ((uint)slotId >= NecropolisGraveyardGraph.GraveCount)
             return (false, $"Invalid grave slot {slotId}. Valid slots are 0..{NecropolisGraveyardGraph.GraveCount - 1}.");
+        var node = NecropolisGraveyardGraph.GetNode(slotId);
+
+        if (lockerId is <= 0)
+            return (false, $"Invalid coffin id {lockerId}.");
 
         var graves = GetGraves(player);
         if (graves.ContainsKey(slotId))
             return (false, $"Grave slot #{slotId} ({node.X},{node.Y}) is already occupied.");
 
-        string charKey = GetCharacterKey(player);
-
         // 1. Try locker first (explicit lockerId or first available).
-        var fromLocker = PopLockerCoffin(player, lockerId);
+        var fromLocker = PopLockerCoffin(owner, lockerId);
         if (fromLocker is not null)
         {
-            SaveGraveSlot(charKey, slotId, fromLocker.Item);
+            SaveGraveSlot(owner, slotId, fromLocker.Item);
             await SyncNativeLockerInventoryAsync(player);
             return (true, $"Buried Lv.{fromLocker.Data.CorpseLevel} {fromLocker.Data.CorpseType} ({fromLocker.Data.CraftingModId}) in slot #{slotId} ({node.X},{node.Y}).");
         }
@@ -879,9 +989,7 @@ public sealed class NecropolisMorgueService
         // 2. Fallback: take the first Filled Coffin from MainInventory / ExpandedInventory.
         var inv = global::Game.ItemsOf(player);
         var modPlayer = Program.PlayerOf(player);
-        byte[] rows = global::Game.ExpandedInventoryGranted(player)
-            ? [PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory]
-            : [PlayerInventories.MainInventory];
+        byte[] rows = GetAccessibleInventoryRows(player);
 
         foreach (byte row in rows)
         {
@@ -891,7 +999,7 @@ public sealed class NecropolisMorgueService
                 {
                     if (inv.Remove(row, entry.Id) is not null)
                     {
-                        SaveGraveSlot(charKey, slotId, entry.Item);
+                        SaveGraveSlot(owner, slotId, entry.Item);
                         await modPlayer.Send(
                             InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), inv.NextRevision(row), [entry.Id], []),
                             $"0x00bf bury coffin in grave #{slotId}");
@@ -906,6 +1014,10 @@ public sealed class NecropolisMorgueService
 
     public async Task<int> AutoBuryAsync(Player player, int maxCount = 64)
     {
+        if (!TryResolveOwner(player, out _))
+            return 0;
+
+        int boundedCount = Math.Clamp(maxCount, 1, NecropolisGraveyardGraph.GraveCount);
         await CollectCoffinsFromInventoryAsync(player);
         var graves = GetGraves(player);
         var emptyNodes = NecropolisGraveyardGraph.Nodes
@@ -917,7 +1029,7 @@ public sealed class NecropolisMorgueService
         int buried = 0;
         foreach (var node in emptyNodes)
         {
-            if (buried >= maxCount)
+            if (buried >= boundedCount)
                 break;
             var (ok, _) = await BuryCoffinAsync(player, node.SlotId, null);
             if (!ok)
@@ -929,11 +1041,13 @@ public sealed class NecropolisMorgueService
 
     public async Task<(bool Ok, string Message)> UnburyCoffinAsync(Player player, int slotId)
     {
-        if (NecropolisGraveyardGraph.GetNode(slotId) is null)
+        if (!TryResolveOwner(player, out var owner))
+            return (false, "Unable to verify account ownership for Morgue.");
+
+        if ((uint)slotId >= NecropolisGraveyardGraph.GraveCount)
             return (false, $"Invalid grave slot {slotId}.");
 
-        string charKey = GetCharacterKey(player);
-        var item = DeleteGraveSlot(charKey, slotId);
+        var item = DeleteGraveSlot(owner, slotId);
         if (item is null)
             return (false, $"Grave slot #{slotId} is empty.");
 
@@ -949,25 +1063,25 @@ public sealed class NecropolisMorgueService
 
     public async Task<int> ClearAllGravesAsync(Player player)
     {
+        if (!TryResolveOwner(player, out var owner))
+            return 0;
+
         var graves = GetGraves(player);
         if (graves.Count == 0)
             return 0;
 
-        string charKey = GetCharacterKey(player);
-        var (account, league) = GetLockerOwner(player);
         string now = DateTimeOffset.UtcNow.ToString("O");
         int returned = 0;
 
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var tx = conn.BeginTransaction();
 
             using (var delCmd = conn.CreateCommand())
             {
                 delCmd.Transaction = tx;
-                delCmd.CommandText = "DELETE FROM necropolis_morgue_slots WHERE character_id = $cid";
-                delCmd.Parameters.AddWithValue("$cid", charKey);
+                delCmd.CommandText = "DELETE FROM necropolis_morgue_slots";
                 delCmd.ExecuteNonQuery();
             }
 
@@ -976,20 +1090,15 @@ public sealed class NecropolisMorgueService
                 insCmd.Transaction = tx;
                 insCmd.CommandText = """
                     INSERT INTO necropolis_coffin_locker
-                        (account_id, league, coffin_json, corpse_level, mod_id, corpse_type, created_at)
+                        (coffin_json, corpse_level, mod_id, corpse_type, created_at)
                     VALUES
-                        ($acc, $league, $json, $lvl, $mod, $type, $now)
+                        ($json, $lvl, $mod, $type, $now)
                     """;
-                var pAcc = insCmd.Parameters.Add("$acc", SqliteType.Text);
-                var pLeague = insCmd.Parameters.Add("$league", SqliteType.Text);
                 var pJson = insCmd.Parameters.Add("$json", SqliteType.Text);
                 var pLvl = insCmd.Parameters.Add("$lvl", SqliteType.Integer);
                 var pMod = insCmd.Parameters.Add("$mod", SqliteType.Text);
                 var pType = insCmd.Parameters.Add("$type", SqliteType.Text);
                 var pNow = insCmd.Parameters.Add("$now", SqliteType.Text);
-
-                pAcc.Value = account;
-                pLeague.Value = league;
                 pNow.Value = now;
 
                 foreach (var (_, (data, item)) in graves.OrderBy(kv => kv.Key))
@@ -1016,6 +1125,9 @@ public sealed class NecropolisMorgueService
         Player player,
         string? overrideArchetype = null)
     {
+        if (!TryResolveOwner(player, out _))
+            return (null, []);
+
         var graves = GetGraves(player);
         if (graves.Count == 0)
             return (null, []);
@@ -1030,19 +1142,20 @@ public sealed class NecropolisMorgueService
     }
 
     // -------------------------------------------------------------------------
-    // Craft Execution & Reward Tray (necropolis_reward_tray)
+    // Craft Execution & Reward Tray (necropolis_reward_tray, isolated per Account + League)
     // -------------------------------------------------------------------------
 
     public List<RewardTrayEntry> GetRewardTray(Player player)
     {
-        string charKey = GetCharacterKey(player);
+        if (!TryResolveOwner(player, out var owner))
+            return [];
+
         var list = new List<RewardTrayEntry>();
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT id, item_json, created_at FROM necropolis_reward_tray WHERE character_id = $cid ORDER BY id ASC";
-            cmd.Parameters.AddWithValue("$cid", charKey);
+            cmd.CommandText = "SELECT id, item_json, created_at FROM necropolis_reward_tray ORDER BY id ASC";
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -1059,12 +1172,18 @@ public sealed class NecropolisMorgueService
 
     public MorgueCraftOutcome ExecuteMorgueCraft(Player player, string? overrideArchetype = null)
     {
+        if (!TryResolveOwner(player, out var owner))
+            return new MorgueCraftOutcome(false, "Unable to verify account ownership for Morgue.", null, []);
+
+        if (player.PlayerLife <= 0)
+            return new MorgueCraftOutcome(false, "Cannot execute craft while dead.", null, []);
+
         var existingTray = GetRewardTray(player);
         if (existingTray.Count > 0)
         {
             return new MorgueCraftOutcome(
                 false,
-                $"Reward Tray has {existingTray.Count} unclaimed item(s). Claim them first (/necro_claim) before crafting again.",
+                $"Reward Tray has {existingTray.Count} unclaimed item(s). Claim them first before crafting again.",
                 null,
                 existingTray);
         }
@@ -1085,21 +1204,19 @@ public sealed class NecropolisMorgueService
             dataMap, catalog, itemsCatalog, itemRolls, uniqueCatalog, Random.Shared,
             overrideArchetype, _settings.adjacency_effect_multiplier);
 
-        string charKey = GetCharacterKey(player);
         string now = DateTimeOffset.UtcNow.ToString("O");
         var inserted = new List<RewardTrayEntry>(craftResult.Items.Count);
 
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var tx = conn.BeginTransaction();
 
             if (craftResult.PreservedSlotIds.Count == 0)
             {
                 using var clearCmd = conn.CreateCommand();
                 clearCmd.Transaction = tx;
-                clearCmd.CommandText = "DELETE FROM necropolis_morgue_slots WHERE character_id = $cid";
-                clearCmd.Parameters.AddWithValue("$cid", charKey);
+                clearCmd.CommandText = "DELETE FROM necropolis_morgue_slots";
                 clearCmd.ExecuteNonQuery();
             }
             else
@@ -1110,8 +1227,7 @@ public sealed class NecropolisMorgueService
                         continue;
                     using var delSlot = conn.CreateCommand();
                     delSlot.Transaction = tx;
-                    delSlot.CommandText = "DELETE FROM necropolis_morgue_slots WHERE character_id = $cid AND slot_id = $slot";
-                    delSlot.Parameters.AddWithValue("$cid", charKey);
+                    delSlot.CommandText = "DELETE FROM necropolis_morgue_slots WHERE slot_id = $slot";
                     delSlot.Parameters.AddWithValue("$slot", slotId);
                     delSlot.ExecuteNonQuery();
                 }
@@ -1123,11 +1239,10 @@ public sealed class NecropolisMorgueService
                 using var ins = conn.CreateCommand();
                 ins.Transaction = tx;
                 ins.CommandText = """
-                    INSERT INTO necropolis_reward_tray (character_id, item_json, created_at)
-                    VALUES ($cid, $json, $now);
+                    INSERT INTO necropolis_reward_tray (item_json, created_at)
+                    VALUES ($json, $now);
                     SELECT last_insert_rowid();
                     """;
-                ins.Parameters.AddWithValue("$cid", charKey);
                 ins.Parameters.AddWithValue("$json", json);
                 ins.Parameters.AddWithValue("$now", now);
                 long trayId = Convert.ToInt64(ins.ExecuteScalar());
@@ -1142,7 +1257,12 @@ public sealed class NecropolisMorgueService
 
     public async Task<(bool Claimed, string? Error)> ClaimRewardItemAsync(Player player, long trayId)
     {
-        string charKey = GetCharacterKey(player);
+        if (trayId <= 0)
+            return (false, "Invalid reward item id.");
+
+        if (!TryResolveOwner(player, out var owner))
+            return (false, "Unable to verify account ownership for Morgue.");
+
         RewardTrayEntry? target = GetRewardTray(player).FirstOrDefault(e => e.Id == trayId);
         if (target is null)
             return (false, "That item is no longer in your Reward Tray.");
@@ -1151,38 +1271,29 @@ public sealed class NecropolisMorgueService
         var modPlayer = Program.PlayerOf(player);
         bool expanded = global::Game.ExpandedInventoryGranted(player);
 
-        byte? destRow = inv.Fits(PlayerInventories.MainInventory, target.Item, global::Game.ShapeOf)
-            ? PlayerInventories.MainInventory
-            : (expanded && inv.Fits(PlayerInventories.ExpandedInventory, target.Item, global::Game.ShapeOf)
-                ? PlayerInventories.ExpandedInventory
-                : null);
-
+        byte? destRow = TryFindFitInventoryRow(inv, expanded, target.Item);
         if (destRow is not byte row)
             return (false, "Inventory is full! Make room and try again.");
 
-        lock (_dbLock)
+        lock (GetDbLock(owner))
         {
-            using var conn = OpenConnection();
+            using var conn = OpenConnectionLocked(owner);
             using var del = conn.CreateCommand();
-            del.CommandText = "DELETE FROM necropolis_reward_tray WHERE id = $id AND character_id = $cid";
+            del.CommandText = "DELETE FROM necropolis_reward_tray WHERE id = $id";
             del.Parameters.AddWithValue("$id", trayId);
-            del.Parameters.AddWithValue("$cid", charKey);
             if (del.ExecuteNonQuery() == 0)
                 return (false, "That item was already claimed.");
         }
 
-        var placed = inv.AddStacked(row, target.Item, global::Game.ShapeOf);
-        var removed = placed.Changed.Select(i => i.Id).ToList();
-        var added = placed.Changed.Concat(placed.Added).ToList();
-        await modPlayer.Send(
-            InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), inv.NextRevision(row), removed, added),
-            $"0x00bf claim Necropolis RewardTray item {trayId}");
-
+        await AddStackedToInventoryAsync(inv, modPlayer, row, target.Item, $"0x00bf claim Necropolis RewardTray item {trayId}");
         return (true, null);
     }
 
     public async Task<(int Claimed, int Remaining)> ClaimAllRewardsAsync(Player player)
     {
+        if (!TryResolveOwner(player, out _))
+            return (0, 0);
+
         var items = GetRewardTray(player);
         int claimed = 0;
         foreach (var entry in items)

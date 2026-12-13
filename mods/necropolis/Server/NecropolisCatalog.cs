@@ -139,43 +139,55 @@ public sealed class NecropolisCatalogSnapshot
         return ("Metadata/Monsters/Necropolis/TestCorpse", (ushort)0);
     }
 
-    public NecropolisCraftingModEntry? RollCraftingMod(int corpseLevel, Random rng)
+    public NecropolisCraftingModEntry? RollCraftingMod(int corpseLevel, Random rng, double highTierMultiplier = 1.0)
+    {
+        return RollWeightedMod(CraftingMods, corpseLevel, rng, highTierMultiplier)
+            ?? RollWeightedMod(CraftingMods, int.MaxValue, rng, highTierMultiplier);
+    }
+
+    static bool IsHighRarityTier(string tier) =>
+        tier.Equals("chase", StringComparison.OrdinalIgnoreCase) ||
+        tier.Equals("special", StringComparison.OrdinalIgnoreCase) ||
+        tier.Equals("meta", StringComparison.OrdinalIgnoreCase) ||
+        tier.Equals("unique", StringComparison.OrdinalIgnoreCase);
+
+    static long EffectiveSpawnWeight(NecropolisCraftingModEntry mod, double highTierMultiplier)
+    {
+        if (mod.SpawnWeight <= 0)
+            return 0;
+        if (highTierMultiplier > 1.001 && IsHighRarityTier(mod.Tier))
+            return Math.Max(1L, (long)Math.Round(mod.SpawnWeight * highTierMultiplier));
+        return mod.SpawnWeight;
+    }
+
+    static NecropolisCraftingModEntry? RollWeightedMod(
+        IReadOnlyList<NecropolisCraftingModEntry> mods,
+        int maxRequiredLevel,
+        Random rng,
+        double highTierMultiplier)
     {
         long totalWeight = 0;
-        for (int i = 0; i < CraftingMods.Count; i++)
+        for (int i = 0; i < mods.Count; i++)
         {
-            var m = CraftingMods[i];
-            if (m.SpawnWeight > 0 && m.MinCorpseLevel <= corpseLevel)
-                totalWeight += m.SpawnWeight;
+            var m = mods[i];
+            if (m.MinCorpseLevel <= maxRequiredLevel)
+                totalWeight += EffectiveSpawnWeight(m, highTierMultiplier);
         }
-
         if (totalWeight <= 0)
-        {
-            for (int i = 0; i < CraftingMods.Count; i++)
-            {
-                var m = CraftingMods[i];
-                if (m.SpawnWeight > 0) totalWeight += m.SpawnWeight;
-            }
-            if (totalWeight <= 0) return null;
-
-            long fallbackRoll = rng.NextInt64(totalWeight);
-            for (int i = 0; i < CraftingMods.Count; i++)
-            {
-                var m = CraftingMods[i];
-                if (m.SpawnWeight <= 0) continue;
-                if (fallbackRoll < m.SpawnWeight) return m;
-                fallbackRoll -= m.SpawnWeight;
-            }
             return null;
-        }
 
         long roll = rng.NextInt64(totalWeight);
-        for (int i = 0; i < CraftingMods.Count; i++)
+        for (int i = 0; i < mods.Count; i++)
         {
-            var m = CraftingMods[i];
-            if (m.SpawnWeight <= 0 || m.MinCorpseLevel > corpseLevel) continue;
-            if (roll < m.SpawnWeight) return m;
-            roll -= m.SpawnWeight;
+            var m = mods[i];
+            if (m.MinCorpseLevel > maxRequiredLevel)
+                continue;
+            long w = EffectiveSpawnWeight(m, highTierMultiplier);
+            if (w <= 0)
+                continue;
+            if (roll < w)
+                return m;
+            roll -= w;
         }
         return null;
     }

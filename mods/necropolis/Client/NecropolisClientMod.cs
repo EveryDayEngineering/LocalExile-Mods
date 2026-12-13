@@ -119,7 +119,6 @@ public sealed class NecropolisClientMod : IClientMod
     bool _unloading;
     bool _open;
     int _activeTab; // 0 = Morgue Craft (default), 1 = Coffin Locker
-    bool _hideoutWidgetExpanded;
     bool _hideoutWidgetDismissed;
     bool _moreFiltersExpanded;
 
@@ -492,7 +491,6 @@ public sealed class NecropolisClientMod : IClientMod
 
     void OnAreaEntered(AreaEventArgs _)
     {
-        _hideoutWidgetExpanded = false;
         lock (_stateLock)
             _state = _state with { IsInHideout = false };
         RequestState();
@@ -502,10 +500,7 @@ public sealed class NecropolisClientMod : IClientMod
     {
         if (_unloading || args.Panel is not (GamePanel.Stash or GamePanel.Inventory))
             return;
-        bool needSync;
-        lock (_stateLock)
-            needSync = _open || (_state.IsInHideout && _hideoutWidgetExpanded);
-        if (needSync)
+        if (_open)
             RequestState();
     }
 
@@ -731,7 +726,6 @@ public sealed class NecropolisClientMod : IClientMod
 
                 if (canvas.LeftClicked)
                 {
-                    _hideoutWidgetExpanded = false;
                     if (_open)
                     {
                         _open = false;
@@ -747,7 +741,6 @@ public sealed class NecropolisClientMod : IClientMod
                 else if (canvas.RightClicked)
                 {
                     _hideoutWidgetDismissed = true;
-                    _hideoutWidgetExpanded = false;
                 }
             }
 
@@ -877,9 +870,7 @@ public sealed class NecropolisClientMod : IClientMod
                 ui.CanvasText(curX, 6f, ownedCol, ownedStr);
 
                 float chipX0 = cardW - 8f - tagChipW;
-                ui.CanvasRect(chipX0, 4f, chipX0 + tagChipW, 20f, ScaleAlpha(chipBg, alphaMul), filled: true);
-                ui.CanvasRect(chipX0, 4f, chipX0 + tagChipW, 20f, ScaleAlpha(chipBorder, alphaMul), filled: false, thickness: 1.0f);
-                ui.CanvasText(chipX0 + 6f, 5f, ScaleAlpha(ChipTextWhite, alphaMul), tagLabel);
+                DrawTagChipOnActiveCanvas(ui, chipX0, 4f, tagChipW, 16f, ScaleAlpha(chipBg, alphaMul), ScaleAlpha(chipBorder, alphaMul), ScaleAlpha(ChipTextWhite, alphaMul), tagLabel);
 
                 // Subtle divider
                 ui.CanvasLine(8f, 24f, cardW - 8f, 24f, ScaleAlpha(OverlayColors.Rgba(68, 56, 44, 145), alphaMul), 1.0f);
@@ -1207,9 +1198,7 @@ public sealed class NecropolisClientMod : IClientMod
 
                 float tagChipW = MathF.Max(34f, ui.CalcTextSize(stack.GridTagLabel).X + 10f);
                 float chipX0 = cellW - 6f - tagChipW;
-                ui.CanvasRect(chipX0, 4f, chipX0 + tagChipW, 20f, stack.GridTagChipBg, filled: true);
-                ui.CanvasRect(chipX0, 4f, chipX0 + tagChipW, 20f, stack.GridTagChipBorder, filled: false, thickness: 1.0f);
-                ui.CanvasText(chipX0 + 5f, 5f, ChipTextWhite, stack.GridTagLabel);
+                DrawTagChipOnActiveCanvas(ui, chipX0, 4f, tagChipW, 16f, stack.GridTagChipBg, stack.GridTagChipBorder, ChipTextWhite, stack.GridTagLabel);
 
                 ui.CanvasLine(6f, 24f, cellW - 6f, 24f, OverlayColors.Rgba(64, 54, 42, 140), 1.0f);
 
@@ -1281,9 +1270,7 @@ public sealed class NecropolisClientMod : IClientMod
                         ui.CanvasText(68f, 6f, stack.TypeColor, item.MonsterName);
                         float subChipW = MathF.Max(34f, ui.CalcTextSize(stack.GridTagLabel).X + 10f);
                         float subChipX0 = cellW - 6f - subChipW;
-                        ui.CanvasRect(subChipX0, 4f, subChipX0 + subChipW, 20f, stack.GridTagChipBg, filled: true);
-                        ui.CanvasRect(subChipX0, 4f, subChipX0 + subChipW, 20f, stack.GridTagChipBorder, filled: false, thickness: 1.0f);
-                        ui.CanvasText(subChipX0 + 5f, 5f, ChipTextWhite, stack.GridTagLabel);
+                        DrawTagChipOnActiveCanvas(ui, subChipX0, 4f, subChipW, 16f, stack.GridTagChipBg, stack.GridTagChipBorder, ChipTextWhite, stack.GridTagLabel);
                         ui.CanvasLine(6f, 24f, cellW - 6f, 24f, OverlayColors.Rgba(56, 48, 38, 120), 1.0f);
                         DrawTagIconOnActiveCanvas(ui, 8f, cellH - 22f, stack.TagKind, stack.PastelTagColor);
                         ui.CanvasText(27f, cellH - 22f, itemSel ? PoeGoldText : stack.PastelTagColor, stack.GridTruncatedSummary);
@@ -1644,21 +1631,9 @@ public sealed class NecropolisClientMod : IClientMod
             tag => tag == "All" ? null : ResolveTagStyle(TagFilterProbe(tag)).Color);
 
         // 4. Row 3: Modifier Type (independent of Affix Tag!)
-        float modRowX = 0f;
-        for (int i = 0; i < ModTypeFilters.Length; i++)
-        {
-            string label = ModTypeFilters[i];
-            bool active = _modTypeFilterIndex == i;
-            float estW = CalcChipWidth(ui, label, active);
-            if (i > 0 && modRowX + estW <= wrapW)
-                ui.SameLine(0f, 4f);
-            else if (i > 0)
-                modRowX = 0f;
-            modRowX += estW + 4f;
-
-            if (DrawChipButton(ui, $"mt_{i}", label, ResolveModTypeChipColor(label), active))
-                _modTypeFilterIndex = (active && i != 0) ? 0 : i;
-        }
+        float modRowX = DrawToggleChipRow(ui, "mt", ModTypeFilters, wrapW, ResolveModTypeChipColor,
+            i => _modTypeFilterIndex == i,
+            (i, _, active) => _modTypeFilterIndex = (active && i != 0) ? 0 : i);
 
         // Bottom-right More Tags (when collapsed)
         if (!_moreFiltersExpanded)
@@ -1674,38 +1649,13 @@ public sealed class NecropolisClientMod : IClientMod
             float innerW = MathF.Max(180f, wrapW - 24f);
             ui.BeginChild("necro_more_filters", wrapW, 112f, OverlayChildFlags.Borders);
 
-            float x = 0f;
-            for (int i = 0; i < ExtraTagFilters.Length; i++)
-            {
-                string tag = ExtraTagFilters[i];
-                bool active = _moreFilterTag.Equals(tag, StringComparison.OrdinalIgnoreCase);
-                float estW = CalcChipWidth(ui, tag, active);
-                if (i > 0 && x + estW <= innerW)
-                    ui.SameLine(0f, 4f);
-                else if (i > 0)
-                    x = 0f;
-                x += estW + 4f;
+            DrawToggleChipRow(ui, "ex", ExtraTagFilters, innerW, tag => ResolveTagStyle(TagFilterProbe(tag)).Color,
+                i => _moreFilterTag.Equals(ExtraTagFilters[i], StringComparison.OrdinalIgnoreCase),
+                (_, tag, active) => _moreFilterTag = active ? "All" : tag);
 
-                uint tc = ResolveTagStyle(TagFilterProbe(tag)).Color;
-                if (DrawChipButton(ui, $"ex_{i}", tag, tc, active))
-                    _moreFilterTag = active ? "All" : tag;
-            }
-
-            x = 0f;
-            for (int i = 0; i < GlobalCraftFilters.Length; i++)
-            {
-                string g = GlobalCraftFilters[i];
-                bool active = _moreFilterTag.Equals(g, StringComparison.OrdinalIgnoreCase);
-                float estW = CalcChipWidth(ui, g, active);
-                if (i > 0 && x + estW <= innerW)
-                    ui.SameLine(0f, 4f);
-                else if (i > 0)
-                    x = 0f;
-                x += estW + 4f;
-
-                if (DrawChipButton(ui, $"gl_{i}", g, PoeGoldText, active))
-                    _moreFilterTag = active ? "All" : g;
-            }
+            DrawToggleChipRow(ui, "gl", GlobalCraftFilters, innerW, _ => PoeGoldText,
+                i => _moreFilterTag.Equals(GlobalCraftFilters[i], StringComparison.OrdinalIgnoreCase),
+                (_, g, active) => _moreFilterTag = active ? "All" : g);
             ui.EndChild();
 
             // Bottom row when expanded: Reset Filters (bottom-left) and Less Tags (bottom-right)
@@ -1860,19 +1810,38 @@ public sealed class NecropolisClientMod : IClientMod
         return cv.LeftClicked;
     }
 
-    static void DrawFilterButtonRow(
+    static void DrawTagChipOnActiveCanvas(
+        IOverlayDraw ui,
+        float x0,
+        float y0,
+        float w,
+        float h,
+        uint bg,
+        uint border,
+        uint textColor,
+        string label)
+    {
+        ui.CanvasRect(x0, y0, x0 + w, y0 + h, bg, filled: true);
+        ui.CanvasRect(x0, y0, x0 + w, y0 + h, border, filled: false, thickness: 1.0f);
+        float textW = ui.CalcTextSize(label).X;
+        float textX = x0 + MathF.Max(4f, (w - textW) * 0.5f);
+        ui.CanvasText(textX, y0 + 1f, textColor, label);
+    }
+
+    static float DrawToggleChipRow(
         IOverlayDraw ui,
         string prefix,
         string[] labels,
-        ref int selectedIndex,
         float wrapW,
-        Func<string, uint?>? colorResolver)
+        Func<string, uint?>? colorResolver,
+        Func<int, bool> isActive,
+        Action<int, string, bool> onToggle)
     {
         float rowX = 0f;
         for (int i = 0; i < labels.Length; i++)
         {
             string label = labels[i];
-            bool active = selectedIndex == i;
+            bool active = isActive(i);
             float estW = CalcChipWidth(ui, label, active);
             if (i > 0 && rowX + estW <= wrapW)
                 ui.SameLine(0f, 4f);
@@ -1882,8 +1851,24 @@ public sealed class NecropolisClientMod : IClientMod
 
             uint? col = colorResolver?.Invoke(label);
             if (DrawChipButton(ui, $"{prefix}_{i}", label, col, active))
-                selectedIndex = (active && i != 0) ? 0 : i;
+                onToggle(i, label, active);
         }
+        return rowX;
+    }
+
+    static void DrawFilterButtonRow(
+        IOverlayDraw ui,
+        string prefix,
+        string[] labels,
+        ref int selectedIndex,
+        float wrapW,
+        Func<string, uint?>? colorResolver)
+    {
+        int nextIndex = selectedIndex;
+        DrawToggleChipRow(ui, prefix, labels, wrapW, colorResolver,
+            i => nextIndex == i,
+            (i, _, active) => nextIndex = (active && i != 0) ? 0 : i);
+        selectedIndex = nextIndex;
     }
 
     List<MorgueLockerItemDto> FilterLockerCoffins(List<MorgueLockerItemDto> coffins)
@@ -2219,8 +2204,10 @@ public sealed class NecropolisClientMod : IClientMod
                 ui.SameLine(0f, 6f);
                 double dispMult = IsEffectScalableByNeighborBonus(g.ModId) ? g.EffectMultiplier : 1.0;
                 DrawModTextWithGreenBonus(ui, g.ModText, dispMult, ttPastel);
-                uint multCol = g.EffectMultiplier > 1.001 ? OverlayColors.Rgba(90, 245, 115) : OverlayColors.Muted;
-                ui.TextColored(multCol, $"Neighbor Effect Multiplier: x{g.EffectMultiplier:0.00}");
+                bool isPureMeta = !IsEffectScalableByNeighborBonus(g.ModId) || IsCorpseEffectMetaLine(g.ModText);
+                double shownMult = isPureMeta ? 1.0 : g.EffectMultiplier;
+                uint multCol = shownMult > 1.001 ? OverlayColors.Rgba(90, 245, 115) : OverlayColors.Muted;
+                ui.TextColored(multCol, isPureMeta ? "Neighbor Effect Multiplier: N/A (Meta)" : $"Neighbor Effect Multiplier: x{shownMult:0.00}");
                 ui.TextDisabled("Right-click to unbury back to Locker.");
             }
             else
@@ -2381,6 +2368,7 @@ public sealed class NecropolisClientMod : IClientMod
             if (g.ModId.Contains("Adjacent", StringComparison.OrdinalIgnoreCase) ||
                 g.ModId.Contains("RowEffect", StringComparison.OrdinalIgnoreCase) ||
                 g.ModId.Contains("ColumnEffect", StringComparison.OrdinalIgnoreCase) ||
+                g.ModId.Equals("ReplaceWithRandomModAOE", StringComparison.OrdinalIgnoreCase) ||
                 g.ModText.Contains("Adjacent", StringComparison.OrdinalIgnoreCase))
             {
                 _cachedBufferSet.Add(g.SlotId);
@@ -2449,7 +2437,12 @@ public sealed class NecropolisClientMod : IClientMod
             if (p.LinkRerolls > 0)
                 _cachedActiveMods.Add(new ActiveModLine($"Reroll Links {p.LinkRerolls} Times", null, string.Empty, null, OverlayColors.Ok, OverlayColors.Ok));
             if (p.MinLinkedSockets > 0)
-                _cachedActiveMods.Add(new ActiveModLine($"Minimum {p.MinLinkedSockets} Linked Sockets", null, string.Empty, null, OverlayColors.Accent, OverlayColors.Accent));
+            {
+                string linkLabel = p.MaxPossibleBaseSockets > 0 && p.MinLinkedSockets >= p.MaxPossibleBaseSockets
+                    ? $"Minimum {p.MinLinkedSockets} Linked Sockets (Base Cap: {p.MaxPossibleBaseSockets})"
+                    : $"Minimum {p.MinLinkedSockets} Linked Sockets";
+                _cachedActiveMods.Add(new ActiveModLine(linkLabel, null, string.Empty, null, OverlayColors.Accent, OverlayColors.Accent));
+            }
             if (p.RollBaseHigherLevelCount > 0)
                 _cachedActiveMods.Add(new ActiveModLine($"Roll Base {p.RollBaseHigherLevelCount} Times for Highest Level", null, string.Empty, null, OverlayColors.Ok, OverlayColors.Ok));
             if (p.SpecialEffects is { Count: > 0 })
@@ -2462,7 +2455,9 @@ public sealed class NecropolisClientMod : IClientMod
                 .Where(t => Math.Abs(t.WeightBonusPct) > 0.01 || Math.Abs(t.CondensingPct) > 0.01)
                 .OrderByDescending(t => t.WeightBonusPct))
             {
-                uint col = t.WeightBonusPct >= 0 ? OverlayColors.Ok : OverlayColors.Bad;
+                uint col = (t.WeightBonusPct < -0.01 || (t.CondensingPct > 0.01 && t.WeightBonusPct <= 0.01))
+                    ? OverlayColors.Bad
+                    : OverlayColors.Ok;
                 var parts = new List<string>();
                 if (Math.Abs(t.WeightBonusPct) > 0.01)
                     parts.Add(t.WeightBonusPct >= 0 ? $"+{t.WeightBonusPct:0.#}% More" : $"{t.WeightBonusPct:0.#}% Scarcer");
@@ -2510,13 +2505,15 @@ public sealed class NecropolisClientMod : IClientMod
                 var t = sim.TagOdds[i];
                 string tagTitle = TitleCase(t.Tag);
                 uint tagCol = ResolvePastelTagColor(ResolveTagStyle(t.Tag).Kind);
-                bool isMoreLikely = t.Chance1PlusPct >= 20.0;
+                double delta = t.Chance1PlusPct - t.BaselineChance1PlusPct;
+                bool isMoreLikely = delta >= 0.05 || (Math.Abs(delta) < 0.05 && t.Chance1PlusPct >= 20.0);
                 uint pctCol = isMoreLikely ? SimMoreLikelyColor : SimLessLikelyColor;
 
                 static string FormatSimPct(double pct) =>
                     pct >= 0.5 ? $"~{pct:0}%" : (pct > 0 ? "<1%" : "~0%");
 
                 string pct1 = FormatSimPct(t.Chance1PlusPct);
+                string basePct1 = FormatSimPct(t.BaselineChance1PlusPct);
                 var line = new SimOddsLine(
                     CanvasId: $"sim_row_{i}_{t.Tag}",
                     PctText: pct1,
@@ -2525,7 +2522,7 @@ public sealed class NecropolisClientMod : IClientMod
                     TailText: " modifier",
                     PctColor: pctCol,
                     TagColor: tagCol,
-                    Tooltip1Plus: $"1+ modifier: {pct1}",
+                    Tooltip1Plus: $"1+ modifier: {pct1} (Base: {basePct1})",
                     Tooltip2Plus: $"2+ modifiers: {FormatSimPct(t.Chance2PlusPct)}",
                     Tooltip3Plus: $"3+ modifiers: {FormatSimPct(t.Chance3PlusPct)}");
 
@@ -2768,9 +2765,16 @@ public sealed class NecropolisClientMod : IClientMod
         !modId.Contains("RowEffect", StringComparison.OrdinalIgnoreCase) &&
         !modId.Contains("ColumnEffect", StringComparison.OrdinalIgnoreCase) &&
         !modId.Contains("CorpseEffect", StringComparison.OrdinalIgnoreCase) &&
-        !modId.Contains("MinSocketsUpTo", StringComparison.OrdinalIgnoreCase) &&
         !modId.Contains("Corrupt", StringComparison.OrdinalIgnoreCase) &&
         !modId.Contains("Influence", StringComparison.OrdinalIgnoreCase);
+
+    static bool IsCorpseEffectMetaLine(string line) =>
+        line.Contains("Corpse Effect", StringComparison.OrdinalIgnoreCase) ||
+        (line.Contains("Effect of", StringComparison.OrdinalIgnoreCase) &&
+         (line.Contains("Corpse", StringComparison.OrdinalIgnoreCase) ||
+          line.Contains("Row", StringComparison.OrdinalIgnoreCase) ||
+          line.Contains("Column", StringComparison.OrdinalIgnoreCase) ||
+          line.Contains("Adjacent", StringComparison.OrdinalIgnoreCase)));
 
     static void DrawDragPreviewTooltip(
         IOverlayDraw ui,
@@ -2811,9 +2815,10 @@ public sealed class NecropolisClientMod : IClientMod
         }
 
         var (mult, bonusPct) = ComputeLiveDropMultiplier(item, targetSlotId, buriedMap, adjacencyEffectMultiplier, sourcesScratch);
-        double effectiveMult = IsEffectScalableByNeighborBonus(item.ModId) ? mult : 1.0;
+        bool isPureMeta = !IsEffectScalableByNeighborBonus(item.ModId) || IsCorpseEffectMetaLine(item.ModText);
+        double effectiveMult = isPureMeta ? 1.0 : mult;
         ui.TextColored(PoeGoldText, $"Target: Grave #{targetSlotId}");
-        if (bonusPct > 0.01 && effectiveMult > 1.001)
+        if (!isPureMeta && bonusPct > 0.01 && effectiveMult > 1.001)
         {
             ui.SameLine(0f, 8f);
             ui.TextColored(brightGreen, $"x{effectiveMult:0.##} (+{bonusPct:0.#}%)");
@@ -2821,7 +2826,7 @@ public sealed class NecropolisClientMod : IClientMod
 
         DrawModTextWithGreenBonus(ui, item.ModText, effectiveMult, pastelTagCol);
 
-        if (sourcesScratch.Count > 0 && effectiveMult > 1.001)
+        if (!isPureMeta && sourcesScratch.Count > 0 && effectiveMult > 1.001)
             ui.TextColored(OverlayColors.Rgba(125, 220, 140), $"Bonuses: {string.Join(", ", sourcesScratch)}");
     }
 
@@ -2904,6 +2909,31 @@ public sealed class NecropolisClientMod : IClientMod
     }
 
     static void DrawModTextWithGreenBonus(IOverlayDraw ui, string modText, double mult, uint? baseTextColor = null)
+    {
+        if (string.IsNullOrEmpty(modText))
+            return;
+
+        if (modText.Contains("; ", StringComparison.Ordinal))
+        {
+            string[] segments = modText.Split("; ");
+            for (int i = 0; i < segments.Length; i++)
+            {
+                if (i > 0)
+                {
+                    ui.SameLine(0f, 0f);
+                    if (baseTextColor is { } sepCol) ui.TextColored(sepCol, "; ");
+                    else ui.Text("; ");
+                    ui.SameLine(0f, 0f);
+                }
+                DrawModSegmentWithGreenBonus(ui, segments[i], IsCorpseEffectMetaLine(segments[i]) ? 1.0 : mult, baseTextColor);
+            }
+            return;
+        }
+
+        DrawModSegmentWithGreenBonus(ui, modText, IsCorpseEffectMetaLine(modText) ? 1.0 : mult, baseTextColor);
+    }
+
+    static void DrawModSegmentWithGreenBonus(IOverlayDraw ui, string modText, double mult, uint? baseTextColor = null)
     {
         double bonusFraction = mult - 1.0;
         if (bonusFraction <= 0.001 || string.IsNullOrEmpty(modText) ||

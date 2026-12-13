@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using GameServer.Core.Protocol.Instance;
 
@@ -28,7 +29,6 @@ public sealed record CraftSummary(
     IReadOnlyDictionary<string, double> TagTierRating,
     IReadOnlyDictionary<string, double> TagWeightBonusPct,
     IReadOnlyDictionary<string, double> TagCondensingPct,
-    double GlobalCondensingPct,
     double PrefixWeightBonusPct,
     double SuffixWeightBonusPct,
     int ExplicitValueRerolls,
@@ -79,68 +79,66 @@ public sealed record NecropolisCraftResult(
 /// </summary>
 public static class NecropolisCraftingEngine
 {
-    static readonly Dictionary<string, string> WeightStatToTag = new(StringComparer.Ordinal)
-    {
-        ["necropolis_physical_mod_weight_+%"] = "physical",
-        ["necropolis_fire_mod_weight_+%"] = "fire",
-        ["necropolis_cold_mod_weight_+%"] = "cold",
-        ["necropolis_lightning_mod_weight_+%"] = "lightning",
-        ["necropolis_chaos_mod_weight_+%"] = "chaos",
-        ["necropolis_life_mod_weight_+%"] = "life",
-        ["necropolis_mana_mod_weight_+%"] = "mana",
-        ["necropolis_attack_mod_weight_+%"] = "attack",
-        ["necropolis_caster_mod_weight_+%"] = "caster",
-        ["necropolis_elemental_mod_weight_+%"] = "elemental",
-        ["necropolis_defences_mod_weight_+%"] = "defences",
-        ["necropolis_critical_mod_weight_+%"] = "critical",
-        ["necropolis_speed_mod_weight_+%"] = "speed",
-        ["necropolis_attribute_mod_weight_+%"] = "attribute",
-        ["necropolis_resistance_mod_weight_+%"] = "resistance",
-        ["necropolis_gem_mod_weight_+%"] = "gem",
-        ["necropolis_minion_mod_weight_+%"] = "minion",
-    };
+    enum TagStatKind { Weight, Rarer, Condensing }
 
-    static readonly Dictionary<string, string> RarerStatToTag = new(StringComparer.Ordinal)
-    {
-        ["necropolis_rarer_physical_mod_+%"] = "physical",
-        ["necropolis_rarer_fire_mod_+%"] = "fire",
-        ["necropolis_rarer_cold_mod_+%"] = "cold",
-        ["necropolis_rarer_lightning_mod_+%"] = "lightning",
-        ["necropolis_rarer_chaos_mod_+%"] = "chaos",
-        ["necropolis_rarer_life_mod_+%"] = "life",
-        ["necropolis_rarer_mana_mod_+%"] = "mana",
-        ["necropolis_rarer_attack_mod_+%"] = "attack",
-        ["necropolis_rarer_caster_mod_+%"] = "caster",
-        ["necropolis_rarer_elemental_mod_+%"] = "elemental",
-        ["necropolis_rarer_defences_mod_+%"] = "defences",
-        ["necropolis_rarer_critical_mod_+%"] = "critical",
-        ["necropolis_rarer_speed_mod_+%"] = "speed",
-        ["necropolis_rarer_attribute_mod_+%"] = "attribute",
-        ["necropolis_rarer_resistance_mod_+%"] = "resistance",
-        ["necropolis_rarer_gem_mod_+%"] = "gem",
-        ["necropolis_rarer_minion_mod_+%"] = "minion",
-    };
+    static readonly FrozenSet<string> CraftingStatTags = FrozenSet.Create(
+        StringComparer.Ordinal,
+        "physical", "fire", "cold", "lightning", "chaos",
+        "life", "mana", "attack", "caster", "elemental",
+        "defences", "critical", "speed", "attribute", "resistance",
+        "gem", "minion");
 
-    static readonly Dictionary<string, string> CondensingStatToTag = new(StringComparer.Ordinal)
+    static readonly ItemInfluence[] ConquerorInfluences =
+        [ItemInfluence.Crusader, ItemInfluence.Redeemer, ItemInfluence.Hunter, ItemInfluence.Warlord];
+
+    static bool TryParseTagStat(string statId, out TagStatKind kind, out string tag)
     {
-        ["necropolis_physical_mod_condensing_%"] = "physical",
-        ["necropolis_fire_mod_condensing_%"] = "fire",
-        ["necropolis_cold_mod_condensing_%"] = "cold",
-        ["necropolis_lightning_mod_condensing_%"] = "lightning",
-        ["necropolis_chaos_mod_condensing_%"] = "chaos",
-        ["necropolis_life_mod_condensing_%"] = "life",
-        ["necropolis_mana_mod_condensing_%"] = "mana",
-        ["necropolis_attack_mod_condensing_%"] = "attack",
-        ["necropolis_caster_mod_condensing_%"] = "caster",
-        ["necropolis_elemental_mod_condensing_%"] = "elemental",
-        ["necropolis_defences_mod_condensing_%"] = "defences",
-        ["necropolis_critical_mod_condensing_%"] = "critical",
-        ["necropolis_speed_mod_condensing_%"] = "speed",
-        ["necropolis_attribute_mod_condensing_%"] = "attribute",
-        ["necropolis_resistance_mod_condensing_%"] = "resistance",
-        ["necropolis_gem_mod_condensing_%"] = "gem",
-        ["necropolis_minion_mod_condensing_%"] = "minion",
-    };
+        const string prefix = "necropolis_";
+        const string rarerPrefix = "necropolis_rarer_";
+        const string rarerSuffix = "_mod_+%";
+        const string weightSuffix = "_mod_weight_+%";
+        const string condensingSuffix = "_mod_condensing_%";
+
+        if (statId.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            if (statId.EndsWith(weightSuffix, StringComparison.Ordinal))
+            {
+                string candidate = statId[prefix.Length..^weightSuffix.Length];
+                if (CraftingStatTags.Contains(candidate))
+                {
+                    kind = TagStatKind.Weight;
+                    tag = candidate;
+                    return true;
+                }
+            }
+            else if (statId.StartsWith(rarerPrefix, StringComparison.Ordinal) &&
+                     statId.EndsWith(rarerSuffix, StringComparison.Ordinal))
+            {
+                string candidate = statId[rarerPrefix.Length..^rarerSuffix.Length];
+                if (CraftingStatTags.Contains(candidate))
+                {
+                    kind = TagStatKind.Rarer;
+                    tag = candidate;
+                    return true;
+                }
+            }
+            else if (statId.EndsWith(condensingSuffix, StringComparison.Ordinal) &&
+                     statId.Length > prefix.Length + condensingSuffix.Length)
+            {
+                string candidate = statId[prefix.Length..^condensingSuffix.Length];
+                if (CraftingStatTags.Contains(candidate))
+                {
+                    kind = TagStatKind.Condensing;
+                    tag = candidate;
+                    return true;
+                }
+            }
+        }
+
+        kind = default;
+        tag = string.Empty;
+        return false;
+    }
 
     /// <summary>
     /// Computes the full <see cref="CraftSummary"/> for a graveyard layout (<c>SlotId 0..63</c>).
@@ -217,11 +215,10 @@ public static class NecropolisCraftingEngine
         var tagTierRating = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var tagWeightBonus = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var tagCondensing = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        double globalCondensing = 0;
         double prefixWeightBonus = 0, suffixWeightBonus = 0;
         double explicitValueRerolls = 0, baseDefenceRerolls = 0, implicitRerolls = 0;
-        double socketRerolls = 0, linkRerolls = 0;
-        int minLinkedSockets = 0;
+        double socketRerolls = 0, linkRerolls = 0, addedLinkedSockets = 0;
+        int maxLinkedCap = 0;
         double rollBaseHigherLevel = 0;
         double qualityBonus = 0;
         double fractureChance = 0;
@@ -277,12 +274,21 @@ public static class NecropolisCraftingEngine
 
                 double scaled = sv.Value * mult;
 
-                if (WeightStatToTag.TryGetValue(statId, out string? wTag))
-                    AddDict(tagWeightBonus, wTag, scaled);
-                else if (RarerStatToTag.TryGetValue(statId, out string? rTag))
-                    AddDict(tagTierRating, rTag, scaled);
-                else if (CondensingStatToTag.TryGetValue(statId, out string? cTag))
-                    AddDict(tagCondensing, cTag, scaled);
+                if (TryParseTagStat(statId, out var kind, out string statTag))
+                {
+                    switch (kind)
+                    {
+                        case TagStatKind.Weight:
+                            AddDict(tagWeightBonus, statTag, scaled);
+                            break;
+                        case TagStatKind.Rarer:
+                            AddDict(tagTierRating, statTag, scaled);
+                            break;
+                        case TagStatKind.Condensing:
+                            AddDict(tagCondensing, statTag, scaled);
+                            break;
+                    }
+                }
                 else if (TryMatchCorpseNotConsumedStat(statId, out string? preserveType))
                 {
                     AddDict(corpseNotConsumedChance, preserveType!, sv.Value > 0 ? scaled : 20.0 * mult);
@@ -341,13 +347,16 @@ public static class NecropolisCraftingEngine
                             linkRerolls += scaled;
                             break;
                         case "necropolis_minimum_linked_sockets_+_up_to_4":
-                            minLinkedSockets = Math.Max(minLinkedSockets, Math.Min(4, (int)Math.Round(scaled)));
+                            addedLinkedSockets += scaled;
+                            maxLinkedCap = Math.Max(maxLinkedCap, 4);
                             break;
                         case "necropolis_minimum_linked_sockets_+_up_to_5":
-                            minLinkedSockets = Math.Max(minLinkedSockets, Math.Min(5, (int)Math.Round(scaled)));
+                            addedLinkedSockets += scaled;
+                            maxLinkedCap = Math.Max(maxLinkedCap, 5);
                             break;
                         case "necropolis_minimum_linked_sockets_+_up_to_6":
-                            minLinkedSockets = Math.Max(minLinkedSockets, Math.Min(6, (int)Math.Round(scaled)));
+                            addedLinkedSockets += scaled;
+                            maxLinkedCap = Math.Max(maxLinkedCap, 6);
                             break;
                         case "necropolis_roll_base_x_times_for_highest_level":
                             rollBaseHigherLevel += scaled;
@@ -465,7 +474,6 @@ public static class NecropolisCraftingEngine
             TagTierRating: tagTierRating,
             TagWeightBonusPct: tagWeightBonus,
             TagCondensingPct: tagCondensing,
-            GlobalCondensingPct: globalCondensing,
             PrefixWeightBonusPct: prefixWeightBonus,
             SuffixWeightBonusPct: suffixWeightBonus,
             ExplicitValueRerolls: Math.Clamp((int)Math.Round(explicitValueRerolls), 0, 20),
@@ -473,7 +481,7 @@ public static class NecropolisCraftingEngine
             ImplicitRerolls: Math.Clamp((int)Math.Round(implicitRerolls), 0, 20),
             SocketRerolls: Math.Clamp((int)Math.Round(socketRerolls), 0, 500),
             LinkRerolls: Math.Clamp((int)Math.Round(linkRerolls), 0, 500),
-            MinLinkedSockets: Math.Clamp(minLinkedSockets, 0, 6),
+            MinLinkedSockets: maxLinkedCap > 0 ? Math.Clamp((int)Math.Round(addedLinkedSockets), 0, maxLinkedCap) : 0,
             RollBaseHigherLevelCount: Math.Clamp((int)Math.Round(rollBaseHigherLevel), 0, 20),
             QualityBonus: Math.Clamp((int)Math.Round(qualityBonus), 0, 30),
             FractureChancePct: Math.Max(0.0, fractureChance),
@@ -519,6 +527,19 @@ public static class NecropolisCraftingEngine
             .ToArray();
     }
 
+    public static int GetMaxPossibleSockets(IEnumerable<ItemCatalog.BaseType> baseTypes, int finalItemLevel)
+    {
+        int max = 0;
+        byte ilvl = (byte)Math.Clamp(finalItemLevel, 1, 100);
+        foreach (var baseType in baseTypes)
+        {
+            var dummy = ItemCatalog.Create(baseType) with { ItemLevel = ilvl };
+            int cap = CurrencyEffects.MaximumSockets(dummy, baseType);
+            if (cap > max) max = cap;
+        }
+        return max;
+    }
+
     /// <summary>
     /// Executes the Necropolis craft and returns 1 or more generated <see cref="Item"/> instances.
     /// </summary>
@@ -548,7 +569,14 @@ public static class NecropolisCraftingEngine
 
             Item? crafted = null;
             if (summary.UniqueCraftChancePct > 0 && rng.NextDouble() * 100.0 < summary.UniqueCraftChancePct)
+            {
                 crafted = TryCreateUniqueForBase(baseType, summary, uniqueCatalog, rng);
+                if (crafted is not null && !crafted.Corrupted &&
+                    (summary.MinLinkedSockets > 0 || summary.SocketRerolls > 0 || summary.LinkRerolls > 0))
+                {
+                    crafted = ApplySocketsAndLinks(crafted, baseType, summary, itemCatalog, rng);
+                }
+            }
 
             crafted ??= CreateRareItem(baseType, summary, itemCatalog, itemRolls, rng);
 
@@ -608,24 +636,30 @@ public static class NecropolisCraftingEngine
             return null;
 
         var boostedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var trackedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (tag, bonus) in summary.TagWeightBonusPct)
         {
             if (bonus > 0.01) boostedTags.Add(tag);
+            if (Math.Abs(bonus) > 0.01) trackedTags.Add(tag);
         }
         foreach (var (tag, tr) in summary.TagTierRating)
         {
-            if (tr > 0.01) boostedTags.Add(tag);
+            if (tr > 0.01)
+            {
+                boostedTags.Add(tag);
+                trackedTags.Add(tag);
+            }
         }
         foreach (var (tag, cond) in summary.TagCondensingPct)
         {
-            if (cond > 0.01) boostedTags.Add(tag);
+            if (cond > 0.01) trackedTags.Add(tag);
         }
 
         var weightedBases = BuildWeightedBasePool(summary, catalog, itemCatalog);
         if (weightedBases.Count == 0)
             return null;
 
-        string[] tagList = boostedTags.ToArray();
+        string[] tagList = trackedTags.ToArray();
         string[] normalizedTags = new string[tagList.Length];
         for (int t = 0; t < tagList.Length; t++)
             normalizedTags[t] = NormalizeCraftingTag(tagList[t]);
@@ -633,6 +667,7 @@ public static class NecropolisCraftingEngine
         int[] count1Plus = new int[tagList.Length];
         int[] count2Plus = new int[tagList.Length];
         int[] count3Plus = new int[tagList.Length];
+        int[] baselineCount1Plus = new int[tagList.Length];
         int[] perIterCounts = new int[tagList.Length];
         long totalExplicitMods = 0;
 
@@ -642,9 +677,26 @@ public static class NecropolisCraftingEngine
         var usedFamiliesBuffer = new HashSet<int>(16);
 
         var poolCache = new Dictionary<(int BaseRow, ItemInfluence Influences), (List<(ModCatalog.Mod Mod, double Weight)> Pool, int MaxPrefix, int MaxSuffix)>();
-        Dictionary<int, List<ModCatalog.Mod>>? extendedByDomain = summary.ReplaceWithRandomModChancePct > 0
+        var baselinePoolCache = new Dictionary<int, (List<(ModCatalog.Mod Mod, double Weight)> Pool, int MaxPrefix, int MaxSuffix)>();
+        Dictionary<int, List<ModCatalog.Mod>>? extendedByBase = summary.ReplaceWithRandomModChancePct > 0
             ? new Dictionary<int, List<ModCatalog.Mod>>()
             : null;
+
+        var emptyTagDict = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var baselineSummary = summary with
+        {
+            GlobalTierRating = 0,
+            ExplicitModDelta = 0,
+            PrefixWeightBonusPct = 0,
+            SuffixWeightBonusPct = 0,
+            ExclusiveModRating = 0,
+            ReplaceWithRandomModChancePct = 0,
+            AddShaperOrElderInfluence = false,
+            AddConquerorInfluence = false,
+            TagWeightBonusPct = emptyTagDict,
+            TagTierRating = emptyTagDict,
+            TagCondensingPct = emptyTagDict,
+        };
 
         int seed = HashCode.Combine(
             summary.CorpseCount,
@@ -655,19 +707,13 @@ public static class NecropolisCraftingEngine
             tagList.Length,
             summary.GraveEffects.Count);
         var rng = new Random(seed);
+        var baselineRng = new Random(seed ^ 0x51F1A5E);
 
         for (int iter = 0; iter < iterations; iter++)
         {
             var baseType = RollBaseType(weightedBases, summary.RollBaseHigherLevelCount, rng);
 
-            ItemInfluence influences = ItemInfluence.None;
-            if (summary.AddShaperOrElderInfluence)
-                influences |= rng.Next(2) == 0 ? ItemInfluence.Shaper : ItemInfluence.Elder;
-            if (summary.AddConquerorInfluence)
-            {
-                ItemInfluence[] conqs = [ItemInfluence.Crusader, ItemInfluence.Redeemer, ItemInfluence.Hunter, ItemInfluence.Warlord];
-                influences |= conqs[rng.Next(conqs.Length)];
-            }
+            ItemInfluence influences = RollInfluences(summary, rng);
 
             var cacheKey = (baseType.Row, influences);
             if (!poolCache.TryGetValue(cacheKey, out var cachedPool))
@@ -687,15 +733,10 @@ public static class NecropolisCraftingEngine
             }
 
             List<ModCatalog.Mod>? extendedMods = null;
-            if (extendedByDomain is not null && !extendedByDomain.TryGetValue(baseType.ModDomain, out extendedMods))
+            if (extendedByBase is not null && !extendedByBase.TryGetValue(baseType.Row, out extendedMods))
             {
-                extendedMods = itemCatalog.Mods.All
-                    .Where(m => m.Domain == baseType.ModDomain &&
-                                m.GenerationType is ItemRolls.Prefix or ItemRolls.Suffix &&
-                                m.Level <= summary.FinalItemLevel &&
-                                !m.EssenceOnly)
-                    .ToList();
-                extendedByDomain[baseType.ModDomain] = extendedMods;
+                extendedMods = BuildExtendedDomainMods(itemCatalog, baseType, summary.FinalItemLevel);
+                extendedByBase[baseType.Row] = extendedMods;
             }
 
             var chosen = RollExplicitModDefs(
@@ -730,6 +771,55 @@ public static class NecropolisCraftingEngine
                 if (c >= 2) count2Plus[t]++;
                 if (c >= 3) count3Plus[t]++;
             }
+
+            // Clean baseline roll (same base type, no coffin modifiers)
+            if (!baselinePoolCache.TryGetValue(baseType.Row, out var baseCached))
+            {
+                var dummyBase = ItemCatalog.Create(baseType) with
+                {
+                    ItemLevel = (byte)summary.FinalItemLevel,
+                    Rarity = ItemRarity.Rare,
+                    Identified = true,
+                    Influences = ItemInfluence.None,
+                };
+                var rawBasePool = itemRolls.Pool(baseType, summary.FinalItemLevel, ItemInfluence.None);
+                var cleanPool = new List<(ModCatalog.Mod, double)>(rawBasePool.Count);
+                foreach (var (m, w) in rawBasePool)
+                {
+                    if (w > 0) cleanPool.Add((m, w));
+                }
+                var (maxPrefix, maxSuffix) = itemRolls.RareMaxAffixes(dummyBase);
+                baseCached = (cleanPool, maxPrefix, maxSuffix);
+                baselinePoolCache[baseType.Row] = baseCached;
+            }
+
+            var baselineChosen = RollExplicitModDefs(
+                baseType,
+                baselineSummary,
+                itemCatalog,
+                baseCached.Pool,
+                baseCached.MaxPrefix,
+                baseCached.MaxSuffix,
+                baselineRng,
+                null,
+                chosenBuffer,
+                usedHashesBuffer,
+                usedFamiliesBuffer);
+
+            Array.Clear(perIterCounts);
+            for (int m = 0; m < baselineChosen.Count; m++)
+            {
+                var mod = baselineChosen[m];
+                for (int t = 0; t < normalizedTags.Length; t++)
+                {
+                    if (ModHasNormalizedTag(mod, normalizedTags[t]))
+                        perIterCounts[t]++;
+                }
+            }
+            for (int t = 0; t < tagList.Length; t++)
+            {
+                if (perIterCounts[t] >= 1) baselineCount1Plus[t]++;
+            }
         }
 
         var tagOdds = new List<MorgueTagSimOddsDto>(tagList.Length);
@@ -739,7 +829,8 @@ public static class NecropolisCraftingEngine
                 Tag: tagList[t],
                 Chance1PlusPct: Math.Round(count1Plus[t] * 100.0 / iterations, 1),
                 Chance2PlusPct: Math.Round(count2Plus[t] * 100.0 / iterations, 1),
-                Chance3PlusPct: Math.Round(count3Plus[t] * 100.0 / iterations, 1)));
+                Chance3PlusPct: Math.Round(count3Plus[t] * 100.0 / iterations, 1),
+                BaselineChance1PlusPct: Math.Round(baselineCount1Plus[t] * 100.0 / iterations, 1)));
         }
 
         tagOdds.Sort((a, b) =>
@@ -833,12 +924,7 @@ public static class NecropolisCraftingEngine
 
             if (replaceCount > 0)
             {
-                var extendedMods = extendedModsCache ?? itemCatalog.Mods.All
-                    .Where(m => m.Domain == baseType.ModDomain &&
-                                m.GenerationType is ItemRolls.Prefix or ItemRolls.Suffix &&
-                                m.Level <= summary.FinalItemLevel &&
-                                !m.EssenceOnly)
-                    .ToList();
+                var extendedMods = extendedModsCache ?? BuildExtendedDomainMods(itemCatalog, baseType, summary.FinalItemLevel);
 
                 for (int r = 0; r < replaceCount && extendedMods.Count > 0; r++)
                 {
@@ -852,7 +938,24 @@ public static class NecropolisCraftingEngine
                     if (candidates.Count == 0)
                         continue;
 
-                    var replacement = candidates[rng.Next(candidates.Count)];
+                    long totalCandWeight = 0;
+                    foreach (var c in candidates)
+                        totalCandWeight += Math.Max(0, c.WeightFor(baseType.Tags));
+                    if (totalCandWeight <= 0)
+                        continue;
+
+                    long pickCand = rng.NextInt64(totalCandWeight);
+                    var replacement = candidates[0];
+                    foreach (var c in candidates)
+                    {
+                        int cw = Math.Max(0, c.WeightFor(baseType.Tags));
+                        if (pickCand < cw)
+                        {
+                            replacement = c;
+                            break;
+                        }
+                        pickCand -= cw;
+                    }
                     usedHashes.Remove(oldMod.Hash);
                     foreach (int fam in oldMod.Families) usedFamilies.Remove(fam);
                     chosen[idx] = replacement;
@@ -896,14 +999,7 @@ public static class NecropolisCraftingEngine
         }
 
         // 3. Influence
-        ItemInfluence influences = ItemInfluence.None;
-        if (summary.AddShaperOrElderInfluence)
-            influences |= rng.Next(2) == 0 ? ItemInfluence.Shaper : ItemInfluence.Elder;
-        if (summary.AddConquerorInfluence)
-        {
-            ItemInfluence[] conqs = [ItemInfluence.Crusader, ItemInfluence.Redeemer, ItemInfluence.Hunter, ItemInfluence.Warlord];
-            influences |= conqs[rng.Next(conqs.Length)];
-        }
+        ItemInfluence influences = RollInfluences(summary, rng);
         item = item with { Influences = influences };
 
         // 4. Implicits (lucky rerolls if any)
@@ -1045,41 +1141,65 @@ public static class NecropolisCraftingEngine
 
     public static (string? GlobalHint, Dictionary<string, string> TagHints) ComputeTierCutHints(
         CraftSummary summary,
-        ItemCatalog.BaseType? baseType,
+        IReadOnlyList<BasePreviewEntry> topBases,
+        ItemCatalog itemCatalog,
         ItemRolls itemRolls)
     {
         var tagHints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (baseType is null || (summary.GlobalTierRating <= 0 && summary.TagTierRating.Count == 0))
+        if (topBases.Count == 0 || (summary.GlobalTierRating <= 0 && summary.TagTierRating.Count == 0))
             return (null, tagHints);
 
-        var rawPool = itemRolls.Pool(baseType, summary.FinalItemLevel, ItemInfluence.None);
+        var influencesToCheck = new List<ItemInfluence> { ItemInfluence.None };
+        if (summary.AddShaperOrElderInfluence)
+        {
+            influencesToCheck.Add(ItemInfluence.Shaper);
+            influencesToCheck.Add(ItemInfluence.Elder);
+        }
+        if (summary.AddConquerorInfluence)
+            influencesToCheck.AddRange(ConquerorInfluences);
+
         var globalThresholds = new List<int>();
         var tagThresholds = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
 
-        ComputeFamilyTierCulling(rawPool, summary, (list, cullCount) =>
+        foreach (var entry in topBases)
         {
-            int bestCulledTier = list.Count - cullCount + 1;
-            globalThresholds.Add(bestCulledTier);
-
-            var familyTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var mod in list)
+            foreach (var inf in influencesToCheck)
             {
-                foreach (string tag in mod.Tags)
-                    familyTags.Add(tag);
-            }
-
-            foreach (string tag in familyTags)
-            {
-                if (summary.GlobalTierRating <= 0 && !summary.TagTierRating.ContainsKey(tag))
+                var rawPool = itemRolls.Pool(entry.BaseType, summary.FinalItemLevel, inf);
+                var weightedPool = ApplyModPoolModifiers(rawPool, summary, entry.BaseType, itemCatalog);
+                if (weightedPool.Count == 0)
                     continue;
-                if (!tagThresholds.TryGetValue(tag, out var set))
+
+                var survivingRaw = new List<(ModCatalog.Mod Mod, int Weight)>(weightedPool.Count);
+                foreach (var (m, w) in weightedPool)
+                    survivingRaw.Add((m, Math.Max(1, (int)Math.Round(w))));
+
+                ComputeFamilyTierCulling(survivingRaw, summary, (list, cullCount) =>
                 {
-                    set = [];
-                    tagThresholds[tag] = set;
-                }
-                set.Add(bestCulledTier);
+                    int bestCulledTier = list.Count - cullCount + 1;
+                    globalThresholds.Add(bestCulledTier);
+
+                    var familyTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var mod in list)
+                    {
+                        foreach (string tag in mod.Tags)
+                            familyTags.Add(tag);
+                    }
+
+                    foreach (string tag in familyTags)
+                    {
+                        if (summary.GlobalTierRating <= 0 && !summary.TagTierRating.ContainsKey(tag))
+                            continue;
+                        if (!tagThresholds.TryGetValue(tag, out var set))
+                        {
+                            set = [];
+                            tagThresholds[tag] = set;
+                        }
+                        set.Add(bestCulledTier);
+                    }
+                });
             }
-        });
+        }
 
         string? globalHint = summary.GlobalTierRating > 0
             ? FormatGlobalTierCutRanges(globalThresholds, summary.GlobalTierRating)
@@ -1140,42 +1260,7 @@ public static class NecropolisCraftingEngine
             if (baseWeight <= 0 || culledByTier.Contains(mod.Hash))
                 continue;
 
-            double w = baseWeight;
-
-            // Prefix / Suffix weighting
-            if (mod.GenerationType == ItemRolls.Prefix && summary.PrefixWeightBonusPct != 0)
-                w *= summary.PrefixWeightBonusPct >= 0
-                    ? (1.0 + summary.PrefixWeightBonusPct / 100.0)
-                    : (100.0 / (100.0 - summary.PrefixWeightBonusPct));
-            else if (mod.GenerationType == ItemRolls.Suffix && summary.SuffixWeightBonusPct != 0)
-                w *= summary.SuffixWeightBonusPct >= 0
-                    ? (1.0 + summary.SuffixWeightBonusPct / 100.0)
-                    : (100.0 / (100.0 - summary.SuffixWeightBonusPct));
-
-            // Tag weight bonuses (Increased) and Scarcer (necropolis_*_mod_condensing_% / negative weight):
-            // Canonical PoE Necropolis formula: (1 + max(0, I) / 100) / (1 + max(0, S) / 100)
-            double increasedPct = 0;
-            double scarcerPct = 0;
-            foreach (var (tag, bonus) in summary.TagWeightBonusPct)
-            {
-                if (!ModHasTag(mod, tag))
-                    continue;
-                if (bonus >= 0)
-                    increasedPct += bonus;
-                else
-                    scarcerPct += -bonus;
-            }
-            foreach (var (tag, condPct) in summary.TagCondensingPct)
-            {
-                if (condPct > 0 && ModHasTag(mod, tag))
-                    scarcerPct += condPct;
-            }
-            if (increasedPct > 0 || scarcerPct > 0)
-                w *= (1.0 + increasedPct / 100.0) / (1.0 + scarcerPct / 100.0);
-
-            if (summary.GlobalCondensingPct > 0)
-                w *= 100.0 / (100.0 + summary.GlobalCondensingPct);
-
+            double w = baseWeight * ComputeModWeightMultiplier(mod, summary);
             if (w > 0.01)
                 result.Add((mod, w));
         }
@@ -1199,12 +1284,57 @@ public static class NecropolisCraftingEngine
                 if (mod.Id.Contains("Haunted", StringComparison.OrdinalIgnoreCase) ||
                     mod.Id.Contains("Necropolis", StringComparison.OrdinalIgnoreCase))
                 {
-                    result.Add((mod, 500.0 * exclusiveBoost));
+                    int spawnWeight = mod.WeightFor(baseType.Tags);
+                    if (spawnWeight <= 0)
+                        continue;
+
+                    double w = spawnWeight * exclusiveBoost * ComputeModWeightMultiplier(mod, summary);
+                    if (w > 0.01)
+                        result.Add((mod, w));
                 }
             }
         }
 
         return result;
+    }
+
+    static double ComputeModWeightMultiplier(ModCatalog.Mod mod, CraftSummary summary)
+    {
+        double mult = 1.0;
+
+        if (mod.GenerationType == ItemRolls.Prefix && summary.PrefixWeightBonusPct != 0)
+            mult *= summary.PrefixWeightBonusPct >= 0
+                ? (1.0 + summary.PrefixWeightBonusPct / 100.0)
+                : (100.0 / (100.0 - summary.PrefixWeightBonusPct));
+        else if (mod.GenerationType == ItemRolls.Suffix && summary.SuffixWeightBonusPct != 0)
+            mult *= summary.SuffixWeightBonusPct >= 0
+                ? (1.0 + summary.SuffixWeightBonusPct / 100.0)
+                : (100.0 / (100.0 - summary.SuffixWeightBonusPct));
+
+        double increasedPct = 0;
+        double scarcerPct = 0;
+        foreach (var (tag, bonus) in summary.TagWeightBonusPct)
+        {
+            if (!ModHasTag(mod, tag))
+                continue;
+            if (bonus >= 0)
+                increasedPct += bonus;
+            else
+                scarcerPct += -bonus;
+        }
+        foreach (var (tag, condPct) in summary.TagCondensingPct)
+        {
+            if (condPct > 0 && ModHasTag(mod, tag))
+                scarcerPct += condPct;
+        }
+
+        if (scarcerPct > 0 && (1.0 / (1.0 + scarcerPct / 100.0)) <= 0.05)
+            return 0.0;
+
+        if (increasedPct > 0 || scarcerPct > 0)
+            mult *= (1.0 + increasedPct / 100.0) / (1.0 + scarcerPct / 100.0);
+
+        return mult;
     }
 
     static bool ModHasTag(ModCatalog.Mod mod, string rawTag) =>
@@ -1221,6 +1351,25 @@ public static class NecropolisCraftingEngine
         }
         return false;
     }
+
+    static ItemInfluence RollInfluences(CraftSummary summary, Random rng)
+    {
+        ItemInfluence influences = ItemInfluence.None;
+        if (summary.AddShaperOrElderInfluence)
+            influences |= rng.Next(2) == 0 ? ItemInfluence.Shaper : ItemInfluence.Elder;
+        if (summary.AddConquerorInfluence)
+            influences |= ConquerorInfluences[rng.Next(ConquerorInfluences.Length)];
+        return influences;
+    }
+
+    static List<ModCatalog.Mod> BuildExtendedDomainMods(ItemCatalog itemCatalog, ItemCatalog.BaseType baseType, int finalItemLevel) =>
+        itemCatalog.Mods.All
+            .Where(m => m.Domain == baseType.ModDomain &&
+                        m.GenerationType is ItemRolls.Prefix or ItemRolls.Suffix &&
+                        m.Level <= finalItemLevel &&
+                        !m.EssenceOnly &&
+                        m.WeightFor(baseType.Tags) > 0)
+            .ToList();
 
     static string NormalizeCraftingTag(string tag) => tag.Trim().ToLowerInvariant() switch
     {

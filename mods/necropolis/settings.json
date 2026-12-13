@@ -24,7 +24,7 @@
       "type": "bool",
       "default": true,
       "label": "Auto-Collect Coffins in Radius",
-      "description": "Automatically pick up dropped Filled Coffins within radius around your character directly into the Coffin Locker. Synced with ImGui and /necro_autoloot on|off."
+      "description": "Automatically pick up dropped Filled Coffins within radius around your character directly into the Coffin Locker."
     },
     "auto_collect_radius": {
       "type": "number",
