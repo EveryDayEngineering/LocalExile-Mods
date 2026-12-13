@@ -41,7 +41,7 @@ Monsters released by an in-map Crucible Forge drop no ordinary loot (items, curr
 geodes and Crucible uniques below. Forge of the Titans monsters keep their ordinary loot.
 
 - **Igneous Geode**: each kill of a monster released by an in-map Crucible Forge, in areas of level 68 or higher. More in
-  higher-tier maps, and item quantity applies. Never in the Forge of the Titans.
+  higher-tier maps, and item quantity includes the nearby party bonus. Never in the Forge of the Titans.
   *Mod estimate:* chance `0.003 × rarity × (1 + 0.05 × (area level − 68)) × quantity × geodeDropRate`, with rarity 1
   (normal), 2 (magic) or 4 (rare, unique): about 0.15 to 0.20 geodes per full-charge encounter at area level 73 with 60%
   quantity.
@@ -68,8 +68,8 @@ geodes and Crucible uniques below. Forge of the Titans monsters keep their ordin
 
 Configured via `settings.json`:
 
-- `experienceMultiplier` (default `1`): Multiplier applied to Crucible weapon tree experience awarded on Forge completion.
-- `geodeDropRate` (default `1`): Multiplier on each Crucible monster's Igneous and Crystalline Geode drop chance in maps.
+- `experienceMultiplier` (default `1`, range `0.1–100`): Multiplier applied to Crucible weapon tree experience awarded on Forge completion.
+- `geodeDropRate` (default `1`, range `0–100`): Multiplier on each Crucible monster's Igneous and Crystalline Geode drop chance in maps. Zero disables these rolls without changing vendor rewards.
 
 ## Compatibility
 

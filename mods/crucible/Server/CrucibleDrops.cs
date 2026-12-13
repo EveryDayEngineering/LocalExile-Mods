@@ -58,7 +58,7 @@ public static class CrucibleDrops
             : Math.Clamp(IgneousChance * RarityFactor(rarity) * AreaFactor(areaLevel) * quantity * dropRate, 0, 1);
 
     internal static double CrystallineChanceOf(MonsterRarity rarity, float charge, int areaLevel, double quantity, double dropRate) =>
-        rarity != MonsterRarity.Unique || charge < 1f || areaLevel < CrystallineAreaLevel ? 0
+        rarity != MonsterRarity.Unique || !(charge >= 1f) || areaLevel < CrystallineAreaLevel ? 0
             : Math.Clamp(CrystallineChance * AreaFactor(areaLevel) * quantity * dropRate, 0, 1);
 
     internal static double CrucibleUniqueChanceOf(MonsterRarity rarity, double quantity) =>
@@ -198,7 +198,8 @@ public static class CrucibleDrops
 
     /// <summary>Q: the kill's quantity (the server's item quantity for this monster, and the other mods' factor).</summary>
     static double Quantity(DropRoll roll, SpawnedMonster? monster, int areaLevel) =>
-        roll.Quantity * LootModifiersOf(roll.Player, monster, areaLevel).MonsterQuantityFactor;
+        roll.Quantity * LootModifiersOf(roll.Player, monster, areaLevel,
+            (roll.Monster.X, roll.Monster.Y)).MonsterQuantityWithPartyFactor;
 
     static void AddRemnantDrop(DropRoll roll, RemnantDrop drop, int level, Random random)
     {
@@ -222,7 +223,8 @@ public static class CrucibleDrops
                     _ => WeaponKind.Shield,
                 };
                 // shortcut: scans the catalogue on each such drop (a few per Forge of the Titans run); cache it per catalogue if it shows in a profile.
-                var bases = catalog.All.Where(t => KindOf(t) == kind && ItemDrops.Droppable(t) && t.DropLevel <= level).ToList();
+                var bases = catalog.All.Where(t => KindOf(t) == kind && ItemDrops.Droppable(t)
+                    && t.DropLevel <= level && !t.Components.Contains("Transformed")).ToList();
                 if (bases.Count == 0) break;
                 var type = ItemDrops.PickLevelWeighted(bases, level, random);
                 if (DropsFor(player).RollBase(type, level, roll.Monster.Rarity, random) is { } rolled)
@@ -252,9 +254,10 @@ public static class CrucibleDrops
     static Item WithNewTree(Player player, Item item, ItemCatalog.BaseType type, Random random)
     {
         var mods = ItemsFor(player).Mods;
-        return CrucibleTreeEngine.CanHaveTree(item, type, mods)
-            ? CrucibleTreeStorage.WithTree(item, CrucibleTreeEngine.GenerateTree(item, type, mods, random, LeagueFor(player).HardMode), mods)
-            : item;
+        if (!CrucibleTreeEngine.CanHaveTree(item, type, mods)) return item;
+        var tree = CrucibleTreeEngine.GenerateTree(item, type, mods, random, LeagueFor(player).HardMode);
+        // As at the Antique Furnace, pruning all unfillable nodes must not leave an unusable tree on the item.
+        return tree.Layout == 0 ? item : CrucibleTreeStorage.WithTree(item, tree, mods);
     }
 
     enum WeaponKind { Melee, Ranged, Shield }
@@ -281,7 +284,8 @@ public static class CrucibleDrops
         double total = 0;
         foreach (var definition in UniquesFor(player).All)
         {
-            if (catalog.Find(definition.BaseTypeId) is not { } type || KindOf(type) is not { } of
+            if (catalog.Find(definition.BaseTypeId) is not { Supported: true } type
+                || type.Components.Contains("Transformed") || KindOf(type) is not { } of
                 || kind is { } wanted && of != wanted || !drops.IsDropEligibleUnique(definition, level)) continue;
             double weight = drops.UniqueWeight(definition.Name);
             if (weight <= 0) continue;
@@ -300,7 +304,7 @@ public static class CrucibleDrops
         ItemCatalog catalog, ItemRolls rolls, Random random)
     {
         if (!(type.Tags.Contains("weapon") || type.Tags.Contains("shield")) || type.Stackable || type.Unmodifiable
-            || item.Corrupted || item.Mirrored) return item;
+            || item.Corrupted || item.Mirrored || item.Vestigial) return item;
         if (Chance(socketedPct, random)) item = FullySocketed(item, type, catalog, random);
         if (Chance(linkedPct, random)) item = FullyLinked(item);
         if (Chance(corruptedPct, random) && rolls.RollCorruptedImplicit(type, item.ItemLevel, random) is { } corruption)
@@ -329,9 +333,10 @@ public static class CrucibleDrops
 
     internal static Item FullyLinked(Item item)
     {
-        // shortcut: an item with an abyss socket keeps its links (core's FullyLinkDrops handles those, privately); no
-        // Crucible weapon or shield base has one.
-        if (item.Sockets.Count <= 1 || item.Sockets.Any(s => s.Colour == SocketColour.Abyss)) return item;
-        return item with { Links = [(byte)item.Sockets.Count] };
+        // Match the game's fully linked drops. Abyss sockets remain independent groups.
+        int abyss = item.Sockets.Count(s => s.Colour == SocketColour.Abyss);
+        int ordinary = item.Sockets.Count - abyss;
+        if (ordinary <= 1) return item;
+        return item with { Links = [(byte)ordinary, .. Enumerable.Repeat((byte)1, abyss)] };
     }
 }

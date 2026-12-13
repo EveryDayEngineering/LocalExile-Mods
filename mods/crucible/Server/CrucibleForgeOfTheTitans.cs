@@ -42,7 +42,7 @@ public static class CrucibleForgeOfTheTitans
         // Both craft packets omit the station id. Only the last window opened by this player applies.
         public readonly ConditionalWeakTable<Player, WorldObject> ActiveStation = new();
         /// <summary>Crucible monsters killed whose loot is still to roll (<see cref="CrucibleDrops"/>), by object id.</summary>
-        public Dictionary<uint, SpawnedMonster> Kills = [];
+        public readonly Dictionary<uint, SpawnedMonster> Kills = [];
     }
 
     static readonly ConditionalWeakTable<InstanceState, ForgeAreaState> Areas = new();
@@ -59,6 +59,7 @@ public static class CrucibleForgeOfTheTitans
             {
                 area.Stopped = true;
                 area.ActiveStation.Clear();
+                area.Kills.Clear();
                 ids = [.. area.Objects.Select(obj => obj.Id)];
             }
             CrucibleModule.RemoveObjects(instance, ids);
@@ -77,14 +78,15 @@ public static class CrucibleForgeOfTheTitans
     {
         if (kill.Monster.ObjectId == 0 || kill.Player.Instance is not { } instance || !Areas.TryGetValue(instance, out var area)
             || !kill.VarietyId.StartsWith(CrucibleDrops.CrucibleMonsterPrefix, StringComparison.Ordinal)) return;
-        lock (area.Kills) area.Kills[kill.Monster.ObjectId] = kill.Monster;
+        lock (area.Gate)
+            if (!area.Stopped) area.Kills[kill.Monster.ObjectId] = kill.Monster;
     }
 
     /// <summary>Takes the body <see cref="OnKill"/> recorded for this monster. Allocates nothing.</summary>
     internal static SpawnedMonster? TakeKill(Player player, uint objectId)
     {
         if (objectId == 0 || player.Instance is not { } instance || !Areas.TryGetValue(instance, out var area)) return null;
-        lock (area.Kills) return area.Kills.Remove(objectId, out var body) ? body : null;
+        lock (area.Gate) return area.Kills.Remove(objectId, out var body) ? body : null;
     }
 
     /// <summary>Populates Forge of the Titans once on <see cref="GameEvents.AreaGenerated"/>.</summary>

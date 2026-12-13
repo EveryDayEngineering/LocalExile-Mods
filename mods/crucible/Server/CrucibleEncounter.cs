@@ -107,14 +107,19 @@ public static class CrucibleEncounter
         public Dictionary<uint, SpawnedMonster> Bodies = [];
         public int KilledExperience;
         /// <summary>The kills whose loot is still to roll (<see cref="CrucibleDrops"/>), by object id.</summary>
-        public Dictionary<uint, CrucibleKill> Kills = [];
+        public readonly Dictionary<uint, CrucibleKill> Kills = [];
     }
 
     /// <summary>A released Forge monster's kill, as its loot rolls it: the charge is the encounter's. The body is kept
     /// because a shattered or consumed corpse is already gone from the area's monsters when the loot rolls.</summary>
     internal readonly record struct CrucibleKill(SpawnedMonster Body, MonsterRarity Rarity, int AreaLevel, float Charge);
 
-    /// <summary>Records a released Forge monster's kill for <see cref="TakeKill"/> (<see cref="OnKill"/>, and the tests).</summary>
+    // Released monsters survive a reload, unlike the device, viewers and XP targets. Keep only the
+    // full-charge flag per released id in the instance. The monster was spawned at the area's level.
+    internal static void RecordRelease(InstanceState instance, uint id, float charge) =>
+        instance.ContentState[$"crucible.drop.{id}"] = charge >= 1f ? "full" : "partial";
+
+    /// <summary>Records the body until the loot roll, even if it was shattered or consumed.</summary>
     internal static void RecordKill(InstanceState instance, uint objectId, in CrucibleKill kill)
     {
         if (objectId == 0) return;
@@ -127,8 +132,7 @@ public static class CrucibleEncounter
     internal static bool TakeKill(Player player, uint objectId, out CrucibleKill kill)
     {
         kill = default;
-        if (objectId == 0 || player.Instance is not { } instance || !Instances.TryGetValue(instance, out var encounter)
-            || encounter.Kills.Count == 0) return false;
+        if (objectId == 0 || player.Instance is not { } instance || !Instances.TryGetValue(instance, out var encounter)) return false;
         lock (encounter.Kills) return encounter.Kills.Remove(objectId, out kill);
     }
 
@@ -1070,6 +1074,7 @@ public static class CrucibleEncounter
                     (held.Body.BusyUntil, held.Body.Aggro, held.Body.EntranceGrace) = (now, true, false);
                     encounter.Monsters.Add(held.Id);
                     encounter.Bodies[held.Id] = held.Body;
+                    RecordRelease(player.Instance, held.Id, encounter.Charge);
                 }
             }
             foreach (var held in encounter.Held)
@@ -1095,6 +1100,12 @@ public static class CrucibleEncounter
     public static void OnKill(KillContext kill)
     {
         var player = kill.Player;
+        var body = kill.Monster;
+        if (body.ObjectId != 0 && player.Instance is { } instance
+            && kill.VarietyId.StartsWith(CrucibleDrops.CrucibleMonsterPrefix, StringComparison.Ordinal)
+            && instance.ContentState.TryRemove($"crucible.drop.{body.ObjectId}", out var charge))
+            RecordKill(instance, body.ObjectId, new(body, body.Rarity, body.Level, charge == "full" ? 1f : 0f));
+
         if (!HasForge(player, out var encounter) || encounter.Phase != Phase.Active) return;
         bool finished;
         lock (player.Area.Monsters)
@@ -1109,8 +1120,6 @@ public static class CrucibleEncounter
             encounter.KilledExperience += kill.Monster.Variety?.ExperienceMultiplier ?? 0;
             finished = encounter.Monsters.Count == 0;
         }
-        // The loot rolls after this (GameEvents.Drops), when the monster is no longer the encounter's.
-        RecordKill(player.Instance, kill.Monster.ObjectId, new(kill.Monster, kill.Monster.Rarity, encounter.AreaLevel, encounter.Charge));
         if (finished)
             kill.Later(() => Complete(player, encounter));
     }
