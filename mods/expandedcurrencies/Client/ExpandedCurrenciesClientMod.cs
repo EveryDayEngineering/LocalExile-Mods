@@ -6,7 +6,7 @@ using LocalExile.Client.Sdk.Engine;
 namespace LocalExile.Mods.ExpandedCurrencies.Client;
 
 /// <summary>
-/// LECE native client half of <c>expandedcurrencies</c> targeting <c>LocalExile.Client.Sdk</c> (<c>&gt;=1.2.3 &lt;2.0.0</c>).
+/// LECE native client half of <c>expandedcurrencies</c> targeting <c>LocalExile.Client.Sdk</c> (<c>&gt;=1.6.0 &lt;2.0.0</c>).
 /// Mounts an <c>Expanded</c> button in the Currency Stash tab and renders a fast, zero-hover-overhead pop-out panel
 /// with real <c>.dds</c> orb icons, search/category/held filters, pixel-exact hit-testing, and push-driven sync over
 /// LECE <c>HostRuleset</c> (<c>0xA0</c>).
