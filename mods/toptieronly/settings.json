@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "settings": {
+    "modBase": {
+      "type": "group",
+      "label": "Mod Base",
+      "settings": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Status",
+          "description": "Master switch to enable or disable the entire Top Tier Only mod (/tto_toggle)."
+        },
+        "craftItems": {
+          "type": "bool",
+          "default": true,
+          "label": "Using Currency",
+          "description": "Forces currency orbs (Alchemy, Alteration, Transmutation, Chaos, Regal, Exalted, etc.) on Magic/Rare items to roll the highest possible modifier tier allowed by the Item Level (/tto_items)."
+        },
+        "applyToGroundDrops": {
+          "type": "bool",
+          "default": false,
+          "label": "On Drop Ground Loot",
+          "description": "Upgrades explicit modifiers on Magic/Rare items dropped on the ground to the highest possible tier allowed by the Item Level (/tto_drops)."
+        }
+      }
+    },
+    "maxRolls": {
+      "type": "group",
+      "label": "Max Rolls",
+      "settings": {
+        "maxRollsCurrency": {
+          "type": "bool",
+          "default": false,
+          "label": "Currency",
+          "description": "Maximizes numeric stat rolls (like a built-in Divine Orb) on Magic/Rare items when crafting with currency orbs (/tto_maxroll)."
+        },
+        "maxRollsGroundDrops": {
+          "type": "bool",
+          "default": false,
+          "label": "On Drop Ground Loot",
+          "description": "Maximizes numeric stat rolls on Magic/Rare items dropped on the ground (/tto_drops_maxroll)."
+        },
+        "perfectCraftingBench": {
+          "type": "bool",
+          "default": true,
+          "label": "Crafting Bench",
+          "description": "Maximizes newly observed crafted modifiers on the same bench item (/tto_bench)."
+        },
+        "maxUniqueRolls": {
+          "type": "bool",
+          "default": true,
+          "label": "Unique",
+          "description": "Maximizes numeric values on Unique item explicit modifiers when rolled with currency or dropped (/tto_uniques)."
+        },
+        "maxImplicitRolls": {
+          "type": "bool",
+          "default": true,
+          "label": "Implicit",
+          "description": "Maximizes numeric values on Implicit modifiers (base, Vaal corrupted, Synthesis, etc.) when crafted or dropped (/tto_implicits)."
+        },
+        "maxBasePercentile": {
+          "type": "bool",
+          "default": true,
+          "label": "Base Item Percentile",
+          "description": "Maximizes base defence percentile rolls (Armour, Evasion, Energy Shield, Ward) when using a Sacred Orb, and on ground drops when ground loot options are active (/tto_base)."
+        }
+      }
+    },
+    "exclude": {
+      "type": "group",
+      "label": "Exclude",
+      "settings": {
+        "excludeMaps": {
+          "type": "bool",
+          "default": true,
+          "label": "Exclude Maps",
+          "description": "Prevents Top Tier Only and Max Roll rules from affecting Maps (/tto_maps)."
+        }
+      }
+    }
+  }
+}
