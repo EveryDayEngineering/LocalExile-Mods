@@ -44,6 +44,26 @@ static class GmCommands
             System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float degrees)
             ? (x, y, degrees) : throw new ArgumentException($"{usage} <x> <y> <degrees>");
 
+    /// <summary>Why /npc can't spawn an NPC (NpcCatalog.Npc.Supported is false): only the components the server can't
+    /// write, never an empty list.</summary>
+    internal static string NpcUnsupported(NpcCatalog.Npc npc)
+    {
+        // The catalogue reads components only for object types under Metadata/NPC/: a row on a monster's type, or on a
+        // type it can't find, has none.
+        if (npc.Components is not { } components)
+            return $"{npc} has no object type under Metadata/NPC/ in the game data, so the server has no components for it and can't spawn it.";
+        // NpcObject.CanSerialize needs the NPC component; with it, a component alone is writable when this is true.
+        // Every reason is listed: fixing one must not reveal the next only on the following try.
+        var unwritable = components.Where(c => !NpcObject.CanSerialize(["NPC", c], haveStateMachine: true))
+            .Select(c => string.IsNullOrWhiteSpace(c) ? "(unnamed)" : c).Distinct(StringComparer.Ordinal).ToList();
+        var reasons = new List<string>();
+        if (unwritable.Count > 0) reasons.Add($"has components the server cannot write: {string.Join(", ", unwritable)}");
+        if (!components.Contains("NPC")) reasons.Add("has no NPC component");
+        if (components.Contains("StateMachine") && npc.StateMachine is null) reasons.Add("has a StateMachine component but no state machine data");
+        return reasons.Count > 0 ? $"{npc} can't be spawned by the server: it {string.Join("; it ", reasons)}."
+            : $"{npc} can't be spawned by the server.";
+    }
+
     /// <summary>The item specs of an /item_give line: one JSON object, or every element of a JSON array in order.</summary>
     internal static List<string> GiftSpecs(string json)
     {
@@ -1591,19 +1611,22 @@ static class GmCommands
         .Add("npc", "/npc <NPCs row, Id or name> [rotation°] (spawns an NPC next to you)", async args =>
         {
             if (args.Length == 0) throw new ArgumentException("which NPC");
+            float? deg = args.Length > 1 && float.TryParse(args[^1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float d) ? d : null;
+            if (deg is float angle && !float.IsFinite(angle)) throw new ArgumentException("degrees: a finite number");
             if (Npcs.Error is { } error) { await player.Commands!.Reply(error); return; }
-            float? deg = args.Length > 1 && float.TryParse(args[^1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float d) ? d : null;
             string query = string.Join(' ', deg is null ? args : args[..^1]);
             if (Npcs.Find(query) is not { } npc) { await player.Commands!.Reply($"No NPC {query}."); return; }
-            if (!npc.Supported) { await player.Commands!.Reply($"{npc} has components the server cannot write: {string.Join(", ", npc.Components ?? [])}."); return; }
+            if (!npc.Supported) { await player.Commands!.Reply(NpcUnsupported(npc)); return; }
             var (x, y) = NextToPlayer(player);
-            await SpawnNpc(player, npc, x, y, (deg ?? 0) * MathF.PI / 180);
+            await SpawnNpc(player, npc, x, y, (deg ?? 0) % 360 * MathF.PI / 180);   // % 360: a huge finite angle (3e38) would overflow to Infinity
         }, "npc")
         // Turns an NPC: it is created again with the new facing (0x2bd, then 0x2bb).
         .Add("npc_place", "/npc_place <name> <x> <y> <degrees> (dev: move and turn an NPC here)", async args =>
         {
             if (args.Length < 4 || !int.TryParse(args[^3], out int x) || !int.TryParse(args[^2], out int y)) throw new ArgumentException("/npc_place <name> <x> <y> <degrees>");
             float deg = float.Parse(args[^1], System.Globalization.CultureInfo.InvariantCulture);
+            if (!float.IsFinite(deg)) throw new ArgumentException("degrees: a finite number");
             string name = string.Join(' ', args[..^3]);
             KeyValuePair<uint, SpawnedNpc> found;
             lock (player.Npcs) found = player.Npcs.FirstOrDefault(n => n.Value.Npc.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
@@ -1611,13 +1634,14 @@ static class GmCommands
             lock (player.Npcs) player.Npcs.Remove(found.Key);
             player.RemoveBlocker(found.Key);
             await Send(player, InstanceProtocol.RemoveObject(found.Key), $"0x02bd remove npc 0x{found.Key:x} {npc.Npc.Name}");
-            await SpawnNpc(player, npc.Npc, x, y, deg * MathF.PI / 180);
+            await SpawnNpc(player, npc.Npc, x, y, deg % 360 * MathF.PI / 180);
             await player.Commands!.Reply($"{npc.Npc.Name} at ({x}, {y}), {deg}°");
         })
         .Add("npc_face", "/npc_face <name> <degrees> (turn an NPC here)", async args =>
         {
             if (args.Length < 2) throw new ArgumentException("name and degrees");
             float deg = float.Parse(args[^1], System.Globalization.CultureInfo.InvariantCulture);
+            if (!float.IsFinite(deg)) throw new ArgumentException("degrees: a finite number");
             string name = string.Join(' ', args[..^1]);
             KeyValuePair<uint, SpawnedNpc> found;
             lock (player.Npcs) found = player.Npcs.FirstOrDefault(n => n.Value.Npc.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
@@ -1625,7 +1649,7 @@ static class GmCommands
             lock (player.Npcs) player.Npcs.Remove(found.Key);
             player.RemoveBlocker(found.Key);
             await Send(player, InstanceProtocol.RemoveObject(found.Key), $"0x02bd remove npc 0x{found.Key:x} {npc.Npc.Name}");
-            float rad = deg * MathF.PI / 180;
+            float rad = deg % 360 * MathF.PI / 180;
             await SpawnNpc(player, npc.Npc, npc.X, npc.Y, rad);
             await player.Commands!.Reply($"{npc.Npc.Name} at ({npc.X}, {npc.Y}) faces {deg}° ({rad:0.###} rad).");
         })
