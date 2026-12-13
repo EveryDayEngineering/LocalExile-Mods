@@ -88,15 +88,29 @@ internal sealed class ExilePanel : IDisposable
             return;
         }
 
-        // The 3.29 row has only ~129 units between Rematch and Hire. Give the new action its own
-        // centered row, keeping the entire stock row unobstructed, including on LECE's resize pass.
-        UiRect panel = game.Screens.GetPanelControl(GamePanel.MercenaryEncounter)?.Rect ?? default;
-        float x = panel.X + (panel.Width - Width) / 2;
-        float y = panel.Y + panel.Height + 6;
+        // The 3.29 row has only ~129 units between Rematch and Hire, and its buttons overhang the
+        // main panel's bottom edge by ~20 VU. Measure visible children so EXILE clears the whole
+        // stock row cleanly with visible separation.
+        var panelControl = game.Screens.GetPanelControl(GamePanel.MercenaryEncounter);
+        UiRect panel = panelControl?.Rect ?? default;
+        float footerBottom = panel.Y + panel.Height;
+        if (panelControl is not null && panel.Width > 0 && panel.Height > 0)
+        {
+            foreach (var child in panelControl.GetChildren())
+            {
+                if (!child.Visible || child.NativeHandle == 0 || child.NativeHandle == root.NativeHandle) continue;
+                var cr = child.Rect;
+                if (cr.Height > 0 && cr.Width > 0 && cr.X >= panel.X - 40 && cr.X + cr.Width <= panel.X + panel.Width + 40
+                    && cr.Y + cr.Height <= panel.Y + panel.Height + 120)
+                    footerBottom = Math.Max(footerBottom, cr.Y + cr.Height);
+            }
+        }
+        float x = MathF.Round(panel.X + (panel.Width - Width) / 2f);
+        float y = MathF.Round(Math.Max(footerBottom + 14f, panel.Y + panel.Height + 30f));
         if (y + Height > 1588)
         {
-            x = panel.X + panel.Width + 12;
-            y = panel.Y + panel.Height - Height - 12;
+            x = MathF.Round(panel.X + panel.Width + 12f);
+            y = MathF.Round(panel.Y + panel.Height - Height - 12f);
         }
         var position = root.Rect;
         if (panel != _lastPanel || _lastPanel == default || Math.Abs(position.X - x) > 1 || Math.Abs(position.Y - y) > 1)
@@ -208,7 +222,8 @@ internal sealed class ExilePanel : IDisposable
     }
 
     bool CenterDialog(IUiWindow dialog) => dialog.MoveTo(
-        _lastPanel.X + (_lastPanel.Width - DialogWidth) / 2, _lastPanel.Y + (_lastPanel.Height - DialogHeight) / 2);
+        MathF.Round(_lastPanel.X + (_lastPanel.Width - DialogWidth) / 2f),
+        MathF.Round(_lastPanel.Y + (_lastPanel.Height - DialogHeight) / 2f));
 
     void CloseDialog()
     {

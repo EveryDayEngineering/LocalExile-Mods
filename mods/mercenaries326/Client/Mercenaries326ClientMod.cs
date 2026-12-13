@@ -54,6 +54,7 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
     private volatile bool _rosterDirty;
     private volatile bool _goldChanged;
     private bool _inArea;
+    private bool _exileRequested;
 
     // LECE resets the handshake on a live-to-live socket swap, even without a Disconnected event.
     public bool IsServerEnabled => !_unloading && _state is { Enabled: true } state
@@ -141,10 +142,29 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
         if (_unloading || !_inArea || _context?.Net.IsHandshakeComplete != true || _session is null
             || state.Session != _session || state.Generation <= (_state?.Generation ?? 0)
             || state.Exiled is not { Length: <= ExileRules.Limit }) return;
+        bool hadOffer = _state?.Offer is not null;
         _state = state;
-        if (IsServerEnabled && _context.Game.Screens.IsPanelOpen(GamePanel.MercenaryEncounter))
+        bool encounterOpen = _context.Game.Screens.IsPanelOpen(GamePanel.MercenaryEncounter);
+        if (IsServerEnabled && encounterOpen && state.Offer is not null)
+        {
+            _exileRequested = false;
             _panel?.Update(state);
-        else _panel?.Hide();
+            return;
+        }
+        _panel?.Hide();
+        // When the server accepts an Exile duel (via UI or /merc326 exile), the encounter moves out
+        // of Stage.Talk (Offer becomes null). Dismiss the stock EncounterMercenaryLoadout window via
+        // Control::SetVisible(false) so the client immediately sends C->S 0x01d4 0 and unpauses the duel.
+        if (encounterOpen && (hadOffer || _exileRequested) && state.Offer is null)
+        {
+            _exileRequested = false;
+            if (_context.Game.Screens.GetPanelControl(GamePanel.MercenaryEncounter) is { Visible: true } encounter)
+                encounter.Visible = false;
+        }
+        else if (state.Offer is null)
+        {
+            _exileRequested = false;
+        }
     }
 
     private void Refresh()
@@ -158,6 +178,7 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
     {
         if (!IsServerEnabled || snapshot != _state || snapshot.Offer is not { Refusal: null } offer
             || _context is not { } context || !context.Game.Screens.IsPanelOpen(GamePanel.MercenaryEncounter)) return;
+        _exileRequested = true;
         context.Net.Send(new ExileRequest(snapshot.Session, snapshot.Generation, offer.AttributeMask, offer.WagerCost, replace));
     }
 
@@ -167,6 +188,7 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
         _state = null;
         _rosterDirty = false;
         _goldChanged = false;
+        _exileRequested = false;
         _panel?.Hide();
     }
 
