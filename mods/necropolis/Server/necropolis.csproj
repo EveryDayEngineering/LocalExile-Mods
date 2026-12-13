@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Necropolis league mod (Agents/docs/dev/modding.md). Mod.props is imported via Directory.Build.props. -->
+
+</Project>
