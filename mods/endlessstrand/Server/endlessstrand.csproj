@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Endless Strand (README.md): the server half, a project mod on the game module's public API. It brings the
+       Endless Strand league (Leagues/). -->
+</Project>

@@ -1,0 +1,35 @@
+# Endless Strand
+
+A custom league for LocalExile: no campaign, one map (the Strand) from level 1 to 100. Every boss takes you one Depth
+deeper; deeper Strands hit harder and drop more. Picks (a boon for you, a curse for the monsters) stack until you die,
+every 5th pick is a Pact that brings a league mechanic (Breach, Ritual, Delirium...) into every Strand, the Strand Forge
+trades currency for one-Strand boosts, Endless runs chain zone after zone for a bank you lose on death, and Prestige
+starts you over at level 1 for a tree of permanent bonuses.
+
+It brings its own league, **Endless Strand** (own characters and stash). Make a new character there.
+
+## Needs
+- LocalExile **0.7.4-beta** with the `InstancePacks` hook and the league rules `GemVendorsFollowLevel`, `QuestRewardsAtAnyNpc`,
+  `AscendancyChoiceInHideout` (LocalExile pull request #2181), and the Smuggler's Cache fix (#2182).
+- LocalExile-ClientExtender (LECE) **1.6.0 or newer** for the windows (HUD, picks, Forge, Prestige, Endless, help).
+  Waypoint builds the client part with the mod. Without it the league still runs but you won't see them.
+
+## Install
+1. Install Endless Strand from Waypoint's Browse panel.
+2. Restart all servers after installing, enabling or disabling the mod. The servers read league definitions at startup.
+3. Create a character in the Endless Strand league. A help window opens once per client plugin load; it stays on the `?` square.
+
+## Commands
+`/strand` (status), `/strand next`, `/strand reroll`, `/strand endless`, `/strand endless stop`, `/forge`, `/pact`,
+`/rogue`. Developer commands are disabled. Developer builds also require a loopback connection for these commands.
+
+## Saves
+Progress lives in `data/mods/endlessstrand/endlessstrand*.txt`. Records are keyed by character name and ID.
+Older name-only records are kept but no longer applied automatically, so a reused name cannot inherit someone else’s progress.
+Renaming a character starts a new progress record.
+
+Remove passive jewels before retiring. Prestige moves equipped gear to a Life tab. The Forge spends from private
+personal stash tabs in your hideout. Empty Life and Endless Haul tabs remain yours to manage.
+
+## Bugs and feedback
+Post in the Endless Strand forum thread with `logs/live-gateway.log`, your Depth, level and what you were doing.
