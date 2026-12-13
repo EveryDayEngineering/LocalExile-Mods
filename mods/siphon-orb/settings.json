@@ -15,6 +15,12 @@
       "label": "Allow Cross-Slot Replacement When Capacity Permits",
       "description": "When true, a stored Prefix may replace a Suffix (or vice versa) if the target item still stays within its Prefix/Suffix caps."
     },
+    "allowCrossClassImbue": {
+      "type": "bool",
+      "default": false,
+      "label": "Allow Cross-Item-Class Imbuing",
+      "description": "When false (default), Charged Orbs can only imbue modifiers onto destination items with compatible item classes, domains, and tags. Enable to allow unrestricted cross-class imbuing."
+    },
     "preserveExactRolledValues": {
       "type": "bool",
       "default": true,
@@ -25,7 +31,7 @@
       "type": "bool",
       "default": true,
       "label": "Enable Natural World Drops",
-      "description": "When true, Empty Orbs of Siphoning enter LocalExile's natural currency drop pool via DropDataProvider overlays."
+      "description": "When true, Empty Orbs of Siphoning enter LocalExile's natural currency drop pool via DropDataProvider overlays (gated to clients with the siphon-orb LECE plugin)."
     },
     "dropWeight": {
       "type": "number",

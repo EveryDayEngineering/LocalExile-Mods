@@ -34,6 +34,7 @@ internal sealed record SiphonSettings
 
     public int DefaultGrantCount { get; init; } = DefaultGrant;
     public bool AllowCrossSlotReplacement { get; init; } = true;
+    public bool AllowCrossClassImbue { get; init; } = false;
     public bool PreserveExactRolledValues { get; init; } = true;
     public bool EnableNaturalDrops { get; init; } = true;
     public double DropWeight { get; init; } = DefaultDropWeight;
