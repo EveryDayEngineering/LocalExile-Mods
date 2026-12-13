@@ -8,7 +8,11 @@ Applies customizable guaranteed outcomes when corrupting an uncorrupted, non-mir
 - **Force 23% Quality (`forceQuality23`):** Sets the corrupted gem's quality to `23%` on gems that support quality.
 - **Convert to Vaal Variant (`forceVaalVariant`):** Converts supported gems into their matching creatable Vaal variant while preserving transfigured variant matching and gem level scaling when `forceLevel21` is disabled. Gems without a Vaal variant keep their base gem type.
 
+While any override is active, unchecked options keep the original gem's corresponding properties. Turning off all three overrides or the master switch leaves the ordinary Vaal Orb roll intact. Changes only affect future rolls. Completed corruptions remain on the item.
+
 ## Chat Commands
+
+Anyone can check status. Only a loopback connection on the server machine can change the shared settings in chat.
 
 | Command | Description |
 | --- | --- |

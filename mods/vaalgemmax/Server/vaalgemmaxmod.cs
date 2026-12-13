@@ -1,3 +1,4 @@
+using System.Net;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
 
@@ -12,125 +13,94 @@ public sealed class VaalGemMaxMod : IMod
         bool ForceVaalVariant = true
     );
 
-    bool _enabled;
-    bool _forceLevel21;
-    bool _forceQuality23;
-    bool _forceVaalVariant;
-
-    IModContext _mod = null!;
+    readonly object _settingsLock = new();
+    volatile SettingsModel _settings = null!;
 
     public void Load(IModContext mod)
     {
-        _mod = mod;
-        var cfg = mod.Settings<SettingsModel>() ?? new SettingsModel();
-        Volatile.Write(ref _enabled, cfg.Enabled);
-        Volatile.Write(ref _forceLevel21, cfg.ForceLevel21);
-        Volatile.Write(ref _forceQuality23, cfg.ForceQuality23);
-        Volatile.Write(ref _forceVaalVariant, cfg.ForceVaalVariant);
-
+        _settings = mod.Settings<SettingsModel>();
         string id = mod.Manifest.Id;
-
-        // Intercept Vaal Orb crafting outcomes (including Hinekora's Lock foresight previews)
         GameEvents.CurrencyCrafted.Add(id, ctx =>
         {
-            if (!Volatile.Read(ref _enabled))
+            var settings = _settings;
+            if (!settings.Enabled || !(settings.ForceLevel21 || settings.ForceQuality23 || settings.ForceVaalVariant))
                 return;
 
-            bool lvl21 = Volatile.Read(ref _forceLevel21);
-            bool qual23 = Volatile.Read(ref _forceQuality23);
-            bool vaal = Volatile.Read(ref _forceVaalVariant);
-
-            if (!lvl21 && !qual23 && !vaal)
+            var catalog = Game.ItemsFor(ctx.Player);
+            var original = ctx.Before;
+            if (catalog.ByHash(ctx.CurrencyTypeHash)?.Id != CurrencyEffects.VaalOrb
+                || original.Corrupted || original.Mirrored || original.Vestigial
+                || !original.Components.Contains("SkillGem")
+                || ctx.Result is not { Corrupted: true, Mirrored: false, Vestigial: false } result
+                || !result.Components.Contains("SkillGem")
+                || catalog.ByHash(original.TypeHash) is not { Supported: true } type
+                || catalog.Gem(type) is not { MaxLevel: > 0 } gem
+                || (uint)original.GemVariant >= (uint)gem.Variants.Count)
                 return;
 
-            var catalog = Program.Items;
-            if (catalog.ByHash(ctx.CurrencyTypeHash) is not { Id: CurrencyEffects.VaalOrb })
+            // A normal Vaal Orb can already have converted the gem. Leave unrelated replacements alone.
+            if (result.TypeHash != original.TypeHash
+                && (gem.VaalBaseRow is not int row || catalog.Row(row)?.Hash != result.TypeHash))
                 return;
 
-            if (ctx.Before is not { Corrupted: false, Mirrored: false, Vestigial: false })
-                return;
-
-            if (!ctx.Before.Components.Contains("SkillGem"))
-                return;
-
-            if (catalog.ByHash(ctx.Before.TypeHash) is not { Supported: true } type)
-                return;
-
-            if (catalog.Gem(type) is not { MaxLevel: > 0, Variants.Count: > 0 } gem)
-                return;
-
-            ctx.Result = ApplyCustomCorruption(catalog, gem, ctx.Before, lvl21, qual23, vaal);
+            ctx.Result = ApplyCustomCorruption(catalog, gem, original, result, settings);
         });
 
-        GameEvents.Command(id, "vgm", "/vgm - Show Vaal Gem Max status and current settings",
-            (conn, _) => conn.Commands!.Reply(RenderStatus()));
+        GameEvents.Command(id, "vgm", "/vgm - Show Vaal Gem Max settings",
+            (conn, _) => conn.Commands!.Reply(RenderStatus(_settings)));
 
-        GameEvents.Command(id, "vgm_toggle", "/vgm_toggle - Toggle Vaal Gem Max on or off", (conn, _) =>
+        void Toggle(string command, string label, Func<SettingsModel, bool> get, Func<SettingsModel, bool, SettingsModel> set)
         {
-            bool next = !Volatile.Read(ref _enabled);
-            Volatile.Write(ref _enabled, next);
-            Save();
-            return conn.Commands!.Reply($"[Vaal Gem Max] Enabled: {State(next)}.");
-        });
+            GameEvents.Command(id, command, $"/{command} - Toggle {label}", (conn, args) =>
+            {
+                if (args.Length != 0) return conn.Commands!.Reply($"Usage: /{command}");
+                if (!IPEndPoint.TryParse(conn.Connection.Remote, out var remote) || !IPAddress.IsLoopback(remote.Address))
+                    return conn.Commands!.Reply("Only a local connection can change server settings.");
 
-        GameEvents.Command(id, "vgm_lvl", "/vgm_lvl - Toggle Force Max Level +1 (Level 21)", (conn, _) =>
-        {
-            bool next = !Volatile.Read(ref _forceLevel21);
-            Volatile.Write(ref _forceLevel21, next);
-            Save();
-            return conn.Commands!.Reply($"[Vaal Gem Max] Force Max Level +1: {State(next)}.");
-        });
+                bool next;
+                lock (_settingsLock)
+                {
+                    if (!mod.Lifetime.IsActive) return Task.CompletedTask;
+                    next = !get(_settings);
+                    var updated = set(_settings, next);
+                    mod.SaveSettings(updated);
+                    _settings = updated;
+                }
+                return conn.Commands!.Reply($"[Vaal Gem Max] {label} {State(next)}.");
+            });
+        }
 
-        GameEvents.Command(id, "vgm_qual", "/vgm_qual - Toggle Force 23% Quality", (conn, _) =>
-        {
-            bool next = !Volatile.Read(ref _forceQuality23);
-            Volatile.Write(ref _forceQuality23, next);
-            Save();
-            return conn.Commands!.Reply($"[Vaal Gem Max] Force 23% Quality: {State(next)}.");
-        });
-
-        GameEvents.Command(id, "vgm_vaal", "/vgm_vaal - Toggle Convert to Vaal Variant", (conn, _) =>
-        {
-            bool next = !Volatile.Read(ref _forceVaalVariant);
-            Volatile.Write(ref _forceVaalVariant, next);
-            Save();
-            return conn.Commands!.Reply($"[Vaal Gem Max] Convert to Vaal Variant: {State(next)}.");
-        });
-
-        mod.Log($"Vaal Gem Max v{mod.Manifest.Version} loaded: Enabled={_enabled}, Level21={_forceLevel21}, Quality23={_forceQuality23}, VaalVariant={_forceVaalVariant}");
+        Toggle("vgm_toggle", "Enabled", s => s.Enabled, (s, v) => s with { Enabled = v });
+        Toggle("vgm_lvl", "Max level +1", s => s.ForceLevel21, (s, v) => s with { ForceLevel21 = v });
+        Toggle("vgm_qual", "23% quality", s => s.ForceQuality23, (s, v) => s with { ForceQuality23 = v });
+        Toggle("vgm_vaal", "Vaal variant", s => s.ForceVaalVariant, (s, v) => s with { ForceVaalVariant = v });
     }
 
-    static Item ApplyCustomCorruption(
-        ItemCatalog catalog,
-        ItemCatalog.GemType gem,
-        Item original,
-        bool forceLevel21,
-        bool forceQuality23,
-        bool forceVaalVariant)
+    static Item ApplyCustomCorruption(ItemCatalog catalog, ItemCatalog.GemType gem, Item original,
+        Item rolled, SettingsModel settings)
     {
-        var result = original with { Corrupted = true };
-
-        // 1. Max level + 1 (GemExperience = -1 -> MaxLevel + 1, e.g., Level 21)
-        if (forceLevel21)
+        // Restore only the fields controlled by the corruption roll. Keep other subscribers' metadata.
+        var result = rolled with
         {
-            result = result with { GemExperience = -1 };
-        }
+            TypeHash = original.TypeHash,
+            Components = original.Components,
+            VisualIdentity = original.VisualIdentity,
+            GemVariant = original.GemVariant,
+            GemExperience = settings.ForceLevel21 ? -1 : original.GemExperience,
+            Quality = original.Quality,
+        };
 
-        // 2. 23% Quality
-        if (forceQuality23 && result.Components.Contains("Quality"))
-        {
-            result = result with { Quality = 23 };
-        }
-
-        // 3. Convert to matching creatable Vaal variant when available
-        if (forceVaalVariant
+        if (settings.ForceVaalVariant
             && !gem.IsVaal
             && gem.VaalBaseRow is int row
             && catalog.Row(row) is { Supported: true } vaalType
-            && catalog.Gem(vaalType) is { MaxLevel: > 0 } vaalGem
-            && vaalGem.Variants.FirstOrDefault(v => v.Creatable && v.Effect2 == gem.Variant(result.GemVariant).Effect) is { } variant)
+            && vaalType.Components.Contains("SkillGem")
+            && catalog.Gem(vaalType) is { IsVaal: true, MaxLevel: > 0 } vaalGem
+            && gem.Variant(original.GemVariant).Effect >= 0
+            && vaalGem.Variants.FirstOrDefault(v => v.Creatable
+                && (uint)v.Index < (uint)vaalGem.Variants.Count && v.Effect2 == gem.Variant(original.GemVariant).Effect) is { } variant)
         {
-            int effectiveXp = forceLevel21
+            int effectiveXp = settings.ForceLevel21
                 ? -1
                 : (vaalGem.Level(result.GemExperience) == gem.Level(result.GemExperience)
                     ? result.GemExperience
@@ -146,23 +116,16 @@ public sealed class VaalGemMaxMod : IMod
             };
         }
 
-        return result;
+        return settings.ForceQuality23 && result.Components.Contains("Quality")
+            ? result with { Quality = 23 } : result;
     }
 
     static string State(bool value) => value ? "ON" : "OFF";
 
-    string RenderStatus() => string.Join('\n',
-        $"=== [ VAAL GEM MAX v{_mod.Manifest.Version} ] ===",
-        $"  Enabled:                          {State(Volatile.Read(ref _enabled))}  (/vgm_toggle)",
-        $"  Force Max Level Plus:       {State(Volatile.Read(ref _forceLevel21))}  (/vgm_lvl)",
-        $"  Force Max Quality:           {State(Volatile.Read(ref _forceQuality23))}  (/vgm_qual)",
-        $"  Convert to Vaal Variant:   {State(Volatile.Read(ref _forceVaalVariant))}  (/vgm_vaal)"
-    );
-
-    void Save() => _mod.SaveSettings(new SettingsModel(
-        Volatile.Read(ref _enabled),
-        Volatile.Read(ref _forceLevel21),
-        Volatile.Read(ref _forceQuality23),
-        Volatile.Read(ref _forceVaalVariant)
-    ));
+    static string RenderStatus(SettingsModel s) => string.Join('\n',
+        "Vaal Gem Max",
+        $"Enabled {State(s.Enabled)} (/vgm_toggle)",
+        $"Max level +1 {State(s.ForceLevel21)} (/vgm_lvl)",
+        $"23% quality {State(s.ForceQuality23)} (/vgm_qual)",
+        $"Vaal variant {State(s.ForceVaalVariant)} (/vgm_vaal)");
 }
