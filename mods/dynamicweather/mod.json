@@ -3,10 +3,11 @@
   "name": "Dynamic Weather & Time",
   "description": "Adds configurable per-area chances for time-of-day lighting, global .env weather, and optional .ao particle weather layers with indoor/outdoor, biome, and hot/cold vibe coherence.",
   "author": "marshmellion",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "compatibleClientVersions": [
     "0.7.2-beta",
-    "0.7.3-beta"
+    "0.7.3-beta",
+    "0.8.0-beta"
   ],
   "kind": "script",
   "leagues": "all",
