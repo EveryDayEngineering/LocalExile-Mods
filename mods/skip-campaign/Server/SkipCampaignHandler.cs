@@ -72,7 +72,7 @@ public interface ISkipCampaignPlayerWorld
 
     bool HasQuestFlag(string flag, bool earnedOnly = false);
     Task<bool> SetLevelAsync(int level, string? reason = null, CancellationToken cancellationToken = default);
-    Task SetQuestFlagsAsync(IEnumerable<string> flags, bool on = true, CancellationToken cancellationToken = default);
+    Task GrantCampaignFlagsAsync(IEnumerable<string> flags, bool reconcileImportedPoints, CancellationToken cancellationToken = default);
     Task<int> GrantWaypointsAsync(IEnumerable<string> areaIds, string? reason = null, CancellationToken cancellationToken = default);
     Task<ushort> SetRefundPointsAsync(ushort points, CancellationToken cancellationToken = default);
     Task<int> AwardAscendancyAsync(IEnumerable<string> awardKeys, CancellationToken cancellationToken = default);
@@ -329,7 +329,9 @@ public sealed class SkipCampaignHandler
             List<string> questFlags = BuildQuestFlagList(cfg);
             if (questFlags.Count > 0)
             {
-                await world.SetQuestFlagsAsync(questFlags, on: true, cancellationToken).ConfigureAwait(false);
+                // Waypoint's passive budget is consumed at login. Its source marker survives normalization.
+                bool imported = world.GetCharacterData("pob.source") is not null;
+                await world.GrantCampaignFlagsAsync(questFlags, imported, cancellationToken).ConfigureAwait(false);
             }
 
             IReadOnlyList<string> waypoints = cfg.CampaignWaypoints ?? SkipCampaignProtocol.DefaultCampaignWaypoints;

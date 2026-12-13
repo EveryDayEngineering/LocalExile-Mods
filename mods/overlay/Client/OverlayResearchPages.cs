@@ -39,6 +39,9 @@ public sealed partial class OverlayClientMod
     int _driftCount;
     float _lastDriftCells;
     float _maxDriftCells;
+    (int ClientX, int ClientY, int ServerX, int ServerY)? _lastPositions;
+    long _stableSinceMs;
+    bool _stationary;
 
     readonly float[] _frameMsRing = new float[ChartCapacity];
     int _frameMsHead;
@@ -54,6 +57,7 @@ public sealed partial class OverlayClientMod
 
     // ── Packet counters & notes ──
     OverlayPacketResp? _packetSnap;
+    DateTime _packetSnapReceivedUtc;
     long _lastPacketReqMs;
     string _packetFilter = "";
     string _packetHideCsv = "";
@@ -386,23 +390,55 @@ public sealed partial class OverlayClientMod
 
     // ───────────────────────── RESEARCH: Sync & Timing ─────────────────────────
 
+    void ResetDrift()
+    {
+        _lastPositions = null;
+        _stationary = false;
+        _lastDriftCells = _maxDriftCells = 0;
+        _driftCount = _driftHead = 0;
+    }
+
+    void SampleDrift(OverlaySyncTick tick, WorldEntitySnapshot? local)
+    {
+        // The client snapshot is newer than the server tick. Let both positions settle before comparing.
+        _stationary = false;
+        if (local is null)
+        {
+            _lastPositions = null;
+            return;
+        }
+
+        var positions = (local.GridX, local.GridY, tick.GridX, tick.GridY);
+        if (_lastPositions != positions || tick.ServerTimeMs < _stableSinceMs)
+        {
+            _lastPositions = positions;
+            _stableSinceMs = tick.ServerTimeMs;
+            return;
+        }
+        if (tick.ServerTimeMs - _stableSinceMs < 200) return;
+
+        _stationary = true;
+        float dx = local.GridX - tick.GridX;
+        float dy = local.GridY - tick.GridY;
+        _lastDriftCells = MathF.Sqrt(dx * dx + dy * dy);
+        _maxDriftCells = Math.Max(_maxDriftCells, _lastDriftCells);
+        PushSample(_driftRing, ref _driftHead, ref _driftCount, _lastDriftCells);
+    }
+
     void DrawSyncPage(IOverlayDraw ui, IClientContext ctx)
     {
         WorldEntitySnapshot? local = ctx.Game.World.GetLocalPlayer();
         ui.SeparatorText("Client vs Server Position Drift");
-        ui.Text($"Current drift: {_lastDriftCells:0.00} cells   |   Peak drift: {_maxDriftCells:0.00} cells   |   Threshold: 1.50 cells");
+        ui.Text($"Last stationary drift: {_lastDriftCells:0.00} cells   |   Peak drift: {_maxDriftCells:0.00} cells   |   Threshold: 1.50 cells");
         ui.SameLine();
         if (ui.SmallButton("Reset Peak"))
-        {
-            _maxDriftCells = 0f;
-            _driftCount = 0;
-            _driftHead = 0;
-        }
+            ResetDrift();
+        if (!_stationary) ui.TextDisabled("Waiting for both positions to settle.");
         if (local is not null && _lastSync is { } s)
             ui.TextDisabled($"Client ({local.GridX}, {local.GridY})   vs   Server ({s.GridX}, {s.GridY})   |   Delta ({local.GridX - s.GridX:+#;-#;0}, {local.GridY - s.GridY:+#;-#;0})");
 
         int n = CopyRing(_driftRing, _driftHead, _driftCount, _plotScratch);
-        ui.BeginPlot("Position Drift (cells)##drift_plot", -1f, 220f * ui.Scale, xLabel: "Sync ticks", yLabel: "Cells", autoFit: true);
+        ui.BeginPlot("Position Drift (cells)##drift_plot", -1f, 220f * ui.Scale, xLabel: "Stationary samples", yLabel: "Cells", autoFit: true);
         if (n > 0)
             ui.PlotLine("Drift", _plotScratch.AsSpan(0, n), OverlayColors.Accent, shaded: true);
         ui.PlotHorizontalLine("1.5 cell warn", 1.5, OverlayColors.Warn);
@@ -458,7 +494,11 @@ public sealed partial class OverlayClientMod
         ctx.Net.Send(new OverlayPacketReq(reset, 128), OverlayProtocol.PacketReqType);
     }
 
-    void OnPacketResp(OverlayPacketResp resp) => _packetSnap = resp;
+    void OnPacketResp(OverlayPacketResp resp)
+    {
+        _packetSnap = resp;
+        _packetSnapReceivedUtc = DateTime.UtcNow;
+    }
 
     void DrawPacketsPage(IOverlayDraw ui)
     {
@@ -598,7 +638,7 @@ public sealed partial class OverlayClientMod
         _checklists.Add(new ChecklistDoc("Built-in Smoke Checklist",
         [
             new("login", "Verify login & town spawn", "Check Status chips: DX12/VULKAN, BRIDGE OK, SYNC OK."),
-            new("walk", "Walk around & check drift", "Confirm Sync page stays under 1.50 cells."),
+            new("walk", "Walk around & check drift", "Stop moving, then check stationary drift on Sync stays under 1.50 cells."),
             new("minimap", "Inspect walkable minimap", "Pan, zoom, and right-click teleport to a walkable cell."),
             new("console", "Run slash command", "Test /overlay or /commands in Console with Tab completion."),
             new("transition", "Change areas", "Enter an adjacent area and confirm minimap reloads."),
@@ -882,6 +922,8 @@ public sealed partial class OverlayClientMod
         w.WriteBoolean("available", _packetSnap is not null);
         if (_packetSnap is { } ps)
         {
+            w.WriteNumber("ageMs", Math.Max(0L, (long)(DateTime.UtcNow - _packetSnapReceivedUtc).TotalMilliseconds));
+            w.WriteString("receivedUtc", _packetSnapReceivedUtc);
             w.WriteNumber("totalOutgoing", ps.TotalOutgoing);
             w.WriteNumber("packetsPerSec", ps.PacketsPerSec);
             w.WriteStartArray("outgoing");
@@ -896,8 +938,26 @@ public sealed partial class OverlayClientMod
             }
             w.WriteEndArray();
         }
+        else w.WriteNull("ageMs");
         w.WriteEndObject();
     });
+
+    string HandleDriftAction(string? body)
+    {
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("reset", out var reset) && reset.ValueKind == JsonValueKind.True)
+                    ResetDrift();
+            }
+            catch (JsonException) { return """{"error":"invalid_json"}"""; }
+        }
+        RequestSyncIfIdle(Environment.TickCount64);
+        return BuildDriftJson();
+    }
 
     string BuildDriftJson() => WriteJson(w =>
     {
@@ -906,6 +966,7 @@ public sealed partial class OverlayClientMod
         w.WriteNumber("lastDriftCells", MathF.Round(_lastDriftCells, 3));
         w.WriteNumber("maxDriftCells", MathF.Round(_maxDriftCells, 3));
         w.WriteNumber("samples", _driftCount);
+        w.WriteBoolean("stationary", _stationary);
         if (_lastSync is { } s)
         {
             w.WriteNumber("serverGridX", s.GridX);

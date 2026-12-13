@@ -15,7 +15,7 @@ namespace LocalExile.Mods.Overlay.Client;
 public sealed partial class OverlayClientMod : IClientMod
 {
     sealed record PageDef(string Id, string Label, string Group, bool IsDebug = false, string Summary = "");
-    sealed record ResultEntry(DateTime Utc, string Command, bool Ok, double ElapsedMs, IReadOnlyList<string> Lines);
+    sealed record ResultEntry(DateTime Utc, int RequestId, string Command, bool? Ok, double ElapsedMs, IReadOnlyList<string> Lines);
     sealed record ToastEntry(string Text, uint Color, long ExpiresAtMs);
     readonly record struct CachedLogRow(uint Color, string Text);
 
@@ -82,7 +82,7 @@ public sealed partial class OverlayClientMod : IClientMod
     bool _autoScale = true;
     float _manualScale = 1.0f;
     bool _opaqueBackground = true;
-    bool _showHudStripWhenHidden = true;
+    bool _showHudStripWhenHidden;
     ushort _hkNextStep = 0x77; // F8
     ushort _hkPrevStep = 0x76; // F7
     ushort _hkMarkPass = 0x78; // F9
@@ -222,8 +222,12 @@ public sealed partial class OverlayClientMod : IClientMod
 
         // Delegated loopback playtest control actions (no sockets in mod).
         context.TrackDisposable(ov.RegisterControlAction("results", _ => BuildResultsJson()));
-        context.TrackDisposable(ov.RegisterControlAction("packets", _ => BuildPacketsJson()));
-        context.TrackDisposable(ov.RegisterControlAction("drift", _ => BuildDriftJson()));
+        context.TrackDisposable(ov.RegisterControlAction("packets", _ =>
+        {
+            RequestPackets(reset: false);
+            return BuildPacketsJson();
+        }));
+        context.TrackDisposable(ov.RegisterControlAction("drift", HandleDriftAction));
         context.TrackDisposable(ov.RegisterControlAction("navigate", HandleNavigateAction));
         context.TrackDisposable(ov.RegisterControlAction("cmd", HandleControlCmdAction));
 
@@ -311,6 +315,8 @@ public sealed partial class OverlayClientMod : IClientMod
 
     void OnAreaLeft(string _)
     {
+        _lastSync = null;
+        ResetDrift();
         _minimapChunks.Clear();
         _minimapChunkCount = 0;
     }
@@ -322,6 +328,8 @@ public sealed partial class OverlayClientMod : IClientMod
         _lastServerGen = 0;
         _worldSnapshot = null;
         _packetSnap = null;
+        _packetSnapReceivedUtc = default;
+        ResetDrift();
         _cmdChunks.Clear();
         _cmdExpectedChunkCount = 0;
         _cachedHelpCmdName = "";
@@ -362,15 +370,8 @@ public sealed partial class OverlayClientMod : IClientMod
             _lastHelloAttemptMs = now;
             TrySendHello();
         }
-        else if (ctx.Game.Screens.IsInGame && _hello is not null && ctx.Game.Overlay.IsVisible
-            && now - _lastSyncAtMs >= Math.Max(_hello.SyncIntervalMs * 2, 500)
-            && now - _lastSyncReqMs >= Math.Max(_hello.SyncIntervalMs, 400))
-        {
-            // Idle towns may not fire AreaTick continuously; pull a sync snapshot on demand while open.
-            _lastSyncReqMs = now;
-            try { ctx.Net.Send(new OverlaySyncReq(ctx.Game.Lifecycle.CurrentArea?.Hash16 ?? 0), OverlayProtocol.SyncReqType); }
-            catch (Exception) { }
-        }
+        else if (ctx.Game.Overlay.IsVisible)
+            RequestSyncIfIdle(now);
 
         // Poll packet counters at 1 Hz only while the Packets page is visible.
         if (ctx.Game.Overlay.IsVisible && _activePage == "packets" && _hello is { AllowPacketCounters: true } && now - _lastPacketReqMs > 1000)
@@ -388,6 +389,18 @@ public sealed partial class OverlayClientMod : IClientMod
             PushSample(_tickMsRing, ref _tickMsHead, ref _tickMsCount, _lastSync?.TickMs ?? 0f);
             PushSample(_pktRateRing, ref _pktRateHead, ref _pktRateCount, _lastSync?.OutgoingPacketsPerSec ?? 0f);
         }
+    }
+
+    // Idle towns may not fire AreaTick continuously. Share the throttle with control-plane polls.
+    void RequestSyncIfIdle(long now)
+    {
+        if (_ctx is not { } ctx || _hello is not { } hello || !ctx.Game.Screens.IsInGame
+            || now - _lastSyncAtMs < Math.Max(hello.SyncIntervalMs * 2, 500)
+            || now - _lastSyncReqMs < Math.Max(hello.SyncIntervalMs, 400)) return;
+
+        _lastSyncReqMs = now;
+        try { ctx.Net.Send(new OverlaySyncReq(ctx.Game.Lifecycle.CurrentArea?.Hash16 ?? 0), OverlayProtocol.SyncReqType); }
+        catch (Exception) { }
     }
 
     void TrySendHello()
@@ -429,7 +442,7 @@ public sealed partial class OverlayClientMod : IClientMod
     {
         lock (_dataGate)
         {
-            _results.Insert(0, new ResultEntry(DateTime.UtcNow, resp.CommandLine, resp.Ok, resp.ElapsedMs, resp.Lines));
+            _results.Insert(0, new ResultEntry(DateTime.UtcNow, resp.RequestId, resp.CommandLine, resp.Ok, resp.ElapsedMs, resp.Lines));
             if (_results.Count > MaxResults) _results.RemoveRange(MaxResults, _results.Count - MaxResults);
             _resultsDirty = true;
         }
@@ -442,7 +455,7 @@ public sealed partial class OverlayClientMod : IClientMod
     {
         lock (_dataGate)
         {
-            _results.Insert(0, new ResultEntry(DateTime.UtcNow, $"[{ack.Action}]", ack.Ok, 0.0, [ack.Message]));
+            _results.Insert(0, new ResultEntry(DateTime.UtcNow, ack.RequestId, $"[{ack.Action}]", ack.Ok, 0.0, [ack.Message]));
             if (_results.Count > MaxResults) _results.RemoveRange(MaxResults, _results.Count - MaxResults);
             _resultsDirty = true;
         }
@@ -464,6 +477,8 @@ public sealed partial class OverlayClientMod : IClientMod
                 _lastServerGen = tick.ServerGeneration;
             }
         }
+        if (_lastSync is not { } previous || tick.AreaHash != previous.AreaHash || tick.AreaSeed != previous.AreaSeed)
+            ResetDrift();
         _lastSync = tick;
         _lastSyncAtMs = Environment.TickCount64;
 
@@ -474,15 +489,7 @@ public sealed partial class OverlayClientMod : IClientMod
             _charInputsSeeded = true;
         }
 
-        if (_ctx?.Game.World.GetLocalPlayer() is { } local)
-        {
-            float dx = local.GridX - tick.GridX;
-            float dy = local.GridY - tick.GridY;
-            float drift = MathF.Sqrt((dx * dx) + (dy * dy));
-            _lastDriftCells = drift;
-            if (drift > _maxDriftCells) _maxDriftCells = drift;
-            PushSample(_driftRing, ref _driftHead, ref _driftCount, drift);
-        }
+        SampleDrift(tick, _ctx?.Game.World.GetLocalPlayer());
 
         if (tick.HasWalkable
             && (tick.AreaHash != _minimapAreaHash || tick.AreaSeed != _minimapAreaSeed)
@@ -558,11 +565,11 @@ public sealed partial class OverlayClientMod : IClientMod
         }
     }
 
-    void SendCommand(string raw)
+    (int RequestId, string Via)? SendCommand(string raw)
     {
-        if (_ctx is not { } ctx) return;
+        if (_unloading || _ctx is not { } ctx) return null;
         string trimmed = raw.Trim();
-        if (string.IsNullOrEmpty(trimmed)) return;
+        if (string.IsNullOrEmpty(trimmed)) return null;
 
         if (_cmdHistory.Count == 0 || !string.Equals(_cmdHistory[^1], trimmed, StringComparison.Ordinal))
         {
@@ -571,23 +578,22 @@ public sealed partial class OverlayClientMod : IClientMod
         }
         _cmdHistoryIndex = -1;
 
+        int id = Interlocked.Increment(ref _nextReqId);
         if (_hello is not null)
         {
-            int id = Interlocked.Increment(ref _nextReqId);
             ctx.Net.Send(new OverlayCmdReq(id, trimmed), OverlayProtocol.CmdReqType);
+            return (id, "overlay_bridge");
         }
-        else
+
+        string line = trimmed.StartsWith('/') ? trimmed : "/" + trimmed;
+        ctx.Game.Chat.SendLine(line);
+        lock (_dataGate)
         {
-            // Graceful fallback when server half hasn't handshaked yet.
-            string line = trimmed.StartsWith('/') ? trimmed : "/" + trimmed;
-            ctx.Game.Chat.SendLine(line);
-            lock (_dataGate)
-            {
-                _results.Insert(0, new ResultEntry(DateTime.UtcNow, line, true, 0, ["Sent via chat fallback (bridge not connected)."]));
-                if (_results.Count > MaxResults) _results.RemoveRange(MaxResults, _results.Count - MaxResults);
-                _resultsDirty = true;
-            }
+            _results.Insert(0, new ResultEntry(DateTime.UtcNow, id, line, null, 0, ["Sent via chat fallback (bridge not connected)."]));
+            if (_results.Count > MaxResults) _results.RemoveRange(MaxResults, _results.Count - MaxResults);
+            _resultsDirty = true;
         }
+        return (id, "chat_fallback");
     }
 
     void SendWorldAction(string action, int x = 0, int y = 0, string target = "", bool flagValue = true)
@@ -999,7 +1005,7 @@ public sealed partial class OverlayClientMod : IClientMod
             if (local is not null)
             {
                 KvRow(ui, "Entity ID", $"0x{local.EntityId:x} ({local.EntityId})");
-                KvRow(ui, "Client Grid Pos", $"({local.GridX}, {local.GridY})  drift={_lastDriftCells:0.00} cells");
+                KvRow(ui, "Client Grid Pos", $"({local.GridX}, {local.GridY})  last stationary drift={_lastDriftCells:0.00} cells");
                 KvRow(ui, "Client World Pos", $"({local.Position.X:0.0}, {local.Position.Y:0.0}, {local.Position.Z:0.0})");
             }
             ui.EndTable();
@@ -1620,7 +1626,7 @@ public sealed partial class OverlayClientMod : IClientMod
         {
             foreach (ResultEntry r in snap)
             {
-                uint c = r.Ok ? OverlayColors.Ok : OverlayColors.Bad;
+                uint c = r.Ok switch { true => OverlayColors.Ok, false => OverlayColors.Bad, null => OverlayColors.Muted };
                 ui.TextColored(c, $"[{r.Utc:HH:mm:ss}] {r.Command} ({r.ElapsedMs:0.0} ms)");
                 foreach (string line in r.Lines)
                     ui.TextWrapped("  " + line);
@@ -1998,25 +2004,34 @@ public sealed partial class OverlayClientMod : IClientMod
         try
         {
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-            if (doc.RootElement.TryGetProperty("command", out var c) && c.ValueKind == JsonValueKind.String)
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("command", out var c) && c.ValueKind == JsonValueKind.String)
             {
                 string cmd = (c.GetString() ?? "").Trim();
                 if (cmd.Length > 0)
                 {
-                    OnGameThread(() => SendCommand(cmd));
+                    // LECE dispatches control actions on the game thread. Report the route actually used.
+                    if (SendCommand(cmd) is not { } sent)
+                        return """{"queued":false,"error":"unavailable"}""";
                     return WriteJson(w =>
                     {
                         w.WriteStartObject();
-                        w.WriteBoolean("ok", true);
-                        w.WriteString("queued", cmd);
-                        w.WriteString("via", _hello is not null ? "overlay_bridge" : "chat_fallback");
+                        w.WriteBoolean("queued", true);
+                        w.WriteNumber("requestId", sent.RequestId);
+                        w.WriteString("command", cmd);
+                        w.WriteString("via", sent.Via);
                         w.WriteEndObject();
                     });
                 }
             }
         }
+        catch (InvalidOperationException ex)
+        {
+            // LECE can reject a send synchronously, e.g. chat at the login screen.
+            _ctx?.Logger.Warn($"Command could not be queued: {ex.Message}");
+            return """{"queued":false,"error":"send_failed"}""";
+        }
         catch (JsonException) { }
-        return """{"ok":false,"error":"missing_command"}""";
+        return """{"queued":false,"ok":false,"error":"missing_command"}""";
     }
 
     string BuildResultsJson()
@@ -2034,7 +2049,10 @@ public sealed partial class OverlayClientMod : IClientMod
                 w.WriteStartObject();
                 w.WriteString("utc", r.Utc.ToString("O", Inv));
                 w.WriteString("command", r.Command);
-                w.WriteBoolean("ok", r.Ok);
+                w.WriteNumber("requestId", r.RequestId);
+                if (r.Ok is bool ok) w.WriteBoolean("ok", ok);
+                else w.WriteNull("ok");
+                w.WriteString("status", r.Ok switch { true => "ok", false => "failed", null => "sent" });
                 w.WriteNumber("elapsedMs", r.ElapsedMs);
                 w.WriteStartArray("lines");
                 foreach (string l in r.Lines) w.WriteStringValue(l);

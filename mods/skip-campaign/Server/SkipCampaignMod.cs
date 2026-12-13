@@ -268,8 +268,45 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         public Task<bool> SetLevelAsync(int level, string? reason = null, CancellationToken cancellationToken = default) =>
             world.SetLevelAsync(level, reason);
 
-        public Task SetQuestFlagsAsync(IEnumerable<string> flags, bool on = true, CancellationToken cancellationToken = default) =>
-            world.SetQuestFlagsAsync(flags, on);
+        public async Task GrantCampaignFlagsAsync(IEnumerable<string> flags, bool reconcileImportedPoints,
+            CancellationToken cancellationToken = default)
+        {
+            if (!reconcileImportedPoints || player.Character.ExtraPassivePoints == 0)
+            {
+                await world.SetQuestFlagsAsync(flags, on: true).ConfigureAwait(false);
+                return;
+            }
+
+            // Use the same gate and commit/publish split as Game.SetQuestFlags. PublishQuestFlags sends
+            // 0x0033 for passive rewards, so the save and live budget must agree before publication.
+            await player.Character.QuestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ushort extra = player.Character.ExtraPassivePoints;
+                Game.QuestFlagCommit? change = Saves.Atomically(() =>
+                {
+                    int before = Game.QuestPassivePoints(player);
+                    var committed = Game.CommitQuestFlags(player, flags);
+                    if (committed is null) return null;
+
+                    int added = Game.QuestPassivePoints(player) - before;
+                    if (added > 0)
+                    {
+                        extra = (ushort)Math.Max(0, extra - added);
+                        CharacterSaves.SetExtraPassivePoints(CharacterName, extra);
+                    }
+                    return committed;
+                });
+                if (change is null) return;
+
+                player.Character.ExtraPassivePoints = extra;
+                await Game.PublishQuestFlags(player, change).ConfigureAwait(false);
+            }
+            finally
+            {
+                player.Character.QuestGate.Release();
+            }
+        }
 
         public Task<int> GrantWaypointsAsync(IEnumerable<string> areaIds, string? reason = null, CancellationToken cancellationToken = default) =>
             world.GrantWaypointsAsync(areaIds, reason);
