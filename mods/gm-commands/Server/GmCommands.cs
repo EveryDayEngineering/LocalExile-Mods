@@ -59,7 +59,7 @@ static class GmCommands
         int x, int y, float degrees, int blockerSize, string what)
     {
         player.SetBlocker(id, x, y, blockerSize);
-        await Send(player, InstanceProtocol.Teleport(id, x, y, 0x7fffffff), $"{what} 0x{id:x} to ({x}, {y})");
+        await Send(player, TeleportPacket(id, x, y), $"{what} 0x{id:x} to ({x}, {y})");
         await Send(player, InstanceHideoutEditing.Rotation(id, degrees * MathF.PI / 180), $"{what} turned {degrees}°");
         await player.Commands!.Reply($"{what} at ({x}, {y}), {degrees}°");
     }
@@ -67,6 +67,27 @@ static class GmCommands
     // The stat commands' values: a stat buff on the player's entity in its area (AreaStatBuffs), added like any other
     // source and gone with the area. One owner per command, so /set_speed and /set_aoe never undo /set_stat's stats.
     static readonly object StatBuff = new(), SpeedBuff = new(), AoeBuff = new();
+
+    // Through 0.7.3-beta Supported allows a Transformed item without its original, which crashes the inventory.
+    internal static bool CanCreateStandalone(ItemCatalog.BaseType type) =>
+        type.Supported && !type.Components.Contains("Transformed");
+
+    /// <summary>Why /item or /gem cannot create this type on its own.</summary>
+    internal static string Unsupported(string name, ItemCatalog.BaseType type)
+    {
+        // List unknown components first, even if the item also requires an original.
+        var unwritable = type.Components.Where(c => !Item.Supported.Contains(c)).Distinct(StringComparer.Ordinal).ToList();
+        if (unwritable.Count > 0)
+            return $"{name} has components the server cannot write yet: {string.Join(", ", unwritable)}.";
+        // A Transformed type is only an item together with the item it was made from (in the game data today: the Energy
+        // Blades).
+        if (type.Components.Contains("Transformed"))
+            return $"{name} only exists as another item transformed by a skill (e.g. Energy Blade), not on its own.";
+        if (type.Components.Count == 0)
+            return $"{name} has no item components in the game data, so the server can't make it.";
+        // The fallback covers any rule BaseType.Supported gains later without naming a wrong reason.
+        return $"{name} isn't supported by the server ({string.Join(", ", type.Components)}).";
+    }
 
     static void SetBuffStat(Player player, object owner, uint stat, int? value)
     {
@@ -230,9 +251,9 @@ static class GmCommands
                 return;
             }
             if (ItemsFor(player).Find(query) is not { } type) { await player.Commands!.Reply($"No item type \"{query}\""); return; }
-            if (!type.Supported)
+            if (!CanCreateStandalone(type))
             {
-                await player.Commands!.Reply($"{type} has components the server cannot write yet: {string.Join(", ", type.Components.Where(c => !Item.Supported.Contains(c)))}");
+                await player.Commands!.Reply(Unsupported($"{type}", type));
                 return;
             }
             var items = ItemsOf(player);
@@ -315,7 +336,7 @@ static class GmCommands
                 throw new ArgumentException("/wp_place [x y degrees]");
             float radians = degrees * MathF.PI / 180;
             player.MoveWaypoint(waypoint with { GridX = x, GridY = y, Rotation = radians });
-            await Send(player, InstanceProtocol.Teleport(WaypointCatalog.ObjectId, x, y, 0x7fffffff), $"waypoint to ({x}, {y})");
+            await Send(player, TeleportPacket(WaypointCatalog.ObjectId, x, y), $"waypoint to ({x}, {y})");
             await Send(player, InstanceHideoutEditing.Rotation(WaypointCatalog.ObjectId, radians), $"waypoint turned {degrees}°");
             await player.Commands!.Reply($"Waypoint at ({x}, {y}), {degrees}°");
         })
@@ -683,9 +704,9 @@ static class GmCommands
             if (ItemsFor(player).Error is { } error) { await player.Commands!.Reply(error); return; }
             string query = string.Join(' ', args);
             if (ItemsFor(player).FindGem(query) is not var (type, variant) || ItemsFor(player).Gem(type) is not { } gem) { await player.Commands!.Reply($"No gem \"{query}\""); return; }
-            if (!type.Supported)
+            if (!CanCreateStandalone(type))
             {
-                await player.Commands!.Reply($"{variant.Name} has components the server cannot write yet: {string.Join(", ", type.Components.Where(c => !Item.Supported.Contains(c)))}");
+                await player.Commands!.Reply(Unsupported(variant.Name, type));
                 return;
             }
             int level = numbers.Count > 0 ? numbers[0] : 1, quality = numbers.Count > 1 ? numbers[1] : 0;
@@ -1696,7 +1717,7 @@ static class GmCommands
         {
             if (MonsterArg(player, args, 0) is not { } id) { await player.Commands!.Reply("No such monster."); return; }
             var (x, y) = NextToPlayer(player);
-            await Send(player, InstanceProtocol.Teleport(id, x, y), $"0x01b7 teleport monster 0x{id:x} to ({x}, {y})");
+            await Send(player, TeleportPacket(id, x, y), $"0x01b7 teleport monster 0x{id:x} to ({x}, {y})");
             player.Area.Monsters[id].Walk = player.NewMonsterWalk(id, x, y, player.Area.Monsters[id].Walk.Speed,
                 LivingCollision.Size(player.Area.Monsters[id]), player.Area.Monsters[id].Rarity == MonsterRarity.Unique);
         })

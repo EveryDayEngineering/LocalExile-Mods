@@ -28,6 +28,9 @@ progress, a boss's stage skipped), `life <pct>` moves its life, `anim <index> [s
 shows what is near, nearest first. Without an id the nearest living monster is used, and the reply names it; the id
 (hex) may lead or trail the verb. `/ai off` first keeps a scripted fight from playing on its own.
 
+**Unsupported types.** In 1.8.2, `/item` and `/gem` explain why a type cannot be created and leave the inventory unchanged.
+Energy Blade needs an original item, so these commands also reject standalone blades on LocalExile v0.7.3-beta and earlier.
+
 **Top rolls.** `/item <name> max` gives the item as well rolled as it can be (`/item Mageblood max`,
 `/item Vaal Regalia rare max`), and `/item_max` does the same to the item on the cursor. Every implicit and explicit
 value is at the top of its range (a unique's own range where it has one), and armour gets the top base defence roll. On a
