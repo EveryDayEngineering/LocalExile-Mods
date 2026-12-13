@@ -20,20 +20,13 @@ public static class StashQolProtocol
     public const string BulkUseKeybindId = "stashqol.bulk_use";
     public const string CustomAffinityRouteId = "stashqol.custom_affinity";
 
-    public const string SlotDepositAllId = "stashqol.deposit_all";
-    public const string SlotSortInventoryId = "stashqol.sort_inventory";
-    public const string SlotRegexRollerId = "stashqol.regex_roller";
-    public const string SlotPobImportId = "stashqol.pob_import";
-    public const string SlotVendorAllId = "stashqol.vendor_all";
-    public const string SlotUpgradeMapsId = "stashqol.upgrade_maps";
-    public const string SlotUpgradeOilsId = "stashqol.upgrade_oils";
+    public const string VendorButtonUiPath = "Metadata/UI/Mods/StashQol/VendorButton.ui";
+    public const int MaxPobCharacters = 1024 * 1024;
+    public const int ConfirmationSeconds = 12;
 
-    public const int MainInventoryWidth = 12;
-    public const int MainInventoryHeight = 5;
     public const int MaxRegexRollsHardCap = 2000;
     public const int RegexTimeoutMilliseconds = 50;
     public const int MaxBulkUseHardCap = 500;
-    public const ushort BlightMaxStackSize = 5000;
 
     public const string StackedDeckMetadata = "Metadata/Items/DivinationCards/DivinationCardDeck";
     public const string OrbOfRegretMetadata = "Metadata/Items/Currency/CurrencyPassiveRefund";
@@ -57,89 +50,46 @@ public static class StashQolProtocol
         "Silver Oil",
         "Golden Oil",
     ];
+    public static bool SelfUse(string path) => path is
+        StackedDeckMetadata or OrbOfRegretMetadata or OrbOfUnmakingMetadata;
+
+    // Only intercept repeatable crafting currencies. Unknown stacks keep their native right click.
+    public static bool Targeted(string path) => path is
+        ChaosOrbMetadata or "Metadata/Items/Currency/CurrencyRerollMagic"
+        or "Metadata/Items/Currency/CurrencyRerollSocketColours"
+        or "Metadata/Items/Currency/CurrencyRerollSocketNumbers"
+        or "Metadata/Items/Currency/CurrencyRerollSocketLinks"
+        or "Metadata/Items/Currency/CurrencyModValues"
+        or "Metadata/Items/Currency/CurrencyRerollImplicit"
+        or "Metadata/Items/Currency/CurrencyArmourQuality"
+        or "Metadata/Items/Currency/CurrencyWeaponQuality"
+        or "Metadata/Items/Currency/CurrencyFlaskQuality"
+        or "Metadata/Items/Currency/CurrencyMapQuality"
+        or "Metadata/Items/Currency/CurrencyGemQuality";
 }
 
-/// <summary>Deposits eligible main-inventory items into affinity tabs (or fallback tab).</summary>
-public sealed record DepositAllRequest(
-    int? FallbackTabIndex,
-    bool RespectAffinities = true);
-
-/// <summary>Vendors eligible items in the specified personal stash tab via <c>VendorQuote</c>.</summary>
-public sealed record VendorAllRequest(
-    int TabIndex,
-    bool Confirmed = false);
-
-/// <summary>Sorts and deterministically bin-packs the character's 12×5 main inventory.</summary>
-public sealed record InventorySortRequest(
-    bool IncludeExpanded = false);
-
-/// <summary>Upgrades 3-to-1 normal group-0 maps inside the specified Map Stash tab.</summary>
-public sealed record UpgradeMapTiersRequest(
-    int MapTabIndex,
-    int? SpecificTier = null,
-    bool IncludeCorrupted = false);
-
-/// <summary>Cascades 3-to-1 upgrades across the 13-tier Blight oil chain in the Blight Stash tab.</summary>
-public sealed record UpgradeBlightOilsRequest(
-    int BlightTabIndex,
-    string? StopAtTier = null);
-
-/// <summary>Rolls a currency item onto a target item until its rendered modifiers match <paramref name="Pattern"/>.</summary>
-public sealed record RollUntilRegexRequest(
-    uint TargetInventoryId,
-    uint TargetItemId,
-    int TargetGridX,
-    int TargetGridY,
-    string CurrencyMetadataPath,
-    string Pattern,
-    int MaxRolls = 200,
-    bool IgnoreCase = true,
-    bool MatchFullCard = false);
-
-/// <summary>Executes bulk stack use triggered by <c>Ctrl+Shift+RMB</c> on a hovered inventory or stash item.</summary>
-public sealed record BulkUseRequest(
-    uint HoveredInventoryId,
-    uint HoveredItemId,
-    int HoveredGridX,
-    int HoveredGridY,
-    string HoveredMetadataPath,
-    uint HoveredStackSize,
-    uint? CursorSourceInventoryId = null,
-    uint? CursorItemId = null,
-    string? CursorMetadataPath = null,
-    uint CursorStackSize = 0,
-    int MaxActions = 200);
-
-/// <summary>Imports a PoB passive tree plan (Base64/zlib, XML, or node list) and optionally applies connected nodes.</summary>
-public sealed record PobImportRequest(
-    string Payload,
-    bool AutoApplyOnLevelUp = true,
-    bool ApplyImmediately = true);
-
-/// <summary>Toggles automatic passive allocation on <c>GameEvents.LevelUp</c>.</summary>
+// The SDK tab Id is the inventory id, not the ordinal or the tab's textual database id.
+public sealed record StashIdentity(int Index, uint Id, int Type, uint Mode, uint Flags, bool IsRemoveOnly);
+public sealed record ItemLocation(uint InventoryId, uint ItemId, int GridX, int GridY, string MetadataPath);
+public sealed record DepositAllRequest(StashIdentity Tab);
+public sealed record VendorAllRequest(StashIdentity Tab, string? ConfirmationToken, Guid RequestId);
+public sealed record InventorySortRequest(bool IncludeExpanded);
+public sealed record UpgradeMapTiersRequest(StashIdentity Tab, int? SpecificTier, bool IncludeCorrupted);
+public sealed record UpgradeBlightOilsRequest(StashIdentity Tab, string? StopAtTier);
+public sealed record CaptureRequest(StashIdentity Tab, ItemLocation Target, string CurrencyMetadataPath, Guid RequestId);
+public sealed record CaptureNotification(Guid RequestId, Guid Revision, string Name, string Currency, int Available);
+public sealed record RollUntilRegexRequest(StashIdentity Tab, ItemLocation Target, Guid Revision,
+    string CurrencyMetadataPath, string Pattern, int MaxRolls, bool IgnoreCase, bool MatchFullCard);
+public sealed record BulkUseRequest(ItemLocation Hovered, ItemLocation? CursorSource, StashIdentity? Tab, int MaxActions);
+public sealed record PobImportRequest(string Payload, bool AutoApplyOnLevelUp, bool ApplyImmediately);
 public sealed record PobToggleAutoApplyRequest(bool Enabled);
-
-/// <summary>Clears any stored PoB passive plan for the active character.</summary>
-public sealed record PobClearPlanRequest();
-
-/// <summary>Server-to-client QoL execution summary displayed via <c>IToastService</c> and open dialog status labels.</summary>
-public sealed record StashQolToastNotification(
-    string Feature,
-    string Title,
-    string Message,
-    string Severity = "Info",
-    int AffectedCount = 0,
-    bool RequiresConfirmation = false,
-    int? PendingTabIndex = null);
-
-/// <summary>One custom stash affinity rule routing matching items to a zero-based personal stash tab index.</summary>
-public sealed record CustomAffinityRouteRule(
-    string Pattern,
-    ushort TabIndex);
-
-/// <summary>Server-to-client sync of configured custom stash affinity routes for <c>IStashAffinityService</c>.</summary>
-public sealed record CustomAffinitySyncNotification(
-    IReadOnlyList<CustomAffinityRouteRule> Routes);
+public sealed record PobClearPlanRequest(bool Confirmed);
+public sealed record StashQolToastNotification(string Feature, string Title, string Message,
+    string Severity = "Info", string? ConfirmationToken = null, Guid? RequestId = null);
+public sealed record CustomAffinityRouteRule(string Pattern, ushort TabIndex);
+public sealed record CustomAffinitySyncNotification(IReadOnlyList<CustomAffinityRouteRule> Routes,
+    IReadOnlyDictionary<uint, string> Classes, int MaxRegexRolls, bool VendorAllRequiresConfirmation,
+    int BulkUseMaxActions, bool PobAutoApplyOnLevelUp, bool UpgradeCorruptedMaps, int PlanNodes, bool PlanAutoApply);
 
 /// <summary>
 /// Shared parser and matcher for custom stash affinity rules (<c>ClassOrMetadataOrBaseName=TabIndex</c>),
@@ -193,17 +143,13 @@ public static class CustomAffinityMatcher
         };
     }
 
-    public static ushort? FindMatch(
+    public static IEnumerable<ushort> Matches(
         IReadOnlyList<CustomAffinityRouteRule> rules,
         string? metadataPath,
         string? baseName,
         string? itemClass = null)
     {
-        if (rules.Count == 0)
-        {
-            return null;
-        }
-
+        if (rules.Count == 0) yield break;
         string path = (metadataPath ?? string.Empty).Replace('\\', '/');
         string? gearClass = ClassifyGear(path, itemClass);
 
@@ -212,11 +158,9 @@ public static class CustomAffinityMatcher
             CustomAffinityRouteRule rule = rules[i];
             if (MatchesRule(rule.Pattern, path, baseName, itemClass, gearClass))
             {
-                return rule.TabIndex;
+                yield return rule.TabIndex;
             }
         }
-
-        return null;
     }
 
     private static bool MatchesRule(

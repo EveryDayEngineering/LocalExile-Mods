@@ -1,12 +1,10 @@
 {
   "id": "stashqol",
   "name": "Stash QoL",
-  "description": "Adds stash and inventory QoL actions (Deposit All, Vendor All, 12x5 Inventory Sort, Map 3-to-1 Upgrade, Blight Oil Cascade, Regex Item Roller, Ctrl+Shift+RMB Bulk Stack Use, PoB Passive Auto-Apply, and custom stash affinities) with optional LECE native UI and /stashqol chat fallback.",
+  "description": "Adds an optional stash action rail, affinity deposits, inventory sorting, bulk sales and upgrades, regex crafting, stack use and Path of Building passive plans.",
   "author": "mrnamwen",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "compatibleClientVersions": [
-    "0.7.1-beta",
-    "0.7.2-beta",
     "0.7.3-beta"
   ],
   "kind": "feature",
@@ -17,7 +15,7 @@
   "enabled": true,
   "nativeClient": {
     "required": false,
-    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "sdkVersionRange": ">=1.7.0 <2.0.0",
     "supportedBuilds": [
       "3.29.3d",
       "3.29.3c"
@@ -26,7 +24,8 @@
     "payloadDir": "client-assets",
     "overlays": [
       "Metadata/UI/Mods/StashQol/RegexRoller.ui",
-      "Metadata/UI/Mods/StashQol/PobImport.ui"
+      "Metadata/UI/Mods/StashQol/PobImport.ui",
+      "Metadata/UI/Mods/StashQol/VendorButton.ui"
     ],
     "replaces": [],
     "rawAccess": false,
@@ -36,9 +35,347 @@
     "contentRegistries": [],
     "serverHalf": {
       "id": "stashqol",
-      "minVersion": "1.0.0",
+      "minVersion": "1.2.0",
       "supportsGracefulFallback": true,
       "channelName": "stashqol"
-    }
+    },
+    "spritePatches": [
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolDepositNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Deposit.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolDepositNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Deposit.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolDepositHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Deposit.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolDepositHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Deposit.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolDepositDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Deposit.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolDepositDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Deposit.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolSortNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Sort.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolSortNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Sort.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolSortHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Sort.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolSortHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Sort.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolSortDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Sort.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolSortDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Sort.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolRegexNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Regex.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolRegexNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Regex.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolRegexHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Regex.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolRegexHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Regex.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolRegexDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Regex.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolRegexDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Regex.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolPobNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Pob.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolPobNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Pob.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolPobHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Pob.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolPobHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Pob.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolPobDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Pob.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolPobDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Pob.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolVendorNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Vendor.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolVendorNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Vendor.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolVendorHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Vendor.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolVendorHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Vendor.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolVendorDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Vendor.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolVendorDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/Vendor.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolUpgradeMapsNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeMaps.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolUpgradeMapsNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeMaps.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolUpgradeMapsHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeMaps.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolUpgradeMapsHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeMaps.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolUpgradeMapsDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeMaps.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolUpgradeMapsDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeMaps.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolUpgradeOilsNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeOils.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolUpgradeOilsNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeOils.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolUpgradeOilsHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeOils.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolUpgradeOilsHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeOils.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/StashQolUpgradeOilsDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeOils.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/StashQolUpgradeOilsDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/StashQol/UpgradeOils.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      }
+    ]
   }
 }

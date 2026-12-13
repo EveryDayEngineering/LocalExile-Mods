@@ -1,17 +1,10 @@
-using System.Collections.Concurrent;
-using System.Globalization;
-using GameServer.Core;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
 
 namespace LocalExile.Mods.StashQol;
 
-/// <summary>
-/// LocalExile Gateway <see cref="IMod"/> entry point for <c>stashqol</c>.
-/// Bridges optional LECE client messages over zero-dependency <see cref="NativeBridgeProtocol"/> (<c>HostRuleset 0xA0</c>),
-/// auto-allocates planned PoB passives on <see cref="GameEvents.LevelUp"/>, and exposes <c>/stashqol</c>
-/// for graceful vanilla-client usage without LECE.
-/// </summary>
 public sealed class StashQolMod : IMod, IDisposable
 {
     sealed record RawSettings(
@@ -23,418 +16,162 @@ public sealed class StashQolMod : IMod, IDisposable
         List<string>? CustomAffinityRoutes = null);
 
     private const string CommandUsage =
-        "/stashqol [deposit [tab] | sort | vendor <tab> [confirm] | maps [tab] [tier] | oils [tab] [stopTier] | affinity [list|add <pattern> <tab>|remove <pattern>|clear] | status | help]";
+        "/stashqol [deposit [tab] | sort [expanded] | vendor <tab> [confirm] | maps [tab] [tier] | oils [tab] [stopTier] | affinity [list|add <pattern> <tab>|remove <pattern>|clear] | status | help]";
 
-    private readonly NativeBridgeProtocol _bridge = new();
-    private readonly List<IDisposable> _subscriptions = [];
-    private readonly ConcurrentDictionary<string, int> _pendingChatVendorConfirm = new(StringComparer.Ordinal);
-
-    private LocalExileStashQolBackend? _backend;
-    private StashQolEngine? _engine;
-    private StatDescriptions? _statDescriptions;
-    private bool _disposed;
+    private readonly NativeBridgeProtocol bridge = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private StashQolEngine engine = null!;
+    private StashQolSettings settings = null!;
 
     public void Load(IModContext mod)
     {
-        _statDescriptions = TryLoadStatDescriptions(mod.Log);
-        StashQolSettings settings = LoadSettings(mod);
-
-        _backend = new LocalExileStashQolBackend(_statDescriptions, mod.Log);
-        _engine = new StashQolEngine(_backend, settings);
-
+        settings = LoadSettings(mod);
+        engine = new(settings, lifetime.Token);
         string id = mod.Manifest.Id;
-        _subscriptions.Add(GameEvents.Packet(InstanceRulesets.ActionId).Add(id, HandleRulesetAction));
-        _subscriptions.Add(GameEvents.PlayerLeaving.Add(id, OnPlayerLeaving));
-        _subscriptions.Add(GameEvents.LevelUp.Add(id, OnLevelUp));
-        _subscriptions.Add(GameEvents.Command(id, "stashqol", CommandUsage, HandleCommand));
-
-        int routeCount = settings.CustomAffinityRoutes?.Count ?? 0;
-        mod.Log($"Loaded Stash QoL (maxRegexRolls={settings.MaxRegexRolls}, vendorConfirm={settings.VendorAllRequiresConfirmation}, bulkMax={settings.BulkUseMaxActions}, pobAutoApply={settings.PobAutoApplyOnLevelUp}, upgradeCorruptedMaps={settings.UpgradeCorruptedMaps}, customAffinities={routeCount}).");
+        GameEvents.Packet(InstanceRulesets.ActionId).Add(id, (p, packet) => bridge.Handle(p, packet, Sync, Dispatch));
+        GameEvents.AreaTick.Add(id, GameEvents.Always((p, _) => bridge.Replay(p, Sync)));
+        GameEvents.PlayerLeaving.Add(id, (p, _) =>
+        {
+            bridge.Remove(p);
+            engine.Forget(p);
+            return Task.CompletedTask;
+        });
+        GameEvents.LevelUp.Add(id, LevelUp);
+        GameEvents.Command(id, "stashqol", CommandUsage, HandleCommand);
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lifetime.Cancel();
+        bridge.Clear();
+        engine.Clear();
+        lifetime.Dispose();
+    }
 
-        foreach (IDisposable sub in _subscriptions)
+    private Task Sync(Player p) => bridge.Ready(p) && !lifetime.IsCancellationRequested
+        ? bridge.Send(p, engine.Sync(p), QolJson.Default.CustomAffinitySyncNotification)
+        : Task.CompletedTask;
+
+    private Task Toast(Player p, StashQolToastNotification note) =>
+        bridge.Send(p, note, QolJson.Default.StashQolToastNotification);
+
+    private async Task Dispatch(Player p, string type, string json)
+    {
+        if (lifetime.IsCancellationRequested || p.Closed || p.LeavingArea) return;
+        var dto = QolJson.Default;
+        T Read<T>(JsonTypeInfo<T> info) => JsonSerializer.Deserialize(json, info) ?? throw new JsonException();
+        string feature = type switch
         {
-            sub.Dispose();
+            nameof(CaptureRequest) or nameof(RollUntilRegexRequest) => "regex",
+            nameof(PobImportRequest) or nameof(PobClearPlanRequest) or nameof(PobToggleAutoApplyRequest) => "pob",
+            nameof(VendorAllRequest) => "vendor",
+            _ => "stash"
+        };
+        try
+        {
+            if (type == nameof(VendorAllRequest))
+            {
+                await Toast(p, await engine.Vendor(p, Read(dto.VendorAllRequest)));
+                return;
+            }
+            if (type == nameof(CaptureRequest))
+            {
+                await bridge.Send(p, engine.CaptureTarget(p, Read(dto.CaptureRequest)), dto.CaptureNotification);
+                return;
+            }
+            string result = type switch
+            {
+                nameof(DepositAllRequest) => await engine.Deposit(p, Read(dto.DepositAllRequest).Tab),
+                nameof(InventorySortRequest) => await engine.Sort(p, Read(dto.InventorySortRequest)),
+                nameof(UpgradeMapTiersRequest) => await engine.UpgradeMaps(p, Read(dto.UpgradeMapTiersRequest)),
+                nameof(UpgradeBlightOilsRequest) => await engine.UpgradeOils(p, Read(dto.UpgradeBlightOilsRequest)),
+                nameof(RollUntilRegexRequest) => await engine.RollUntilMatch(p, Read(dto.RollUntilRegexRequest)),
+                nameof(BulkUseRequest) => await engine.BulkUse(p, Read(dto.BulkUseRequest)),
+                nameof(PobImportRequest) => await engine.Import(p, Read(dto.PobImportRequest)),
+                nameof(PobToggleAutoApplyRequest) => engine.Toggle(p, Read(dto.PobToggleAutoApplyRequest).Enabled),
+                nameof(PobClearPlanRequest) => StashQolEngine.ClearPlan(p, Read(dto.PobClearPlanRequest)),
+                _ => throw new JsonException()
+            };
+            if (feature == "pob") await Sync(p);
+            await Toast(p, new(feature, "Stash QoL", result));
         }
-
-        _subscriptions.Clear();
-        _pendingChatVendorConfirm.Clear();
-        _bridge.Clear();
-        _engine?.Clear();
-        _engine = null;
-        _backend = null;
-        _statDescriptions = null;
+        catch (JsonException) { await Toast(p, new(feature, "Stash QoL", "Invalid request. Check the client version.", "Error")); }
+        catch (Refusal ex) { await Toast(p, new(feature, "Stash QoL", ex.Message, "Warning")); }
     }
 
-    private Task<bool> HandleRulesetAction(Player player, byte[] message)
+    private async Task LevelUp(Player p, int previous, int current)
     {
-        if (_disposed || _engine is null) return Task.FromResult(false);
-        return _bridge.TryHandleRulesetActionAsync(
-            player,
-            message,
-            HandleClientMessageAsync,
-            OnClientPluginHandshakeAsync);
+        string? result;
+        try { result = await engine.LevelUp(p, previous, current); }
+        catch (Refusal ex) { result = ex.Message; }
+        if (result is null) return;
+        if (bridge.Ready(p)) await Toast(p, new("pob", "PoB Auto-Apply", result));
+        else await Reply(p, result);
     }
 
-    private Task OnClientPluginHandshakeAsync(Player player)
-    {
-        if (_disposed || _engine is null) return Task.CompletedTask;
-        IReadOnlyList<CustomAffinityRouteRule> routes = _engine.GetEffectiveAffinityRoutes(player);
-        return routes.Count > 0
-            ? _bridge.SendCustomAffinitiesAsync(player, routes)
-            : Task.CompletedTask;
-    }
+    private static Task Reply(Player player, string message) => Client.For(player).SendChat($"[Stash QoL] {message}");
 
-    private async Task HandleClientMessageAsync(Player player, string messageType, string payloadJson)
+    private async Task HandleCommand(Player p, string[] args)
     {
-        if (_disposed || _engine is not { } engine) return;
-
-        switch (messageType)
+        int? Number(int index) => args.Length <= index ? null :
+            ushort.TryParse(args[index], out var value) ? value : throw new Refusal("Expected a non-negative number.");
+        string sub = args.FirstOrDefault()?.ToLowerInvariant() ?? "help";
+        try
         {
-            case nameof(DepositAllRequest):
+            string message;
+            switch (sub)
             {
-                DepositAllRequest req = NativeBridgeProtocol.ReadDepositAllRequest(payloadJson) ?? new DepositAllRequest(null);
-                DepositAllOutcome outcome = engine.ExecuteDepositAll(player, req);
-                await SendToastAsync(player, "deposit_all", "Deposit All", outcome.Message, outcome.Success ? "Success" : "Warning", outcome.DepositedCount).ConfigureAwait(false);
-                break;
-            }
-            case nameof(VendorAllRequest):
-            {
-                VendorAllRequest req = NativeBridgeProtocol.ReadVendorAllRequest(payloadJson) ?? new VendorAllRequest(-1);
-                VendorAllOutcome outcome = engine.ExecuteVendorAll(player, req);
-                string severity = outcome.RequiresConfirmation ? "Warning" : outcome.Success ? "Success" : "Error";
-                await SendToastAsync(
-                    player,
-                    "vendor_all",
-                    "Vendor All",
-                    outcome.Message,
-                    severity,
-                    outcome.SoldCount,
-                    outcome.RequiresConfirmation,
-                    outcome.RequiresConfirmation ? req.TabIndex : null).ConfigureAwait(false);
-                break;
-            }
-            case nameof(InventorySortRequest):
-            {
-                InventorySortRequest req = NativeBridgeProtocol.ReadInventorySortRequest(payloadJson) ?? new InventorySortRequest();
-                InventorySortOutcome outcome = engine.ExecuteInventorySort(player, req);
-                await SendToastAsync(player, "inventory_sort", "Inventory Sort", outcome.Message, outcome.Success ? "Success" : "Warning", outcome.MovedCount).ConfigureAwait(false);
-                break;
-            }
-            case nameof(UpgradeMapTiersRequest):
-            {
-                UpgradeMapTiersRequest req = NativeBridgeProtocol.ReadUpgradeMapTiersRequest(payloadJson) ?? new UpgradeMapTiersRequest(-1);
-                MapUpgradeOutcome outcome = engine.ExecuteMapTierUpgrades(player, req);
-                await SendToastAsync(player, "upgrade_maps", "Map Upgrade 3->1", outcome.Message, outcome.Success && outcome.UpgradedCount > 0 ? "Success" : "Info", outcome.UpgradedCount).ConfigureAwait(false);
-                break;
-            }
-            case nameof(UpgradeBlightOilsRequest):
-            {
-                UpgradeBlightOilsRequest req = NativeBridgeProtocol.ReadUpgradeBlightOilsRequest(payloadJson) ?? new UpgradeBlightOilsRequest(-1);
-                BlightOilUpgradeOutcome outcome = engine.ExecuteBlightOilUpgrades(player, req);
-                await SendToastAsync(player, "upgrade_oils", "Blight Oils", outcome.Message, outcome.Success && outcome.TotalUpgrades > 0 ? "Success" : "Info", outcome.TotalUpgrades).ConfigureAwait(false);
-                break;
-            }
-            case nameof(RollUntilRegexRequest):
-            {
-                RollUntilRegexRequest req = NativeBridgeProtocol.ReadRollUntilRegexRequest(payloadJson)
-                    ?? new RollUntilRegexRequest(0, 0, 0, 0, StashQolProtocol.ChaosOrbMetadata, string.Empty);
-                RegexRollOutcome outcome = engine.ExecuteRollUntilRegex(player, req);
-                string severity = outcome.Matched ? "Success" : outcome.Success ? "Warning" : "Error";
-                await SendToastAsync(player, "regex_roll", "Regex Roller", outcome.Message, severity, outcome.RollsUsed).ConfigureAwait(false);
-                break;
-            }
-            case nameof(BulkUseRequest):
-            {
-                BulkUseRequest req = NativeBridgeProtocol.ReadBulkUseRequest(payloadJson)
-                    ?? new BulkUseRequest(0, 0, 0, 0, string.Empty, 0);
-                BulkUseOutcome outcome = await engine.ExecuteBulkUseAsync(player, req).ConfigureAwait(false);
-                await SendToastAsync(player, "bulk_use", "Bulk Stack Use", outcome.Message, outcome.Success ? "Success" : "Warning", outcome.ActionsExecuted).ConfigureAwait(false);
-                break;
-            }
-            case nameof(PobImportRequest):
-            {
-                PobImportRequest req = NativeBridgeProtocol.ReadPobImportRequest(payloadJson) ?? new PobImportRequest(string.Empty);
-                PobApplyOutcome outcome = await engine.ImportAndApplyPobPlanAsync(player, req).ConfigureAwait(false);
-                await SendToastAsync(player, "pob_passives", "PoB Passives", outcome.Message, outcome.Success ? "Success" : "Error", outcome.AllocatedNodes.Count).ConfigureAwait(false);
-                break;
-            }
-            case nameof(PobToggleAutoApplyRequest):
-            {
-                PobToggleAutoApplyRequest req = NativeBridgeProtocol.ReadPobToggleAutoApplyRequest(payloadJson) ?? new PobToggleAutoApplyRequest(true);
-                engine.SetPobAutoApply(player, req.Enabled);
-                await SendToastAsync(player, "pob_passives", "PoB Auto-Apply", req.Enabled ? "Enabled auto-apply on level up." : "Disabled auto-apply on level up.", "Info").ConfigureAwait(false);
-                break;
-            }
-            case nameof(PobClearPlanRequest):
-            {
-                engine.ClearPobPlan(player);
-                await SendToastAsync(player, "pob_passives", "PoB Passives", "Cleared stored PoB passive plan.", "Info").ConfigureAwait(false);
-                break;
-            }
-        }
-    }
-
-    private async Task OnLevelUp(Player player, int prevLevel, int newLevel)
-    {
-        if (_disposed || _engine is not { } engine) return;
-        PobApplyOutcome outcome = await engine.OnLevelUpAsync(player, prevLevel, newLevel).ConfigureAwait(false);
-        if (outcome.AllocatedNodes.Count == 0) return;
-
-        if (_bridge.IsPluginReady(player))
-        {
-            await SendToastAsync(
-                player,
-                "pob_passives",
-                $"Level {newLevel} Auto-Passives",
-                outcome.Message,
-                "Success",
-                outcome.AllocatedNodes.Count).ConfigureAwait(false);
-        }
-        else
-        {
-            await Client.For(player).SendChat($"[Stash QoL] {outcome.Message}").ConfigureAwait(false);
-        }
-    }
-
-    private Task OnPlayerLeaving(Player player, string reason)
-    {
-        _ = reason;
-        if (player.Closed)
-        {
-            string connKey = LocalExileStashQolBackend.ConnectionKeyOf(player);
-            _bridge.Remove(player);
-            _pendingChatVendorConfirm.TryRemove(connKey, out _);
-            _engine?.OnPlayerLeft(connKey);
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private async Task HandleCommand(Player player, string[] args)
-    {
-        if (_disposed || _engine is not { } engine) return;
-        string sub = args.Length > 0 ? args[0].Trim().ToLowerInvariant() : "help";
-
-        switch (sub)
-        {
-            case "deposit":
-            {
-                int? fallbackTab = args.Length > 1 && int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tab)
-                    ? tab
-                    : null;
-                DepositAllOutcome outcome = engine.ExecuteDepositAll(player, new DepositAllRequest(fallbackTab, RespectAffinities: true));
-                await ReplyAsync(player, outcome.Message).ConfigureAwait(false);
-                break;
-            }
-            case "sort":
-            {
-                InventorySortOutcome outcome = engine.ExecuteInventorySort(player, new InventorySortRequest());
-                await ReplyAsync(player, outcome.Message).ConfigureAwait(false);
-                break;
-            }
-            case "vendor":
-            {
-                if (args.Length < 2 || !int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tabIndex))
-                {
-                    await ReplyAsync(player, "Usage: /stashqol vendor <tabIndex> [confirm]").ConfigureAwait(false);
-                    return;
-                }
-
-                string connKey = LocalExileStashQolBackend.ConnectionKeyOf(player);
-                bool explicitConfirm = args.Length > 2 && args[2].Equals("confirm", StringComparison.OrdinalIgnoreCase);
-                bool latchedConfirm = _pendingChatVendorConfirm.TryGetValue(connKey, out int pendingTab) && pendingTab == tabIndex;
-                bool confirmed = explicitConfirm || latchedConfirm;
-
-                VendorAllOutcome outcome = engine.ExecuteVendorAll(player, new VendorAllRequest(tabIndex, confirmed));
-                if (outcome.RequiresConfirmation)
-                {
-                    _pendingChatVendorConfirm[connKey] = tabIndex;
-                    await ReplyAsync(player, $"{outcome.Message} Run '/stashqol vendor {tabIndex} confirm' (or repeat the command) to sell.").ConfigureAwait(false);
-                }
-                else
-                {
-                    _pendingChatVendorConfirm.TryRemove(connKey, out _);
-                    await ReplyAsync(player, outcome.Message).ConfigureAwait(false);
-                }
-
-                break;
-            }
-            case "maps":
-            {
-                int mapTab = -1;
-                int? specificTier = null;
-                if (args.Length > 1 && int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedTab))
-                {
-                    mapTab = parsedTab;
-                }
-
-                if (args.Length > 2 && int.TryParse(args[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedTier))
-                {
-                    specificTier = parsedTier;
-                }
-
-                MapUpgradeOutcome outcome = engine.ExecuteMapTierUpgrades(player, new UpgradeMapTiersRequest(mapTab, specificTier, IncludeCorrupted: false));
-                await ReplyAsync(player, outcome.Message).ConfigureAwait(false);
-                break;
-            }
-            case "oils":
-            {
-                int blightTab = -1;
-                string? stopTier = null;
-                if (args.Length > 1)
-                {
-                    if (int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedTab))
+                case "deposit" when args.Length <= 2:
+                    message = await engine.Deposit(p, engine.ChatTab(p, Number(1)));
+                    break;
+                case "sort" when args.Length == 1 || args is [_, "expanded"]:
+                    message = await engine.Sort(p, new(args.Length == 2));
+                    break;
+                case "vendor" when args.Length == 2 || args is [_, _, "confirm"]:
+                    var vendor = new VendorAllRequest(engine.ChatTab(p, Number(1)), args.Length == 3 ? "confirm" : null, Guid.NewGuid());
+                    message = (await engine.Vendor(p, vendor, chat: true)).Message;
+                    break;
+                case "maps" when args.Length <= 3:
+                    message = await engine.UpgradeMaps(p, new(engine.ChatTab(p, Number(1), StashRules.Map),
+                        Number(2), settings.UpgradeCorruptedMaps));
+                    break;
+                case "oils":
+                    bool hasTab = args.Length > 1 && ushort.TryParse(args[1], out _);
+                    int start = hasTab ? 2 : 1;
+                    message = await engine.UpgradeOils(p, new(engine.ChatTab(p, hasTab ? Number(1) : null, StashRules.Blight),
+                        args.Length > start ? string.Join(' ', args.Skip(start)) : null));
+                    break;
+                case "affinity":
+                    switch (args.ElementAtOrDefault(1)?.ToLowerInvariant() ?? "list")
                     {
-                        blightTab = parsedTab;
-                        if (args.Length > 2)
-                        {
-                            stopTier = string.Join(" ", args.Skip(2)).Trim();
-                        }
+                        case "add" when args.Length >= 4:
+                            engine.EditRoutes(p, string.Join(' ', args[2..^1]).Trim('"'), (ushort)Number(args.Length - 1)!.Value);
+                            break;
+                        case "remove" when args.Length >= 3:
+                            engine.EditRoutes(p, string.Join(' ', args[2..]).Trim('"'), null);
+                            break;
+                        case "clear" when args.Length == 2: engine.EditRoutes(p, null, null); break;
+                        case "list": break;
+                        default: throw new Refusal(CommandUsage);
                     }
-                    else
-                    {
-                        stopTier = string.Join(" ", args.Skip(1)).Trim();
-                    }
-                }
-
-                BlightOilUpgradeOutcome outcome = engine.ExecuteBlightOilUpgrades(player, new UpgradeBlightOilsRequest(blightTab, stopTier));
-                await ReplyAsync(player, outcome.Message).ConfigureAwait(false);
-                break;
+                    await Sync(p);
+                    var routes = engine.Routes(p);
+                    message = routes.Count == 0 ? "No custom affinities." :
+                        string.Join(", ", routes.Select(r => $"{r.Pattern}={r.TabIndex}"));
+                    break;
+                case "status":
+                    var sync = engine.Sync(p);
+                    message = $"LECE {(bridge.Ready(p) ? "connected" : "offline")}. Regex cap {sync.MaxRegexRolls}, " +
+                        $"bulk cap {sync.BulkUseMaxActions}, vendor confirm {sync.VendorAllRequiresConfirmation}, " +
+                        $"corrupted maps {sync.UpgradeCorruptedMaps}, {sync.Routes.Count} affinities, " +
+                        $"PoB {sync.PlanNodes} nodes, auto-apply {sync.PlanAutoApply}.";
+                    break;
+                default: message = CommandUsage; break;
             }
-            case "affinity":
-            {
-                await HandleAffinityCommandAsync(player, engine, args.Skip(1).ToArray()).ConfigureAwait(false);
-                break;
-            }
-            case "status":
-            {
-                StashQolSettings cfg = engine.Settings;
-                var status = _bridge.StatusOf(player);
-                string clientState = status is { HasStashQolPlugin: true }
-                    ? "LECE stashqol plugin connected"
-                    : status is { HasNativeHost: true }
-                        ? "LECE host connected (stashqol client plugin not loaded)"
-                        : "vanilla client (using /stashqol chat commands)";
-                QolPobPlan? plan = engine.GetPobPlan(player);
-                string pobState = plan is null
-                    ? "none"
-                    : $"{plan.Nodes.Count} nodes (auto-apply={(plan.AutoApplyOnLevelUp ? "ON" : "OFF")})";
-                IReadOnlyList<CustomAffinityRouteRule> routes = engine.GetEffectiveAffinityRoutes(player);
-
-                await ReplyAsync(player, string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"maxRegexRolls={cfg.MaxRegexRolls}, vendorConfirm={cfg.VendorAllRequiresConfirmation}, bulkMax={cfg.BulkUseMaxActions}, pobAutoApply={cfg.PobAutoApplyOnLevelUp}, upgradeCorruptedMaps={cfg.UpgradeCorruptedMaps} | PoB: {pobState} | custom affinities: {routes.Count} | client: {clientState}."))
-                    .ConfigureAwait(false);
-                break;
-            }
-            default:
-            {
-                await ReplyAsync(player, CommandUsage).ConfigureAwait(false);
-                break;
-            }
+            await Reply(p, message);
         }
+        catch (Refusal ex) { await Reply(p, ex.Message); }
     }
-
-    private async Task HandleAffinityCommandAsync(Player player, StashQolEngine engine, string[] args)
-    {
-        string action = args.Length > 0 ? args[0].Trim().ToLowerInvariant() : "list";
-        switch (action)
-        {
-            case "add":
-            {
-                if (args.Length < 3 || !ushort.TryParse(args[^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out ushort tabIndex))
-                {
-                    await ReplyAsync(player, "Usage: /stashqol affinity add <ItemClassOrBaseName> <tabIndex>").ConfigureAwait(false);
-                    return;
-                }
-
-                string pattern = string.Join(" ", args.Skip(1).Take(args.Length - 2)).Trim().Trim('"');
-                if (string.IsNullOrWhiteSpace(pattern))
-                {
-                    await ReplyAsync(player, "Usage: /stashqol affinity add <ItemClassOrBaseName> <tabIndex>").ConfigureAwait(false);
-                    return;
-                }
-
-                IReadOnlyList<CustomAffinityRouteRule> updated = engine.AddOrUpdateAffinityRoute(player, pattern, tabIndex);
-                if (_bridge.IsPluginReady(player))
-                {
-                    await _bridge.SendCustomAffinitiesAsync(player, updated).ConfigureAwait(false);
-                }
-
-                await ReplyAsync(player, $"Added custom affinity: {CustomAffinityMatcher.NormalizePattern(pattern)} -> tab {tabIndex}.").ConfigureAwait(false);
-                break;
-            }
-            case "remove":
-            {
-                if (args.Length < 2)
-                {
-                    await ReplyAsync(player, "Usage: /stashqol affinity remove <ItemClassOrBaseName>").ConfigureAwait(false);
-                    return;
-                }
-
-                string pattern = string.Join(" ", args.Skip(1)).Trim().Trim('"');
-                var (removed, updated) = engine.RemoveAffinityRoute(player, pattern);
-                if (removed && _bridge.IsPluginReady(player))
-                {
-                    await _bridge.SendCustomAffinitiesAsync(player, updated).ConfigureAwait(false);
-                }
-
-                await ReplyAsync(player, removed ? $"Removed custom affinity for '{pattern}'." : $"No custom affinity found for '{pattern}'.").ConfigureAwait(false);
-                break;
-            }
-            case "clear":
-            {
-                IReadOnlyList<CustomAffinityRouteRule> updated = engine.ClearAffinityRoutes(player);
-                if (_bridge.IsPluginReady(player))
-                {
-                    await _bridge.SendCustomAffinitiesAsync(player, updated).ConfigureAwait(false);
-                }
-
-                await ReplyAsync(player, "Cleared custom stash affinity routes for this session.").ConfigureAwait(false);
-                break;
-            }
-            default:
-            {
-                IReadOnlyList<CustomAffinityRouteRule> routes = engine.GetEffectiveAffinityRoutes(player);
-                if (routes.Count == 0)
-                {
-                    await ReplyAsync(player, "No custom affinity routes configured. Add one with /stashqol affinity add <Class> <tabIndex> or in settings.json.").ConfigureAwait(false);
-                    return;
-                }
-
-                string summary = string.Join(", ", routes.Select(r => $"{r.Pattern}={r.TabIndex}"));
-                await ReplyAsync(player, $"Custom affinity routes: {summary}.").ConfigureAwait(false);
-                break;
-            }
-        }
-    }
-
-    private Task SendToastAsync(
-        Player player,
-        string feature,
-        string title,
-        string message,
-        string severity,
-        int affectedCount = 0,
-        bool requiresConfirmation = false,
-        int? pendingTabIndex = null) =>
-        _bridge.SendToastAsync(player, new StashQolToastNotification(
-            feature,
-            title,
-            message,
-            severity,
-            affectedCount,
-            requiresConfirmation,
-            pendingTabIndex));
-
-    private static Task ReplyAsync(Player player, string message) =>
-        Client.For(player).SendChat($"[Stash QoL] {message}");
 
     private static StashQolSettings LoadSettings(IModContext mod)
     {
@@ -473,16 +210,4 @@ public sealed class StashQolMod : IMod, IDisposable
         }
     }
 
-    private static StatDescriptions? TryLoadStatDescriptions(Action<string> log)
-    {
-        try
-        {
-            return StatDescriptions.Load();
-        }
-        catch (Exception ex)
-        {
-            log($"StatDescriptions unavailable: {ex.Message}");
-            return null;
-        }
-    }
 }

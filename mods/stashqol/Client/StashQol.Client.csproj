@@ -1,7 +1,7 @@
 <Project>
   <!-- LECE client plugin for stashqol: builds stashqol.Client.dll.
        Needs the client SDK: NativeModsRoot (a LocalExile-ClientExtender checkout), or ClientSdkFeed (a folder holding
-       LocalExile.Client.Sdk.1.2.3.nupkg). With neither, restore and build do nothing, so building every project under
+       LocalExile.Client.Sdk.1.7.0.nupkg). With neither, restore and build do nothing, so building every project under
        Mods/Source does not fail. Output: ModClientOutput, else <LocalExileRoot>/Client/Mods/stashqol/ when
        LocalExileRoot is given, else bin/. -->
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
@@ -17,7 +17,7 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
 
-    <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\</NativeModsRoot>
+    <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\LocalExile-ClientExtender\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\LocalExile-ClientExtender\</NativeModsRoot>
     <NativeModsDir Condition="'$(NativeModsRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NativeModsRoot)'))</NativeModsDir>
     <_SdkProjectPath Condition="'$(NativeModsDir)' != ''">$(NativeModsDir)src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj</_SdkProjectPath>
     <_ClientSdk Condition="'$(_SdkProjectPath)' != '' and Exists('$(_SdkProjectPath)')">project</_ClientSdk>
@@ -36,10 +36,12 @@
 
     <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
     <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_ClientSdk)' == 'project'" Private="false" />
-    <PackageReference Include="LocalExile.Client.Sdk" Version="1.2.3" Condition="'$(_ClientSdk)' == 'package'" ExcludeAssets="runtime" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.7.0" Condition="'$(_ClientSdk)' == 'package'" ExcludeAssets="runtime" />
 
     <!-- Copy unified mod.json alongside stashqol.Client.dll for the LECE ClientModLoader. -->
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\settings.json" Link="settings.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\client-assets\**\*" Link="client-assets\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
