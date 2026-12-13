@@ -8,12 +8,12 @@ starts you over at level 1 for a tree of permanent bonuses.
 
 Since 0.2: divination cards drop in every Strand and the Forge can Focus one map's card pool; Greed cards (more loot for
 two curses); Prestige and Forge windows; a favorite map after your first Prestige; an Endless window with one free claim
-of each unlocked Endless unique; a cleared card (Next Strand / Hideout) instead of an exit portal; Escape closes the windows.
+of each unlocked Endless unique; a cleared card (Next Strand / Hideout) with an exit portal fallback without LECE; Escape closes the windows.
 
 It brings its own league, **Endless Strand** (own characters and stash). Make a new character there.
 
 ## Needs
-- LocalExile **0.7.4-beta** with the `InstancePacks` hook and the league rules `GemVendorsFollowLevel`, `QuestRewardsAtAnyNpc`,
+- LocalExile **0.8.0-beta** with the `InstancePacks` hook and the league rules `GemVendorsFollowLevel`, `QuestRewardsAtAnyNpc`,
   `AscendancyChoiceInHideout` (LocalExile pull request #2181), and the Smuggler's Cache fix (#2182).
 - LocalExile-ClientExtender (LECE) **1.6.0 or newer** for the windows (HUD, picks, Forge, Prestige, Endless, help).
   Waypoint builds the client part with the mod. Without it the league still runs but you won't see them.
@@ -27,10 +27,17 @@ It brings its own league, **Endless Strand** (own characters and stash). Make a 
 `/strand` (status), `/strand next`, `/strand reroll`, `/strand endless`, `/strand endless stop`, `/forge`, `/pact`,
 `/rogue`. Developer commands are disabled. Developer builds also require a loopback connection for these commands.
 
+## Focus and rewards
+A Focus costs 40 Fuel and adds 50% increased card chance for five normal Strands. Rerolling the three offers costs
+5 Fuel. A death costs one remaining Strand. Repeat spends 40 more Fuel from your stash when the next cycle starts.
+Endless zones use their own card pools and leave Focus unchanged. Retirement clears Focus and keeps claimed rewards.
+Each unlocked unique can be claimed once per character. If your inventory is full, check your Endless Rewards tabs.
+
 ## Saves
 Progress lives in `data/mods/endlessstrand/endlessstrand*.txt`. Records are keyed by character name and ID.
 Older name-only records are kept but no longer applied automatically, so a reused name cannot inherit someone else’s progress.
-Renaming a character starts a new progress record.
+Renaming a character starts a new progress record. Back up and restore the mod folder under `data/mods/` together
+with the character database. The database references the committed Focus and reward files for each character.
 
 Remove passive jewels before retiring. Prestige moves equipped gear to a Prestige tab. The Forge spends from private
 personal stash tabs in your hideout. Empty Prestige, Endless Haul and Endless Rewards tabs remain yours to manage.

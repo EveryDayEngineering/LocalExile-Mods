@@ -342,14 +342,14 @@ public sealed partial class EndlessStrandMod
                 }
                 catch { }
                 var it = ItemCatalog.Create(jewel) with { Rarity = ItemRarity.Rare, Identified = true, Mods = [new ItemMod(ModSection.Explicit, n.Row, [n.RowValue])], NameWords = words };
-                uint cid = Interlocked.Increment(ref _choiceIds);
+                uint cid = NextChoiceId();
                 o.Items[cid] = n.Id;
                 built.Add((cid, it));
                 shown.Add($"{n.Name} {TreeRank(name, n.Id)}/{n.Max}");
             }
         if (TreeSpent(name) > 0 && items.Find(RegretBase) is { Supported: true } regret)
         {
-            uint cid = Interlocked.Increment(ref _choiceIds);
+            uint cid = NextChoiceId();
             o.Items[cid] = "regret";
             built.Add((cid, ItemCatalog.Create(regret)));
             shown.Add("Orb of Regret = respec");
@@ -358,7 +358,7 @@ public sealed partial class EndlessStrandMod
         {
             if (items.Find(RetireBase) is { Supported: true } prophecy)
             {
-                uint cid = Interlocked.Increment(ref _choiceIds);
+                uint cid = NextChoiceId();
                 o.Items[cid] = RetirePick;
                 built.Add((cid, ItemCatalog.Create(prophecy)));
                 shown.Add("Prophecy = retire");
@@ -453,20 +453,6 @@ public sealed partial class EndlessStrandMod
         return true;
     }
 
-    // Tracker (client v14) TreeBuyRequest {"id":"vigor"}: not awaited by the packet hook (it shares the player's queue).
-    async Task TreeBuyFromTracker(Player player, string json)
-    {
-        try
-        {
-            string id = "";
-            using (var doc = System.Text.Json.JsonDocument.Parse(json))
-                foreach (var prop in doc.RootElement.EnumerateObject())
-                    if (prop.Name.Equals("id", StringComparison.OrdinalIgnoreCase)) id = prop.Value.GetString() ?? "";
-            await TreeBuy(player, id, "tracker");
-        }
-        catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: tree tracker buy failed: {e.GetBaseException().Message}"); }
-    }
-
     // StrandState "tree" (client v14): points left, owned nodes and the ones buyable now, in tree order.
     string TreeStateJson(string name, Player? player = null)
     {
@@ -491,7 +477,9 @@ public sealed partial class EndlessStrandMod
         int rank = rec?.Rank ?? 0;
         string elig = player is null ? "" : PrestigeEligible(player, rec ?? new PrestigeRec()) ?? "";
         var hist = new List<string>();
-        foreach (var l in rec?.Lives ?? [])
+        string[] lives;
+        lock (_prestigeSaves) lives = rec?.Lives.TakeLast(9).ToArray() ?? [];
+        foreach (var l in lives)
         {
             var f = l.Split(':');
             if (f.Length < 2 || !int.TryParse(f[0], out int hr)) continue;
@@ -512,18 +500,11 @@ public sealed partial class EndlessStrandMod
         return one ? t.Replace("your 1 ", "your ") : t;
     }
 
-    // v38: Prestige window buttons, PrestigeRequest {"a":"respec"|"retire"}. Rechecked here (hideout, alive, level);
-    // Navali keeps her own Respec/Retire path. Not awaited by the packet hook (it shares the player's queue).
-    readonly HashSet<string> _retiring = new(StringComparer.Ordinal);
-    async Task PrestigeFromTracker(Player player, string json)
+    async Task PrestigeFromTracker(Player player, string a)
     {
         string name = CharacterKey(player);
         try
         {
-            string a = "";
-            using (var doc = System.Text.Json.JsonDocument.Parse(json))
-                foreach (var prop in doc.RootElement.EnumerateObject())
-                    if (prop.Name.Equals("a", StringComparison.OrdinalIgnoreCase)) a = prop.Value.GetString() ?? "";
             if (!Game.OwnHideout(player)) { _mod.Log($"endlessstrand {name}: prestige {a} from window refused: not in hideout"); await Say(player, "Only in your hideout.", "Prestige"); return; }
             if (a == "respec")
             {
@@ -546,15 +527,8 @@ public sealed partial class EndlessStrandMod
                     await Say(player, $"Prestige: {why}", "Prestige");
                     return;
                 }
-                lock (_retiring) if (!_retiring.Add(name)) return;
-                try
-                {
-                    var po = OfferOf(name);
-                    po.Picked = RetirePick; po.Value = 0; po.Rank = rec.Rank; po.PickedAt = DateTime.UtcNow;
-                    _mod.Log($"endlessstrand {name}: prestige pick rank {rec.Rank + 1}: {RetirePick} (window)");
-                    await PrestigeRetire(player, po, rec);
-                }
-                finally { lock (_retiring) _retiring.Remove(name); }
+                var offer = new PrestigeOffer { Picked = RetirePick, Rank = rec.Rank, PickedAt = DateTime.UtcNow };
+                await PrestigeRetire(player, offer, rec);
             }
             else _mod.Log($"endlessstrand {name}: prestige window: unknown action '{a}'");
         }

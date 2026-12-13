@@ -23,14 +23,11 @@ public sealed partial class EndlessStrandMod
 
     sealed record FocusCard(string N, int T, int S, string K, string R, int X, string A = "", string F = "", string E = "", string Rc = "");   // A art sheet .dds, Rc its rectangle "x0,y0,x1,y1", F flavour, E reward extras
     sealed record FocusPool(string M, FocusCard[] C);
-    sealed class FocusData { public string Map = ""; public int Left; public ulong ActiveIn; public bool Repeat; public List<string> Offers = []; }
-
+    sealed record FocusData(string Map, int Left, ulong ActiveIn, bool Repeat, string[] Offers, ulong Seen, string? Receipt);
     FocusPool[] _pools = [];
-    readonly Dictionary<string, FocusData> _focus = new(StringComparer.Ordinal);
-    readonly HashSet<ulong> _focusEntered = [];
-    string _focusSavePath = "";
-
-    FocusData FocusOf(string name) { lock (_focus) return _focus.TryGetValue(name, out var f) ? f : _focus[name] = new FocusData(); }
+    readonly Dictionary<(string? Account, string? League, Guid? Character), FocusData> _focus = [];
+    static readonly FocusData UnavailableFocus = new("", 0, 0, false, [], 0, null);
+    static readonly string FocusStamp = ProcessStamp();
 
     void LoadPools()
     {
@@ -51,112 +48,141 @@ public sealed partial class EndlessStrandMod
         _mod.Log($"endlessstrand: card pools loaded: {_pools.Length} maps, {_pools.Sum(p => p.C.Length)} cards");
     }
 
-    // ---- Save: name|map|left|activeIn|repeat|offer;offer;offer (a missing file = no Focus: v0.1 saves load fine) ----
-    void LoadFocus()
+    FocusData DecodeFocus(string? value, string? receipt)
     {
-        _focusSavePath = Path.Combine(SaveDir(), "endlessstrand.focus.txt");
-        if (!File.Exists(_focusSavePath)) return;
-        foreach (var line in File.ReadAllLines(_focusSavePath))
+        if (value is null) return new("", 0, 0, false, [], 0, receipt);
+        var f = value.Split('|');
+        if (f.Length is not (5 or 7) || !int.TryParse(f[1], out int left) || left is < 0 or > FocusStrands
+            || f[3] is not ("0" or "1") || f[0].Length > 0 && PoolOf(f[0]) is null)
+            throw new InvalidDataException("Invalid Focus save");
+        ulong active = 0, seen = 0;
+        if (f.Length == 7 && f[6] == FocusStamp)
         {
-            var f = line.Split('|');
-            if (f.Length < 6) continue;
-            var d = new FocusData { Map = f[1], Repeat = f[4] == "1" };
-            int.TryParse(f[2], out d.Left);
-            ulong.TryParse(f[3], out d.ActiveIn);
-            d.Offers = [.. f[5].Split(';', StringSplitOptions.RemoveEmptyEntries)];
-            lock (_focus) _focus[f[0]] = d;
+            ulong.TryParse(f[2], out active);
+            ulong.TryParse(f[5], out seen);
         }
+        var offers = f[4].Split(';', StringSplitOptions.RemoveEmptyEntries);
+        if (offers.Length != 3 || offers.Distinct().Count() != 3 || offers.Any(m => m == f[0] || PoolOf(m) is null)) offers = [];
+        return new(f[0], left, active, f[3] == "1", offers, seen, receipt);
     }
-    void SaveFocus()
+
+    FocusData FocusOf(Player player)
     {
-        if (_focusSavePath.Length == 0) return;
-        lock (_focus)
-            WriteSnapshot(_focusSavePath, _focus.Select(e =>
+        var key = (player.Character.Account, player.Character.League, player.Character.Id);
+        lock (_focus) if (_focus.TryGetValue(key, out var cached)) return cached;
+        return Saves.Atomically(() =>
+        {
+            lock (_focus) if (_focus.TryGetValue(key, out var ready)) return ready;
+            FocusData loaded;
+            try
             {
-                var d = e.Value;
-                lock (d) return $"{e.Key}|{d.Map}|{d.Left}|{d.ActiveIn}|{(d.Repeat ? 1 : 0)}|{string.Join(";", d.Offers)}";
-            }));
+                string? receipt = Receipt(player, "focus");
+                string? value = ReadSlot(player, "focus", receipt);
+                if (value is null)
+                {
+                    string path = Path.Combine(Path.GetDirectoryName(_savePath)!, "endlessstrand.focus.txt");
+                    string prefix = CharacterKey(player) + "|";
+                    try { value = File.ReadLines(path).SingleOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..]; }
+                    catch (FileNotFoundException) { }
+                }
+                loaded = DecodeFocus(value, receipt);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+            {
+                // Keep the HUD and ordinary card drops working without spending or overwriting unreadable state.
+                _mod.Log($"endlessstrand {Name(player)}: Focus unavailable until reload: {e.Message}");
+                loaded = UnavailableFocus;
+            }
+            lock (_focus) return _focus[key] = loaded;
+        });
     }
-    // Forge.ForgeWipe (retire): the Focus goes with the rest of the Forge.
-    void FocusWipe(string name)
+
+    // Only publish a paid change after its stash debit and save have succeeded.
+    FocusData SaveFocus(Player player, FocusData next)
     {
-        lock (_focus) _focus.Remove(name);
-        SaveFocus();
+        var key = (player.Character.Account, player.Character.League, player.Character.Id);
+        string value = $"{next.Map}|{next.Left}|{next.ActiveIn}|{(next.Repeat ? 1 : 0)}|{string.Join(";", next.Offers)}|{next.Seen}|{FocusStamp}";
+        string receipt = CommitSlot(player, "focus", next.Receipt, value);
+        Saves.Db.OnRollback(() => { lock (_focus) _focus.Remove(key); });
+        lock (_focus) return _focus[key] = next with { Receipt = receipt };
     }
+
+    void FocusWipe(Player player) => Saves.Atomically(() =>
+        SaveFocus(player, new("", 0, 0, false, [], 0, Receipt(player, "focus"))));
 
     int FocusNextTier(Player player) => StrandTier(Of(player).Depth + 1);
     FocusPool? PoolOf(string map) => _pools.FirstOrDefault(p => p.M == map);
-
-    // Three maps with at least one card unlocked at the next Strand's Tier, never the one you're Focused on.
-    void FocusRollOffers(Player player, FocusData f)
-    {
-        int tier = FocusNextTier(player);
-        var pick = _pools.Where(p => p.M != f.Map && p.C.Any(c => c.T <= tier)).Select(p => p.M).OrderBy(_ => Random.Shared.Next()).Take(3).ToList();
-        lock (f) f.Offers = pick;
-    }
+    bool FocusAvailable(string map, int tier) => PoolOf(map)?.C.Any(c => c.T <= tier) == true;
+    string[] FocusRollOffers(string map, int tier) =>
+        [.. _pools.Where(p => p.M != map && p.C.Any(c => c.T <= tier)).Select(p => p.M).OrderBy(_ => Random.Shared.Next()).Take(3)];
 
     bool FocusHere(Player player, out string map)
     {
         map = "";
-        if (!FocusEnabled || InEndless(player)) return false;
-        var f = FocusOf(CharacterKey(player));
-        lock (f) { if (f.Map.Length == 0 || f.ActiveIn != player.InstanceNumber) return false; map = f.Map; }
+        if (!FocusEnabled || _pools.Length == 0 || !IsStrand(player) || InEndless(player)) return false;
+        var f = FocusOf(player);
+        if (f.Map.Length == 0 || f.ActiveIn == 0 || f.ActiveIn != player.InstanceNumber) return false;
+        map = f.Map;
         return true;
     }
 
-    // ---- Forge actions (ForgeAct, inside the Forge gate): focus:<0..2>, focusroll, focusrepeat:<0|1> ----
-    async Task<string> FocusAct(Player player, string kind, string arg)
+    // A click names the displayed revision. A delayed second click cannot buy a different map in the same slot.
+    async Task<string> FocusAct(Player player, string[] action)
     {
         if (!FocusEnabled || _pools.Length == 0) return "Focus is off.";
-        string name = CharacterKey(player);
-        var f = FocusOf(name);
-        if (kind == "focusrepeat")
-        {
-            lock (f) f.Repeat = arg == "1";
-            SaveFocus();
-            return f.Repeat ? $"Repeat on: when your Focus runs out it renews for {FocusStrands} more Strands, {FocusCost} Fuel from your stash."
-                            : "Repeat off: your Focus ends when its Strands run out.";
-        }
-        int cost = kind == "focusroll" ? FocusRerollCost : FocusCost;
-        string map = "";
-        if (kind == "focus")
-        {
-            lock (f) map = int.TryParse(arg, out int i) && i >= 0 && i < f.Offers.Count ? f.Offers[i] : "";
-            if (map.Length == 0 || PoolOf(map) is null) return "That map is gone. Pick again.";
-        }
-        else if (kind != "focusroll") return "unknown action";
-        var scan = ScanStash(player);
-        int fuel = Have(scan, "fuel");
-        if (fuel < cost) return $"Needs {cost} Fuel (your stash has {fuel}).";
-        if (!await StashTake(player, scan, [(s => s.Key == "fuel", cost)], kind)) return "The stash changed, try again.";
-        string had;
-        lock (f) had = f.Map;
-        if (kind == "focus")
-        {
-            lock (f) { f.Map = map; f.Left = FocusStrands; f.ActiveIn = 0; }
-            FocusRollOffers(player, f);
-            SaveFocus();
-            _mod.Log($"endlessstrand {name}: focus set {map} for {FocusStrands} Strands (was '{had}'), paid {cost} Fuel");
-            return had.Length > 0 && had != map ? $"Focus: {map} for your next {FocusStrands} Strands (replaces {had})." : $"Focus: {map} for your next {FocusStrands} Strands.";
-        }
-        FocusRollOffers(player, f);
-        SaveFocus();
-        _mod.Log($"endlessstrand {name}: focus offers rerolled for {cost} Fuel: {string.Join(", ", f.Offers)}");
-        return "Three new maps.";
+        var changes = new List<TabDiff>();
+        string result = CommitFocusAction(player, action, changes);
+        if (changes.Count > 0) await SendForgeChanges(player, changes, action[0]);
+        return result;
     }
+
+    string CommitFocusAction(Player player, string[] action, List<TabDiff> changes) =>
+        Saves.Atomically(() =>
+        {
+            var f = FocusOf(player);
+            if (f.Receipt is null || action[^1] != f.Receipt) return "Focus changed. Pick again.";
+            if (action is ["focusrepeat", "0" or "1", _])
+            {
+                SaveFocus(player, f with { Repeat = action[1] == "1" });
+                return action[1] == "1" ? $"Repeat on. Renewing costs {FocusCost} Fuel." : "Repeat off.";
+            }
+            int tier = FocusNextTier(player);
+            int cost;
+            if (action is ["focus", "0" or "1" or "2", _])
+            {
+                int i = action[1][0] - '0';
+                if (i >= f.Offers.Length || !FocusAvailable(f.Offers[i], tier)) return "That map is unavailable.";
+                f = f with { Map = f.Offers[i], Left = FocusStrands, ActiveIn = 0 };
+                cost = FocusCost;
+            }
+            else if (action is ["focusroll", _]) cost = FocusRerollCost;
+            else return "Unknown Focus action.";
+            var offers = FocusRollOffers(f.Map, tier);
+            if (offers.Length != 3) return "No Focus offers available.";
+            if (!TakeMaterials(player, ScanStash(player), [(s => s.Key == "fuel", cost)], changes))
+                return $"Needs {cost} Fuel in your stash.";
+            SaveFocus(player, f with { Offers = offers });
+            return action[0] == "focus" ? $"Focus on {f.Map} for your next {FocusStrands} Strands." : "Three new maps.";
+        });
 
     // ---- Window data (Forge window, client v36: the Focus tab) ----
     string FocusJson(Player player, int fuel)
     {
         if (!FocusEnabled || _pools.Length == 0) return "null";
-        var f = FocusOf(CharacterKey(player));
+        var f = FocusOf(player);
+        if (ReferenceEquals(f, UnavailableFocus)) return "null";
         int tier = FocusNextTier(player);
-        bool empty; lock (f) empty = f.Offers.Count == 0 || f.Offers.Any(o => PoolOf(o) is null);
-        if (empty) { FocusRollOffers(player, f); SaveFocus(); }
+        if (f.Receipt is null || f.Offers.Length != 3 || f.Offers.Any(o => !FocusAvailable(o, tier)))
+        {
+            f = Saves.Atomically(() =>
+            {
+                var current = FocusOf(player);
+                if (current.Receipt is not null && current.Offers.Length == 3 && current.Offers.All(o => FocusAvailable(o, tier))) return current;
+                return SaveFocus(player, current with { Offers = FocusRollOffers(current.Map, tier) });
+            });
+        }
         static string Card(FocusCard c) => c.R.Length == 0 ? $"{c.N} ({c.S})" : $"{c.N} ({c.S}): {(c.X > 1 ? $"{c.X}x " : "")}{c.R}";
-        // v37 card thumbnails: up to 5, the ones you can find at your Tier first.
-        string Cards(FocusPool p) => "[" + string.Join(",", p.C.Where(c => c.T <= tier).Concat(p.C.Where(c => c.T > tier)).Take(5).Select(c =>
-            $"{{\"n\":{J(c.N)},\"s\":{c.S},\"r\":{J(c.R)},\"k\":{J(c.K)},\"x\":{c.X},\"a\":{J(c.A)},\"f\":{J(c.F)},\"e\":{J(c.E)},\"rc\":{J(c.Rc)},\"t\":{c.T},\"lock\":{(c.T > tier ? "true" : "false")}}}")) + "]";
+        string Cards(FocusPool p) => FocusCardsJson(p, tier);
         string Lines(FocusPool p, out string count)
         {
             var open = p.C.Where(c => c.T <= tier).ToList();
@@ -165,8 +191,10 @@ public sealed partial class EndlessStrandMod
             return string.Join("\u0001", open.Take(2).Select(Card));
         }
         var offers = new List<string>();
-        string map; int left; bool rep, here; List<string> list;
-        lock (f) { map = f.Map; left = f.Left; rep = f.Repeat; here = f.Map.Length > 0 && f.ActiveIn == player.InstanceNumber && IsStrand(player); list = [.. f.Offers]; }
+        string map = f.Map;
+        int left = f.Left;
+        bool rep = f.Repeat, here = FocusHere(player, out _);
+        var list = f.Offers;
         foreach (var o in list)
         {
             if (PoolOf(o) is not { } p) continue;
@@ -175,7 +203,7 @@ public sealed partial class EndlessStrandMod
         }
         string a = "", b = "", k = "", cur = "[]";
         if (map.Length > 0 && PoolOf(map) is { } mp) { cur = Cards(mp); var two = Lines(mp, out k).Split('\u0001'); a = two.ElementAtOrDefault(0) ?? ""; b = two.ElementAtOrDefault(1) ?? ""; }
-        return $"{{\"m\":{J(map)},\"l\":{left},\"rep\":{(rep ? "true" : "false")},\"here\":{(here ? "true" : "false")},\"a\":{J(a)},\"b\":{J(b)},\"k\":{J(k)},"
+        return $"{{\"rev\":{J(f.Receipt!)},\"m\":{J(map)},\"l\":{left},\"rep\":{(rep ? "true" : "false")},\"here\":{(here ? "true" : "false")},\"a\":{J(a)},\"b\":{J(b)},\"k\":{J(k)},"
             + $"\"cost\":{FocusCost},\"rc\":{FocusRerollCost},\"pct\":{FocusCardPct},\"n\":{FocusStrands},\"tier\":{tier},\"roll\":{(fuel >= FocusRerollCost ? "true" : "false")},\"c\":{cur},\"o\":[{string.Join(",", offers)}]}}";
     }
 
@@ -186,93 +214,74 @@ public sealed partial class EndlessStrandMod
     // Lece.PushState: the HUD counter above the flasks (client v36.2); null with no Focus.
     string FocusHudJson(Player player)
     {
-        if (!FocusEnabled) return "null";
-        var f = FocusOf(CharacterKey(player));
-        lock (f)
-        {
-            if (f.Map.Length == 0) return "null";
-            bool here = IsStrand(player) && !InEndless(player) && f.ActiveIn == player.InstanceNumber;
-            return $"{{\"m\":{J(f.Map)},\"l\":{f.Left},\"rep\":{(f.Repeat ? "true" : "false")},\"here\":{(here ? "true" : "false")},\"pct\":{FocusCardPct},\"n\":{FocusStrands},\"c\":{(PoolOf(f.Map) is { } hp ? FocusCardsJson(hp, FocusNextTier(player)) : "[]")}}}";
-        }
+        if (!FocusEnabled || _pools.Length == 0 || InEndless(player)) return "null";
+        var f = FocusOf(player);
+        if (f.Map.Length == 0) return "null";
+        bool here = IsStrand(player) && !InEndless(player) && f.ActiveIn == player.InstanceNumber;
+        return $"{{\"m\":{J(f.Map)},\"l\":{f.Left},\"rep\":{(f.Repeat ? "true" : "false")},\"here\":{(here ? "true" : "false")},\"pct\":{FocusCardPct},\"n\":{FocusStrands},\"c\":{(PoolOf(f.Map) is { } hp ? FocusCardsJson(hp, FocusNextTier(player)) : "[]")}}}";
     }
 
     // Forge.ForgeTrackerLines: the Focus in the tracker's LOOT group.
     List<(string T, string C)> FocusTrackerLines(Player player)
     {
         var lines = new List<(string T, string C)>();
-        if (!FocusEnabled) return lines;
-        var f = FocusOf(CharacterKey(player));
-        lock (f)
-        {
-            if (f.Map.Length == 0) return lines;
-            bool here = IsStrand(player) && f.ActiveIn == player.InstanceNumber;
-            lines.Add((here ? $"Focus: {f.Map} cards (+{FocusCardPct}% cards), {f.Left} more Strand{(f.Left == 1 ? "" : "s")}"
-                            : f.Left > 0 ? $"Focus: {f.Map}, {f.Left} Strand{(f.Left == 1 ? "" : "s")} left" : f.Repeat ? $"Focus: {f.Map}, renews next Strand ({FocusCost} Fuel)" : $"Focus: {f.Map}, used up", "m"));
-        }
+        if (!FocusEnabled || _pools.Length == 0) return lines;
+        var f = FocusOf(player);
+        if (f.Map.Length == 0) return lines;
+        bool here = IsStrand(player) && f.ActiveIn == player.InstanceNumber;
+        lines.Add((here ? $"Focus: {f.Map} cards (+{FocusCardPct}% cards), {f.Left} more Strand{(f.Left == 1 ? "" : "s")}"
+                        : f.Left > 0 ? $"Focus: {f.Map}, {f.Left} Strand{(f.Left == 1 ? "" : "s")} left" : f.Repeat ? $"Focus: {f.Map}, renews next Strand ({FocusCost} Fuel)" : $"Focus: {f.Map}, used up", "m"));
         return lines;
+    }
+
+    static FocusData EnterFocus(FocusData f, ulong instance, Func<bool> pay)
+    {
+        if (ReferenceEquals(f, UnavailableFocus) || instance == 0 || f.Seen == instance) return f;
+        if (f.Map.Length == 0 || f.Left == 0 && !(f.Repeat && pay()))
+            return f with { Seen = instance, ActiveIn = 0, Map = "", Left = 0 };
+        return f with { Seen = instance, ActiveIn = instance, Left = (f.Left == 0 ? FocusStrands : f.Left) - 1 };
     }
 
     void HookFocus(string id)
     {
         if (!CardsEnabled && !FocusEnabled) return;
         LoadPools();
-        LoadFocus();
-
-        // A Focused Strand counts on its first entry; out of Strands: Repeat renews (paid from the stash) or the Focus ends.
-        if (FocusEnabled) GameEvents.PlayerEntered.Add(id, async player =>
+        if (FocusEnabled && _pools.Length > 0) GameEvents.PlayerEntered.Add(id, async player =>
         {
-            if (!IsStrand(player) || InEndless(player) || InPinnacle(player) || player.InstanceNumber == Of(player).ClearedInstance) return;
-            string name = CharacterKey(player);
-            var f = FocusOf(name);
-            bool renew;
-            lock (f) { if (f.Map.Length == 0 || f.ActiveIn == player.InstanceNumber) return; renew = f.Left <= 0; }
-            bool first; lock (_focusEntered) first = _focusEntered.Add(player.InstanceNumber);
-            if (!first) return;
-            string msg = "";
-            if (renew)
+            if (!IsStrand(player) || InEndless(player) || InPinnacle(player) || InClearedStrand(player)) return;
+            var changes = new List<TabDiff>();
+            await _forgeGate.WaitAsync(_stopping);
+            FocusData before, after;
+            try
             {
-                bool paid = false, repeat; lock (f) repeat = f.Repeat;
-                if (repeat)
+                before = FocusOf(player);
+                after = Saves.Atomically(() =>
                 {
-                    await _forgeGate.WaitAsync();
-                    try
-                    {
-                        var scan = ScanStash(player);
-                        paid = Have(scan, "fuel") >= FocusCost && await StashTake(player, scan, [(s => s.Key == "fuel", FocusCost)], "focus repeat");
-                    }
-                    finally { _forgeGate.Release(); }
-                }
-                string map; lock (f) { map = f.Map; if (paid) f.Left = FocusStrands; else { f.Map = ""; f.Left = 0; f.ActiveIn = 0; } }
-                if (!paid)
-                {
-                    SaveFocus();
-                    _mod.Log($"endlessstrand {name}: focus {map} ended{(repeat ? $" (repeat: not {FocusCost} Fuel in the stash)" : "")}");
-                    _ = Say(player, repeat ? $"Focus on {map} ended: Repeat needs {FocusCost} Fuel in your stash." : $"Focus on {map} ended.", "Strand Forge", "Warning");
-                    await PushState(player);
-                    return;
-                }
-                msg = $"Focus on {map} renewed: {FocusCost} Fuel. ";
+                    var next = EnterFocus(before, player.InstanceNumber, () =>
+                        TakeMaterials(player, ScanStash(player), [(s => s.Key == "fuel", FocusCost)], changes));
+                    return next == before ? before : SaveFocus(player, next);
+                });
             }
-            int left; string on;
-            lock (f) { f.Left--; f.ActiveIn = player.InstanceNumber; left = f.Left; on = f.Map; }
-            SaveFocus();
-            _mod.Log($"endlessstrand {name}: focus {on} on in {player.InstanceNumber}, {left} Strand(s) left after this one{(msg.Length > 0 ? " (renewed)" : "")}");
-            if (msg.Length > 0) _ = Say(player, msg + $"{left} more after this one.", "Strand Forge");
+            finally { _forgeGate.Release(); }
+            if (after == before || before.Map.Length == 0) return;
+            if (after.Map.Length == 0)
+                await Say(player, $"Focus on {before.Map} ended." + (before.Repeat ? $" Repeat needs {FocusCost} Fuel." : ""), "Strand Forge", "Warning");
+            if (changes.Count > 0)
+            {
+                await SendForgeChanges(player, changes, "focus repeat");
+                await Say(player, $"Focus on {after.Map} renewed for {FocusCost} Fuel.", "Strand Forge");
+            }
             await PushState(player);
         });
 
-        // Death in a Focused Strand costs one of its Strands.
         if (FocusEnabled) GameEvents.PlayerDeath.Add(id, async ctx =>
         {
             var player = ctx.Player;
-            if (!IsStrand(player) || InPinnacle(player) || !FocusHere(player, out string map)) return;
-            var f = FocusOf(CharacterKey(player));
-            int left; bool lost;
-            lock (f) { lost = f.Left > 0; if (lost) f.Left--; left = f.Left; }
-            if (!lost) return;
-            SaveFocus();
-            _mod.Log($"endlessstrand {Name(player)}: death cost focus {map} a Strand, {left} left");
-            _ = Say(player, $"Death cost your {map} Focus a Strand: {left} left after this one.", "Strand Forge", "Warning");
+            if (InPinnacle(player) || !FocusHere(player, out string map)) return;
+            var f = FocusOf(player);
+            if (f.Left <= 0) return;
+            Saves.Atomically(() => SaveFocus(player, f with { Left = f.Left - 1 }));
+            await Say(player, $"Death cost your {map} Focus a Strand. {f.Left - 1} left after this one.", "Strand Forge", "Warning");
             await PushState(player);
         });
 
@@ -288,7 +297,7 @@ public sealed partial class EndlessStrandMod
             int tier; lock (r) tier = Math.Max(1, r.Tier);
             double rar = m.Rarity switch { MonsterRarity.Magic => CardMagic, MonsterRarity.Rare => CardRare, MonsterRarity.Unique => CardUnique, _ => 1.0 };
             double inc = 1 + (RogueTotal(player, "div_cards") + (focus ? FocusCardPct : 0)) / 100.0;
-            double expected = SystemSettings.Default.Get("drop_card_chance_pct") / 100.0 * rar * Math.Max(0, drops.Quantity) * Math.Max(0, inc);
+            double expected = Math.Clamp(SystemSettings.Default.Get("drop_card_chance_pct"), 0, 100) / 100.0 * rar * Math.Max(0, drops.Quantity) * Math.Max(0, inc);
             int count = (int)Math.Floor(expected) + (Random.Shared.NextDouble() < expected - Math.Floor(expected) ? 1 : 0);
             for (int i = 0; i < count; i++)
             {

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using GameServer.Modding;
 using GameServer.Core;
 
@@ -32,18 +31,11 @@ public sealed partial class EndlessStrandMod
         _mapPickPath = Path.Combine(SaveDir(), "endlessstrand.maps.txt");
         try
         {
-            if (File.Exists(_mapPickPath))
-                foreach (var line in File.ReadAllLines(_mapPickPath))
-                    if (line.Split('|') is [var n, var a] && MapPicks.Any(m => m.Id == a)) _mapPicks[n] = a;
+            foreach (var line in File.ReadAllLines(_mapPickPath))
+                if (line.Split('|') is [var n, var a] && MapPicks.Any(m => m.Id == a)) _mapPicks[n] = a;
         }
-        catch (Exception e) { _mod.Log($"endlessstrand: map picks not read: {e.GetBaseException().Message}"); }
+        catch (FileNotFoundException) { }
         _mod.Log($"endlessstrand: map pick hooked ({_mapPicks.Count} saved, {MapPicks.Length} maps, needs prestige {MapPickNeedsPrestige})");
-    }
-
-    void SaveMapPicks()
-    {
-        try { lock (_mapPicks) WriteSnapshot(_mapPickPath, _mapPicks.Select(kv => $"{kv.Key}|{kv.Value}")); }
-        catch (Exception e) { _mod.Log($"endlessstrand: map picks not saved: {e.GetBaseException().Message}"); }
     }
 
     bool MapPickUnlocked(string name)
@@ -63,7 +55,7 @@ public sealed partial class EndlessStrandMod
     string StrandMapFor(Player player)
     {
         string name = CharacterKey(player), pick = MapPickOf(name);
-        if (pick == StrandMap || !MapPickUnlocked(name)) return StrandMap;
+        if (pick == StrandMap || !MapPickUnlocked(name) || AreaTransitionCatalog.HashOf(pick) is null) return StrandMap;
         int level = Math.Clamp(player.Pools.Level + 1, 1, MaxLevel);
         if (ChampionOf(player, level) is not null)
         {
@@ -77,7 +69,7 @@ public sealed partial class EndlessStrandMod
     // A picked map's own boss rows clear a normal run (below the exile zone; the Strand's are Kraityn/Massier, by variety).
     bool IsPickedMapBoss(Player player, string variety)
     {
-        if (InEndless(player) || !IsStrand(player) || Game.MapRunOf(player)?.Area.Id is not { } area || area == StrandMap) return false;
+        if (InEndless(player) || !IsStrand(player) || Game.MapRunOf(player)?.Area.Id is not { } area || area == StrandMap || ExileZone(player)) return false;
         if (Game.Packs.For(area) is not { } packs || Game.Monsters.Find(variety)?.Row is not int row) return false;
         return packs.Bosses.Contains(row);
     }
@@ -90,19 +82,21 @@ public sealed partial class EndlessStrandMod
         return $"{{\"cur\":{J(MapPickOf(name))},\"list\":[{list}]}}";
     }
 
-    async Task MapPickFromTracker(Player player, string json)
+    async Task MapPickFromTracker(Player player, string id)
     {
         try
         {
-            string name = CharacterKey(player), id = "";
-            using (var doc = JsonDocument.Parse(json))
-                if (doc.RootElement.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.String) id = i.GetString() ?? "";
+            string name = CharacterKey(player);
             var map = MapPicks.FirstOrDefault(m => m.Id == id);
             if (map.Id is null) { _mod.Log($"endlessstrand {name}: map pick refused: unknown {id}"); return; }
             if (!MapPickUnlocked(name)) { _mod.Log($"endlessstrand {name}: map pick refused: locked"); await Say(player, "Favorite map unlocks at Prestige 1."); return; }
             if (!Game.OwnHideout(player)) { _mod.Log($"endlessstrand {name}: map pick refused: not in the hideout"); return; }
-            lock (_mapPicks) _mapPicks[name] = map.Id;
-            SaveMapPicks();
+            lock (_mapPicks)
+            {
+                if (_mapPicks.GetValueOrDefault(name) == id) return;
+                WriteSnapshot(_mapPickPath, _mapPicks.Where(kv => kv.Key != name).Select(kv => $"{kv.Key}|{kv.Value}").Append($"{name}|{id}"));
+                _mapPicks[name] = id;
+            }
             _mod.Log($"endlessstrand {name}: map pick set {map.Id}");
             _ = PushState(player);
             await Say(player, $"Favorite map: {map.Name}. Your next Strand opens on it (Champion Strands stay on the Strand).");

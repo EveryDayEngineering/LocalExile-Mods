@@ -13,7 +13,7 @@ public sealed record EndlessLine(int Mode = 0, int Best = 0, int Zone = 0, Recor
 public sealed record RecordLine(string N, int Z, int L = 0, string C = "");   // v17.4: Endless records board row (name, best zone, level, ascendancy)   // v17: 1 = Start Endless button (hideout), 2 = in an Endless run
 public sealed record ForgeState(int Fuel, ForgeRowLine[]? Rows = null, ForgeBoostLine[]? Boosts = null, long Gold = 0, int Melt = 0, int BuyA = 10, int BuyB = 50, int Price = 500, ForgePactLine[]? Pacts = null, ForgeFocus? Focus = null);
 // v36: the Focus tab (server Focus.cs FocusJson).
-public sealed record ForgeFocus(string M = "", int L = 0, bool Rep = false, bool Here = false, string A = "", string B = "", string K = "", int Cost = 40, int Rc = 5, int Pct = 50, int N = 5, int Tier = 1, bool Roll = false, ForgeFocusOffer[]? O = null, ForgeFocusCard[]? C = null);
+public sealed record ForgeFocus(string M = "", int L = 0, bool Rep = false, bool Here = false, string A = "", string B = "", string K = "", int Cost = 40, int Rc = 5, int Pct = 50, int N = 5, int Tier = 1, bool Roll = false, ForgeFocusOffer[]? O = null, ForgeFocusCard[]? C = null, string Rev = "");
 public sealed record ForgeFocusOffer(string M, string A = "", string B = "", string K = "", bool On = false, ForgeFocusCard[]? C = null);
 public sealed record ForgeFocusCard(string N, int S = 1, string R = "", string K = "", int X = 1, string A = "", string F = "", string E = "", int T = 0, bool Lock = false, string Rc = "");   // v37; Rc = the art's rectangle in its sheet A (v37.1)
 // v29: the Pact tab: name, tier, what it adds, its danger, icon, bonus lines, upgrades. Button: label, cost line, action, buyable, hover, done.
@@ -86,26 +86,21 @@ public sealed class EndlessStrandClientMod : IClientMod
     float _clearedAge;
     bool _collapsed = true;   // v19: starts as one line
     bool _treeOpen;       // the Prestige window (opened by the P square)
-    const float ColW = 470f;   // Prestige window column, HUD units
-    static readonly string[] BranchTitles = ["Current  (life, XP, Depth)", "Fate  (picks)", "Hoard  (boss loot)"];
     bool _forgeOpen;
     bool _helpOpen;       // v34: the help window (? square), opens by itself the first time on this PC
     int _helpTab;
     bool _helpChecked;
     bool _mapsOpen;       // v35: the favorite map window (M square)
     float _mapSend;
-    bool _recordsOpen;    // v17.4: the Endless records board (hideout)      // the Strand Forge window (v16, tracker Forge button)
     double _forgeWait;    // one craft in flight: buttons wait for the next state (or 1.5 s)
     double _buyWait;      // one buy in flight: buttons wait for the next state (or 2 s)
     string _message = "";
     string _banner = "";
     double _bannerLeft;
     // v18: the icon column (design option B), left of the panel
-    enum Menu { None, Endless }
     const float StrandW = 250f;   // v25
     const float Square = 72f, SquareGap = 10f;   // HUD units
     const string HaulTab = "Endless Haul";       // the server's haul tab name (prefix)
-    Menu _menu;
     bool _iconsTried, _haulShown;
     string _stashTab = "";
     readonly Dictionary<string, (OverlayTextureHandle Tex, float U)> _icons = new();
@@ -141,6 +136,8 @@ public sealed class EndlessStrandClientMod : IClientMod
         {
             foreach (var b in s.Forge?.Boosts ?? [])   // v28: flash the row whose roll just went up
                 if (_state?.Forge?.Boosts?.FirstOrDefault(o => o.Id == b.Id) is { } was && b.V > was.V) { _flashId = b.Id; _flashLeft = 1.4f; }
+            if (_state?.Forge?.Focus?.Rev != s.Forge?.Focus?.Rev) _focusAsk = -1;
+            if (!s.Cleared) _clearedDepth = 0;
             _state = s;
             _buyWait = 0;
             _forgeWait = 0;
@@ -150,7 +147,7 @@ public sealed class EndlessStrandClientMod : IClientMod
         context.TrackDisposable(context.Net.On<StrandToast>(t => OnGame(() => Message(t.Message))));
         context.TrackDisposable(context.Net.On<EndlessBanner>(b => OnGame(() => { _banner = b.Text; _bannerLeft = Math.Clamp(b.Seconds, 1, 15); Log($"banner {b.Text}"); })));
         context.TrackDisposable(context.Net.On<StrandCleared>(c => OnGame(() => { if (_clearedDepth != c.Depth) _clearedAge = 0f; _clearedDepth = c.Depth; _clearedHome = c.Home; _clearedStrand = c.Strand; Log($"cleared depth={c.Depth}"); })));
-        context.TrackDisposable(context.Net.On<PickOffer>(o => OnGame(() => { _offer = o; _offerAge = 0f; _pactAsk = -1; _pickSend = 0f; _treeOpen = _forgeOpen = _recordsOpen = _helpOpen = _mapsOpen = false; _menu = Menu.None; Log($"pick offer {o.K} {o.Cards?.Length ?? 0} cards"); })));
+        context.TrackDisposable(context.Net.On<PickOffer>(o => OnGame(() => { _offer = o; _offerAge = 0f; _pactAsk = -1; _pickSend = 0f; OpenOnly(); Log($"pick offer {o.K} {o.Cards?.Length ?? 0} cards"); })));
         context.TrackDisposable(context.Net.On<PickClose>(_ => OnGame(() => { _offer = null; _pactAsk = -1; _pickSend = 0f; Log("pick window closed"); })));
         context.TrackDisposable(game.Overlay.RegisterRenderer("endlessstrand.hud", Draw, priority: 20, drawWhenHidden: true));
         game.Lifecycle.Frame += OnFrame;
@@ -172,13 +169,38 @@ public sealed class EndlessStrandClientMod : IClientMod
             ctx.Game.Lifecycle.AreaEntered -= OnAreaEntered;
             ctx.Game.Lifecycle.Disconnected -= OnDisconnected;
         }
-        OnAreaLeft("");
         _ctx = null;
+        OnAreaLeft("");
+        _icons.Clear();
+        _art.Clear();
+        _mapArt.Clear();
+        _cardArt.Clear();
+        _nameFit.Clear();
+        _measured.Clear();
+        _iconsTried = _helpChecked = false;
+        _prFont = _nameFont = default;
+        _glyphWarm = _helpWarm = 0;
+        _helpWrap = null;
     }
 
     void OnDisconnected(string? _) => OnAreaLeft("");
     void OnAreaEntered(AreaEventArgs _) { _live = false; _liveIn = SettleSeconds; }
-    void OnAreaLeft(string _) { _panelW = 0f; _live = false; _liveIn = -1; _state = null; _confirmLeft = 0; _clearedDepth = 0; _menu = Menu.None; _haulShown = false; _mapsOpen = false; _offer = null; _pactAsk = -1; }
+    int _areaGeneration;
+    void OnAreaLeft(string _)
+    {
+        Interlocked.Increment(ref _areaGeneration);
+        OpenOnly();
+        _panelW = _clearedAge = _pickWait = _pickSend = _mapSend = _claimWait = _prSend = 0;
+        _live = _haulShown = _forgeHeld = _clearedHome = _clearedStrand = false;
+        _escAt = _liveIn = -1;
+        _escCheck = _clearedDepth = 0;
+        _state = null;
+        _offer = null;
+        _pactAsk = _esHover = -1;
+        _messageLeft = _bannerLeft = _forgeWait = _buyWait = 0;
+        _message = _banner = _flashId = _stashTab = _hudHoverKey = _cardHoverKey = "";
+        _hudHover = _cardHover = null;
+    }
 
     // v40.4: Escape closes our big windows, like the game's own panels. e.Handled may not stop the game seeing Escape (3.29.3c trap):
     // with no stock panel open it would then open its Escape menu, so one that opens within 0.6 s of our close is closed again.
@@ -189,7 +211,14 @@ public sealed class EndlessStrandClientMod : IClientMod
     void OnKeyEsc(KeyEventArgs e)
     {
         if (e.VirtualKey != 0x1B || !e.IsDown || e.IsRepeat || e.IsTextInputFocused) return;
-        if (!(_treeOpen || _forgeOpen || _recordsOpen || _helpOpen || _mapsOpen || _endlessOpen) || _ctx is not { } ctx) return;
+        if (!_live || _state is null) return;
+        if (_offer is not null && _ctx is { } pickContext)
+        {
+            if (_pickSend <= 0) { _pickSend = 2f; pickContext.Net.Send(new PickRequest(0, true)); }
+            e.Handled = true;
+            return;
+        }
+        if (!(_treeOpen || _forgeOpen || _helpOpen || _mapsOpen || _endlessOpen) || _ctx is not { } ctx) return;
         var scr = ctx.Game.Screens;
         _escStock = new[] { GamePanel.Inventory, GamePanel.Stash, GamePanel.PassiveTree, GamePanel.AtlasPassiveTree, GamePanel.CharacterSheet,
             GamePanel.NpcDialogue, GamePanel.Vendor, GamePanel.MapDevice, GamePanel.CraftingBench }.Any(scr.IsPanelOpen);
@@ -205,7 +234,8 @@ public sealed class EndlessStrandClientMod : IClientMod
         if (_escAt >= 0)
         {
             double ago = NowS - _escAt;
-            if (ctx.Game.Screens.IsPanelOpen(GamePanel.EscapeMenu))
+            if (ago > 0.6) _escAt = -1;
+            else if (ctx.Game.Screens.IsPanelOpen(GamePanel.EscapeMenu))
             {
                 _escAt = -1;
                 if (_escStock) Log("escape menu opened after our close (a game panel was open): left");
@@ -216,7 +246,6 @@ public sealed class EndlessStrandClientMod : IClientMod
                     Log($"escape menu opened {ago * 1000:0} ms after our close: CloseAllPanels sent");
                 }
             }
-            else if (ago > 0.6) { _escAt = -1; Log("escape: no escape menu followed"); }
         }
         if (_escCheck > 0 && --_escCheck == 0)
             Log($"escape menu 10 frames after the close: {(ctx.Game.Screens.IsPanelOpen(GamePanel.EscapeMenu) ? "STILL OPEN" : "closed")}");
@@ -290,21 +319,22 @@ public sealed class EndlessStrandClientMod : IClientMod
 
     void Draw(IOverlayDraw ui)
     {
-        WarmGlyphs(ui);   // v40.7
+        if (_ctx is null) return;
         DrawBanner(ui);   // v17.2: its own window, shown even before the HUD settles
         if (!_live || _state is not { } s || _ctx is null) return;
         var st = ui.State;
         if (st.DisplayWidth == 0 || st.DisplayHeight == 0) return;
+        WarmGlyphs(ui);
         float k = st.DisplayHeight / 1600f;
         // v19: bottom centre (design spot, between the flasks and the skills): clear of the inventory and the stash.
         float cx = st.DisplayWidth / 2f + CentreX * k, bottom = st.DisplayHeight - BottomY * k;
         bool hideout = s.Endless is { Mode: 1 };   // the squares are hideout only: in a map a click to walk down must not open a window
-        if (!hideout) { _endlessOpen = _treeOpen = _forgeOpen = _recordsOpen = _helpOpen = _mapsOpen = false; _menu = Menu.None; }
+        if (!hideout) { _endlessOpen = _treeOpen = _forgeOpen = _helpOpen = _mapsOpen = false; }
         else if (!_helpChecked) FirstHelp();
         else if (DrawRow(ui, s, k, cx, bottom, st.DisplayHeight)) bottom -= (Square + Gap) * k;
         DrawCollect(ui, k, st.DisplayHeight);
         if (s.Focus is { M.Length: > 0 } fh) DrawFocusHud(ui, fh, k, st.DisplayHeight);   // v36.2
-        if (_clearedDepth > 0) DrawCleared(ui, s, k, st.DisplayWidth, st.DisplayHeight);
+        if (_clearedDepth > 0 && _offer is null) DrawCleared(ui, s, k, st.DisplayWidth, st.DisplayHeight);
         if (_offer is { } offer) DrawPicks(ui, offer, k, st.DisplayWidth, st.DisplayHeight);
         // v32: the panel in the newer windows' style (Forge, Prestige, cards): frame and fill drawn behind it, from last frame's rect.
         if (_panelW > 0f)
@@ -366,7 +396,6 @@ public sealed class EndlessStrandClientMod : IClientMod
         if (_forgeOpen && s.Forge is { } forge) DrawForge(ui, forge, s, k);
         if (_helpOpen) DrawHelpBox(ui, k, st.DisplayWidth, st.DisplayHeight);   // v40.2 (old DrawHelp kept, unused)
         if (_mapsOpen && s.Maps is { } maps) DrawMapPick(ui, maps, k, st.DisplayWidth);
-        if (_recordsOpen) { if (s.Endless is { Mode: 1, Records: { } recs }) DrawRecords(ui, recs, k, st.DisplayHeight); else _recordsOpen = false; }
         if (_endlessOpen) { if (s.Endless is { Mode: 1 } en) DrawEndless(ui, en, s, k, st.DisplayWidth, st.DisplayHeight); else _endlessOpen = false; }
     }
 
@@ -567,7 +596,6 @@ public sealed class EndlessStrandClientMod : IClientMod
         if (prestige) squares.Add(("P", points > 0 ? $"Prestige ({points} to spend)" : "Prestige", _treeOpen)); else _treeOpen = false;
         if (s.Forge is { } f) squares.Add(("F", $"Strand Forge ({f.Fuel} Fuel)", _forgeOpen));
         if (s.Endless is { Mode: 1 }) squares.Add(("E", "Endless", _endlessOpen));
-        else if (_menu == Menu.Endless) _menu = Menu.None;
         if (s.Maps is { } mp) squares.Add(("M", $"Favorite map: {MapName(mp)}", _mapsOpen)); else _mapsOpen = false;
         squares.Add(("?", "How Endless Strand works", _helpOpen));
         if (s.PickWait > 0 && _offer is null) squares.Add(("K", s.PickWait > 1 ? $"Choose your pick ({s.PickWait} waiting)" : "Choose your pick", false));
@@ -640,7 +668,7 @@ public sealed class EndlessStrandClientMod : IClientMod
             CardText(ui, tx, top + 42f * k, 21f * k, max, Parch, free ? $"Depth {s.Depth}" : "Costs 1 Depth", 0f);
         }
         finally { ui.EndScreenDraw(); }
-        if (strand) { _menu = Menu.None; OnReroll(); }
+        if (strand) { OnReroll(); }
 
         if (prestige && points > 0)   // the badge: unspent points, on the P square's outer corner
         {
@@ -673,51 +701,21 @@ public sealed class EndlessStrandClientMod : IClientMod
             case "?": OpenOnly(help: !_helpOpen); break;
             case "M": OpenOnly(maps: !_mapsOpen); Log(_mapsOpen ? "maps opened" : "maps closed"); break;
             case "F": OpenOnly(forge: !_forgeOpen); if (_forgeOpen) { _forgeHeld = false; ForgeRefresh(); } break;
-            case "E": OpenOnly(endless: !_endlessOpen); Log(_endlessOpen ? "endless opened" : "endless closed"); break;   // v40: the window (old menu: DrawMenu, unused)
+            case "E": OpenOnly(endless: !_endlessOpen); Log(_endlessOpen ? "endless opened" : "endless closed"); break;
         }
-        if (clicked is not null) Log($"square {clicked}: prestige={_treeOpen} forge={_forgeOpen} menu={_menu}");
-        if (_menu != Menu.None) DrawMenu(ui, s, k, cx + (HudW * k + 16f) / 2f + Gap * k, bottom, font);   // right of the panel
+        if (clicked is not null) Log($"square {clicked}: prestige={_treeOpen} forge={_forgeOpen} endless={_endlessOpen}");
         return true;
     }
 
     // One window at a time: opening one closes the others and any menu.
-    void OpenOnly(bool tree = false, bool forge = false, bool records = false, bool help = false, bool maps = false, bool endless = false)
+    void OpenOnly(bool tree = false, bool forge = false, bool help = false, bool maps = false, bool endless = false)
     {
-        _treeOpen = tree; _forgeOpen = forge; _recordsOpen = records; _helpOpen = help; _mapsOpen = maps; _endlessOpen = endless; _menu = Menu.None; _confirmLeft = 0; _esStartAsk = 0;
+        _focusAsk = -1;
+        _removeAsk = "";
+        _meltConfirm = _retireAsk = _respecLeft = 0;
+        _treeOpen = tree; _forgeOpen = forge; _helpOpen = help; _mapsOpen = maps; _endlessOpen = endless; _confirmLeft = 0; _esStartAsk = 0;
     }
 
-    void DrawMenu(IOverlayDraw ui, StrandState s, float k, float left, float bottom, float font)
-    {
-        ui.SetNextWindowPos(left, bottom, OverlayCond.Always, 0f, 1f);
-        ui.SetNextWindowBgAlpha(0.92f);
-        ui.PushStyleColor(OverlayStyleColor.WindowBg, Bg);
-        ui.PushStyleColor(OverlayStyleColor.Border, Gold);
-        ui.PushStyleColor(OverlayStyleColor.Button, Btn);
-        ui.PushStyleColor(OverlayStyleColor.ButtonHovered, BtnHover);
-        ui.PushStyleColor(OverlayStyleColor.ButtonActive, BtnHover);
-        ui.BeginWindow("Endless Strand menu###endlessstrand_menu",
-            NoKeys | OverlayWindowFlags.NoTitleBar | OverlayWindowFlags.NoResize | OverlayWindowFlags.NoMove | OverlayWindowFlags.NoCollapse
-            | OverlayWindowFlags.NoScrollbar | OverlayWindowFlags.AlwaysAutoResize | OverlayWindowFlags.NoSavedSettings);
-        try
-        {
-            ui.SetWindowFontScale(font);
-            float w = 300f * k;
-            if (_menu == Menu.Endless)
-            {
-                ui.TextColored(Gold, "Endless");
-                if (ui.Button("Start Endless run###es_m_start", w, 0f)) { _menu = Menu.None; StartEndless(); }
-                if (s.Endless is { Records.Length: > 0 } && ui.Button("Records###es_m_records", w, 0f)) { OpenOnly(records: !_recordsOpen); Log(_recordsOpen ? "records opened" : "records closed"); }
-                ui.TextColored(Parch, s.Endless is { Best: > 0 } e ? $"Best run: {e.Best} zones" : "No run yet");
-            }
-        }
-        finally
-        {
-            ui.EndWindow();
-            ui.PopStyleColor(5);
-        }
-    }
-
-    // v18: Collect Haul, beside the stash panel, only while an Endless Haul tab is the one showing (the client knows the tab).
     // v36.2: the Focus counter, centred above the flask row (HUD units from the screen's left and bottom edges).
     const float FocusHudX = 618f, FocusHudBottom = 184f, FocusHudW = 380f, FocusHudH = 74f, FocusHudRepH = 24f;   // v36.3: wider, Repeat on its own line
     const float HudCardW = 42f, HudCardH = 64f, HudCardGap = 6f, HudStripH = 74f;   // v37.2
@@ -869,52 +867,6 @@ public sealed class EndlessStrandClientMod : IClientMod
         Log("forge collecthaul sent (stash button)");
     }
 
-    // The Prestige window: fixed spot (top centre), its own space, closed by its x or the P square.
-    // Root on top, three branch columns (a node needs the one above it), capstone and the rules at the bottom.
-    void DrawTreeOld(IOverlayDraw ui, TreeState tree, float k, float dw, float dh)   // v15-v37 text window, kept for reference
-    {
-        var nodes = tree.Nodes ?? [];
-        ui.SetNextWindowPos(dw - (Margin + MinimapW + PanelW + Square + Gap * 4f) * k - 16f, 150f * k, OverlayCond.Always, 1f, 0f);   // v18.2: ends left of the inventory panel
-        ui.SetNextWindowBgAlpha(0.92f);
-        ui.PushStyleColor(OverlayStyleColor.WindowBg, Bg);
-        ui.PushStyleColor(OverlayStyleColor.Border, Rim);
-        ui.PushStyleColor(OverlayStyleColor.Button, Btn);
-        ui.PushStyleColor(OverlayStyleColor.ButtonHovered, BtnHover);
-        ui.PushStyleColor(OverlayStyleColor.ButtonActive, BtnHover);
-        ui.BeginWindow("Prestige###endlessstrand_tree",
-            NoKeys | OverlayWindowFlags.NoTitleBar | OverlayWindowFlags.NoResize | OverlayWindowFlags.NoMove | OverlayWindowFlags.NoCollapse
-            | OverlayWindowFlags.NoScrollbar | OverlayWindowFlags.AlwaysAutoResize | OverlayWindowFlags.NoSavedSettings);
-        try
-        {
-            ui.SetWindowFontScale(Math.Clamp(dh / 1080f, 1f, 2.5f));
-            float col = ColW * k;
-            ui.TextColored(Gold, $"Prestige  -  rank {tree.Rank}");
-            ui.SameLine(col * 3f - CloseSize * k);
-            if (CloseButton(ui, "es_tree_close", k)) { _treeOpen = false; Log("prestige window closed"); }
-            ui.TextColored(tree.Points > 0 ? Green : Parch, $"Points to spend: {tree.Points}   (earned {tree.Earned}: 2 per prestige rank, +1 at ranks 5 and 10)");
-            foreach (var n in nodes.Where(n => n.B < 0)) TreeNode(ui, n, inline: true);
-            ui.Separator();
-            for (int b = 0; b < 3; b++)
-            {
-                if (b > 0) ui.SameLine(col * b);
-                ui.BeginGroup();
-                ui.TextColored(Gold, BranchTitles[b]);
-                foreach (var n in nodes.Where(n => n.B == b)) TreeNode(ui, n, inline: false);
-                ui.EndGroup();
-            }
-            ui.Separator();
-            foreach (var n in nodes.Where(n => n.B == 3)) TreeNode(ui, n, inline: true);
-            ui.TextColored(Parch, "Each node needs the one above it.  Respec (Orb of Regret) and Retire (Prophecy): talk to Navali.");
-        }
-        finally
-        {
-            ui.EndWindow();
-            ui.PopStyleColor(5);
-        }
-    }
-
-    // The Strand Forge window (v16): same spot and look as the Prestige window; one of the two is open at a time.
-    // The server sends every row (text, colour, cost hint, up to two buttons); a greyed [button] cannot be paid yet.
     // v17.4: Endless records, left edge like the Forge window. Columns by SameLine offsets.
     // v34: how the league works, one tab per system. Plain text for now (art later). Opens by itself the first time
     // the hideout HUD shows after the plugin loads, then from the ? square.
@@ -998,55 +950,6 @@ public sealed class EndlessStrandClientMod : IClientMod
         }
         if (line.Length > 0) lines.Add(line);
         return lines;
-    }
-
-    void DrawHelp(IOverlayDraw ui, float dh)
-    {
-        float fs = Math.Clamp(dh / 1080f, 1f, 2.5f);
-        float k = dh / 1600f;
-        float bodyW = 640f * fs;
-        int tab = Math.Clamp(_helpTab, 0, HelpPages.Length - 1);
-        var page = HelpPages[tab];
-        // Wrapped before the window: outside it the text size is the base font's (as the badges measure it).
-        var body = page.Lines.Select(t => HelpWrap(ui, t, bodyW - 24f * fs, fs)).ToList();
-        ui.SetNextWindowPos(Margin * k, 150f * k, OverlayCond.Always, 0f, 0f);
-        ui.SetNextWindowBgAlpha(0.94f);
-        ui.PushStyleColor(OverlayStyleColor.WindowBg, Bg);
-        ui.PushStyleColor(OverlayStyleColor.Border, Rim);
-        ui.PushStyleColor(OverlayStyleColor.Button, Btn);
-        ui.PushStyleColor(OverlayStyleColor.ButtonHovered, BtnHover);
-        ui.PushStyleColor(OverlayStyleColor.ButtonActive, BtnHover);
-        ui.BeginWindow("Endless Strand help###endlessstrand_help",
-            NoKeys | OverlayWindowFlags.NoTitleBar | OverlayWindowFlags.NoResize | OverlayWindowFlags.NoMove | OverlayWindowFlags.NoCollapse
-            | OverlayWindowFlags.NoScrollbar | OverlayWindowFlags.AlwaysAutoResize | OverlayWindowFlags.NoSavedSettings);
-        try
-        {
-            ui.SetWindowFontScale(fs);
-            ui.TextColored(Gold, "Endless Strand: how it works");
-            ui.SameLine(bodyW - 20f * fs);
-            if (CloseButton(ui, "es_help_close", k)) { _helpOpen = false; Log("help closed"); }
-            for (int j = 0; j < HelpPages.Length; j++)
-            {
-                if (j > 0) ui.SameLine();
-                ui.PushStyleColor(OverlayStyleColor.Button, j == tab ? BtnHover : Btn);
-                ui.PushStyleColor(OverlayStyleColor.Text, j == tab ? Gold : Parch);
-                if (ui.Button(HelpPages[j].Tab + "###es_help_tab" + j, 0f, 0f) && j != _helpTab) { _helpTab = j; Log($"help tab {HelpPages[j].Tab}"); }
-                ui.PopStyleColor(2);
-            }
-            ui.Separator();
-            ui.TextColored(Gold, page.Title);
-            foreach (var wrapped in body)
-            {
-                for (int i = 0; i < wrapped.Count; i++) ui.TextColored(Parch, (i == 0 ? "- " : "  ") + wrapped[i]);
-            }
-            ui.Separator();
-            ui.TextColored(Dim, "More questions or a bug? Post in the Endless Strand forum thread.");
-        }
-        finally
-        {
-            ui.EndWindow();
-            ui.PopStyleColor(5);
-        }
     }
 
     // v40.2: the help window in the shared box (PrRect), Fontin, tabs like Prestige. One text size for every page (the longest sets it).
@@ -1188,44 +1091,6 @@ public sealed class EndlessStrandClientMod : IClientMod
 
         if (pick != tab) { _helpTab = pick; Log($"help tab {HelpPages[pick].Tab}"); }
         if (close) { _helpOpen = false; Log("help closed"); }
-    }
-
-    void DrawRecords(IOverlayDraw ui, RecordLine[] recs, float k, float dh)
-    {
-        ui.SetNextWindowPos(Margin * k, 150f * k, OverlayCond.Always, 0f, 0f);
-        ui.SetNextWindowBgAlpha(0.92f);
-        ui.PushStyleColor(OverlayStyleColor.WindowBg, Bg);
-        ui.PushStyleColor(OverlayStyleColor.Border, Rim);
-        ui.PushStyleColor(OverlayStyleColor.Button, Btn);
-        ui.PushStyleColor(OverlayStyleColor.ButtonHovered, BtnHover);
-        ui.PushStyleColor(OverlayStyleColor.ButtonActive, BtnHover);
-        ui.BeginWindow("Endless Records###endlessstrand_records",
-            NoKeys | OverlayWindowFlags.NoTitleBar | OverlayWindowFlags.NoResize | OverlayWindowFlags.NoMove | OverlayWindowFlags.NoCollapse
-            | OverlayWindowFlags.NoScrollbar | OverlayWindowFlags.AlwaysAutoResize | OverlayWindowFlags.NoSavedSettings);
-        try
-        {
-            float fs = Math.Clamp(dh / 1080f, 1f, 2.5f);
-            ui.SetWindowFontScale(fs);
-            float cz = 230f * fs, cl = 330f * fs, ca = 410f * fs;
-            ui.TextColored(Gold, "Endless Records");
-            ui.SameLine(ca + 120f * fs);
-            if (CloseButton(ui, "es_records_close", k)) { _recordsOpen = false; Log("records closed"); }
-            ui.TextColored(Dim, "#   Name"); ui.SameLine(cz); ui.TextColored(Dim, "Best"); ui.SameLine(cl); ui.TextColored(Dim, "Level"); ui.SameLine(ca); ui.TextColored(Dim, "Ascendancy");
-            ui.Separator();
-            int i = 0;
-            foreach (var r in recs)
-            {
-                i++;
-                uint c = i == 1 ? Gold : Parch;
-                ui.TextColored(c, $"{i,-3} {r.N}"); ui.SameLine(cz); ui.TextColored(c, $"Zone {r.Z}"); ui.SameLine(cl);
-                ui.TextColored(c, r.L > 0 ? r.L.ToString() : "-"); ui.SameLine(ca); ui.TextColored(c, r.C);
-            }
-        }
-        finally
-        {
-            ui.EndWindow();
-            ui.PopStyleColor(5);
-        }
     }
 
     // v35: favorite map, the Hideout selection screen's look: a grid of cards (hideout picture, map icon, name), click to pick.
@@ -1900,7 +1765,7 @@ public sealed class EndlessStrandClientMod : IClientMod
                 if (CardButton(ui, $"###es_f_tab{j}", (ForgePad + j * (TabW + 8f)) * k, TabY * k, TabW * k, TabH * k, _forgeTab == j ? BtnHover : dead, BtnHover)) tab = j;
                 ui.PopStyleColor(1);
             }
-            if (tab != _forgeTab) { _forgeTab = tab; _meltConfirm = 0f; Log($"forge tab {ForgeTabs[tab]}"); }
+            if (tab != _forgeTab) { _forgeTab = tab; _focusAsk = -1; _removeAsk = ""; _meltConfirm = 0f; Log($"forge tab {ForgeTabs[tab]}"); }
             if (focus is not null)
             {
                 var fo = focus.O ?? [];
@@ -1916,12 +1781,12 @@ public sealed class EndlessStrandClientMod : IClientMod
                             asking ? Gold : fo[i].On ? Rim : OverlayColors.Rgba(62, 50, 42), tip))
                     {
                         if (replaces && !asking) { _focusAsk = i; _focusAskAt = Environment.TickCount64; Log($"forge focus:{i} asks to confirm"); }
-                        else { act = $"focus:{i}"; _focusAsk = -1; }
+                        else { act = $"focus:{i}:{focus.Rev}"; _focusAsk = -1; }
                     }
                 }
                 if (Hit("###es_ff_roll", BtnX(2), FRowY(4) + (fRowH - ForgeBtnH) / 2f, ForgeBtnW, ForgeBtnH, focus.Roll, focus.Roll ? live : dead, focus.Roll ? Rim : OverlayColors.Rgba(62, 50, 42),
                         focus.Roll ? $"Pay {focus.Rc} Fuel: three new maps" : $"Needs {focus.Rc} Fuel. Your stash has {forge.Fuel:N0}"))
-                    act = "focusroll";
+                    act = $"focusroll:{focus.Rev}";
                 string repTip = $"Repeat: when your Focus runs out, it renews on the same map\nfor {focus.N} more Strands and takes {focus.Cost} Fuel from your stash.\nNo Fuel in the stash: the Focus just ends.";
                 ui.PushStyleColor(OverlayStyleColor.Border, focus.Rep ? Green : Rim);
                 bool repHit = CardButton(ui, "###es_ff_rep", (BtnX(2) + 14f) * k, (FRowY(0) + 26f + fOff) * k, 44f * k, 44f * k, focus.Rep ? have : live, liveHover);
@@ -1935,7 +1800,7 @@ public sealed class EndlessStrandClientMod : IClientMod
                     ui.EndTooltip();
                     ui.PopStyleVar(1);
                 }
-                if (repHit && !busy) act = $"focusrepeat:{(focus.Rep ? 0 : 1)}";
+                if (repHit && !busy) act = $"focusrepeat:{(focus.Rep ? 0 : 1)}:{focus.Rev}";
                 // v37: invisible hover spots over the card thumbnails.
                 ForgeFocusCard? hov = null; string hkey = ""; float hx = 0f, hy = 0f;
                 void Spots(ForgeFocusCard[]? cs, int row)
@@ -2185,7 +2050,7 @@ public sealed class EndlessStrandClientMod : IClientMod
         }
         finally { if (font) ui.PopFont(); ui.EndScreenDraw(); }
 
-        if (close) { _forgeOpen = false; Log("forge window closed"); }
+        if (close) { OpenOnly(); Log("forge window closed"); }
         if (e < 0.9f) return;
         if (meltHit && _meltConfirm <= 0) _meltConfirm = 4f;
         else if (meltHit) { _meltConfirm = 0f; ForgeSend("melt"); }
@@ -2219,18 +2084,24 @@ public sealed class EndlessStrandClientMod : IClientMod
     // v39.3: text at its real pixel size (the font rasterised at that size: crisp), centred on cx, with CardText's shadow.
     float NameW(IOverlayDraw ui, float px, string t)
     {
-        ui.PushFont(_nameFont.IsValid ? _nameFont : _prFont, px);
-        float wdt = ui.CalcTextSize(t).X;
-        ui.PopFont();
-        return wdt;
+        var font = _nameFont.IsValid ? _nameFont : _prFont;
+        if (!font.IsValid) return ui.CalcTextSize(t).X * px / Math.Max(1f, ui.CalcTextSize("Ag").Y);
+        ui.PushFont(font, px);
+        try { return ui.CalcTextSize(t).X; }
+        finally { ui.PopFont(); }
     }
     void NameLine(IOverlayDraw ui, float cx, float y, float px, uint col, string t, float width)
     {
-        ui.PushFont(_nameFont.IsValid ? _nameFont : _prFont, px);
-        float tx = MathF.Round(cx - width / 2f), ty = MathF.Round(y);   // v39.5: centred on a width measured once (cached), not per frame
-        ui.DrawText(tx + 1f, ty + 1f, Fade(0xFF000000u, (col >> 24) / 255f * 0.85f), t, 1f);
-        ui.DrawText(tx, ty, col, t, 1f);
-        ui.PopFont();
+        var font = _nameFont.IsValid ? _nameFont : _prFont;
+        if (!font.IsValid) { CardText(ui, cx, y, px, width, col, t, 0.5f); return; }
+        ui.PushFont(font, px);
+        try
+        {
+            float tx = MathF.Round(cx - width / 2f), ty = MathF.Round(y);
+            ui.DrawText(tx + 1f, ty + 1f, Fade(0xFF000000u, (col >> 24) / 255f * 0.85f), t, 1f);
+            ui.DrawText(tx, ty, col, t, 1f);
+        }
+        finally { ui.PopFont(); }
     }
     List<string> NameWrap(IOverlayDraw ui, float px, float maxW, string t)
     {
@@ -2677,27 +2548,6 @@ public sealed class EndlessStrandClientMod : IClientMod
     const float CloseSize = 56f;   // HUD units
     static bool CloseButton(IOverlayDraw ui, string id, float k) => ui.Button("X###" + id, CloseSize * k, CloseSize * k);
 
-    void TreeNode(IOverlayDraw ui, TreeNodeLine n, bool inline)
-    {
-        bool locked = !n.Owned && !n.Buy;
-        uint c = n.Owned ? Gold : n.Buy ? Parch : Dim;
-        ui.TextColored(c, n.M > 1 ? $"{n.N}  {n.R}/{n.M}" : $"{n.N}{(n.Owned ? "  (owned)" : "")}");
-        if (n.Buy)
-        {
-            ui.SameLine();
-            if (ui.SmallButton((n.Cost > 1 ? $"Buy ({n.Cost} pts)" : "Buy") + $"###es_tbuy_{n.Id}") && _buyWait <= 0 && _ctx is { } ctx)
-            {
-                _buyWait = 2;
-                ctx.Net.Send(new TreeBuyRequest(n.Id));
-                Log($"tree buy {n.Id} sent");
-            }
-        }
-        if (inline) ui.SameLine();
-        string pad = inline ? "  " : "   ";
-        if (n.Now.Length > 0) { ui.TextColored(Gold, pad + "now: " + n.Now); if (inline && (n.Next.Length > 0 || locked)) ui.SameLine(); }
-        if (n.Next.Length > 0) ui.TextColored(locked ? Dim : Parch, pad + (n.R > 0 ? "next: " : "") + n.Next);
-        if (n.Why.Length > 0 && (locked || !n.Buy) && n.R < n.M) { if (inline) ui.SameLine(); ui.TextColored(Dim, pad + "(" + n.Why + ")"); }
-    }
 
     // v17.2: a 5 s notice in the upper middle of the screen, large gold text, its own window (no input, no saved settings).
     void DrawBanner(IOverlayDraw ui)
@@ -3021,17 +2871,18 @@ public sealed class EndlessStrandClientMod : IClientMod
 
     void PortalNext()
     {
-        if (_ctx is not { } ctx || _clearedDepth == 0) return;
-        _clearedDepth = 0;
+        if (_ctx is not { } ctx || _clearedDepth == 0 || _pickWait > 0) return;
+        _pickWait = 1f;
         ctx.Net.Send(new PortalNextRequest());
         Log("portal to next sent");
     }
 
     void SecondButton()
     {
-        if (_ctx is not { } ctx || _clearedDepth == 0) return;
+        if (_ctx is not { } ctx || _clearedDepth == 0 || _pickWait > 0) return;
         bool home = _clearedHome;
-        _clearedDepth = 0;
+        if (!home) _clearedDepth = 0;
+        _pickWait = 1f;
         if (home) { ctx.Net.Send(new PortalHomeRequest()); Log("portal home sent"); }
     }
 
@@ -3055,9 +2906,10 @@ public sealed class EndlessStrandClientMod : IClientMod
     void OnGame(Action action)
     {
         if (_ctx is not { } ctx) return;
+        int generation = Volatile.Read(ref _areaGeneration);
         ctx.Scheduler.RunOnGameThread(() =>
         {
-            if (!ReferenceEquals(ctx, _ctx)) return;
+            if (!ReferenceEquals(ctx, _ctx) || generation != Volatile.Read(ref _areaGeneration)) return;
             try { action(); } catch (Exception e) { Log($"error: {e.Message}"); }
         });
     }

@@ -1,136 +1,124 @@
-using System.Text.Json;
-using GameServer.Modding;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 
-// v40 (client Rewards tab): one free claim per Endless unique once your best reaches its unlock zone. Run drops are unchanged.
-// Inventory first, else the "Endless Rewards" stash tab (made when needed). Never the ground: hideouts can't hold items on the floor.
-// Saved per character in data/mods/endlessstrand/endlessstrand.claims.txt (character key|A;B). Dev: /strand endless unclaim.
 public sealed partial class EndlessStrandMod
 {
     const string EndlessRewardsTab = "Endless Rewards";
-    Dictionary<string, HashSet<string>>? _claims;
-    readonly object _claimLock = new();
-    string ClaimsPath => Path.Combine(Path.GetDirectoryName(_savePath)!, "endlessstrand.claims.txt");
 
-    // Call inside _claimLock.
-    HashSet<string> ClaimsOf(string name)
+    // Read pre-release snapshots only until this character has its own committed record.
+    HashSet<string> ClaimsOf(Player player, string? receipt)
     {
-        if (_claims is null)
+        string? value = ReadSlot(player, "claims", receipt);
+        if (value is null)
         {
-            _claims = new(StringComparer.Ordinal);
-            try
-            {
-                if (File.Exists(ClaimsPath))
-                    foreach (var l in File.ReadAllLines(ClaimsPath))
-                    {
-                        var f = l.Split('|');
-                        if (f.Length == 2) _claims[f[0]] = new(f[1].Split(';', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
-                    }
-            }
-            catch (Exception e) { _mod.Log($"endlessstrand: endless claims not read: {e.GetBaseException().Message}"); }
+            string path = Path.Combine(Path.GetDirectoryName(_savePath)!, "endlessstrand.claims.txt");
+            string prefix = CharacterKey(player) + "|";
+            try { value = File.ReadLines(path).SingleOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..]; }
+            catch (FileNotFoundException) { }
         }
-        if (!_claims.TryGetValue(name, out var s)) _claims[name] = s = new(StringComparer.Ordinal);
-        return s;
+        var claims = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(value))
+            foreach (string name in value.Split(';'))
+                if (!EndlessUnlocks.Any(u => u.Name == name) || !claims.Add(name))
+                    throw new InvalidDataException("Invalid Endless claim");
+        return claims;
     }
 
-    void SaveClaims()
+    string EndlessClaimsJson(Player player)
     {
-        try { lock (_claimLock) WriteSnapshot(ClaimsPath, _claims!.Where(c => c.Value.Count > 0).Select(c => $"{c.Key}|{string.Join(";", c.Value)}")); }
-        catch (Exception e) { _mod.Log($"endlessstrand: endless claims not saved: {e.GetBaseException().Message}"); }
-    }
-
-    string EndlessClaimsJson(string name)
-    {
-        string[] c;
-        lock (_claimLock) c = [.. ClaimsOf(name)];
-        return "[" + string.Join(",", c.Select(n => $"\"{n}\"")) + "]";
+        try { return Saves.Atomically(() => "[" + string.Join(",", ClaimsOf(player, Receipt(player, "claims")).Select(J)) + "]"); }
+        catch (Exception e)
+        {
+            _mod.Log($"endlessstrand: claims unavailable: {e.Message}");
+            return "[" + string.Join(",", EndlessUnlocks.Select(u => J(u.Name))) + "]";
+        }
     }
 
     async Task EndlessUnclaimDev(Player player)
     {
-        string name = CharacterKey(player);
-        lock (_claimLock) ClaimsOf(name).Clear();
-        SaveClaims();
-        _mod.Log($"endlessstrand {name}: DEV endless claims cleared");
+        Saves.Atomically(() => CommitSlot(player, "claims", Receipt(player, "claims"), ""));
         await Say(player, "Endless reward claims cleared (dev).", "Endless");
         await PushState(player);
     }
 
-    async Task EndlessClaimFromTracker(Player player, string json)
-    {
-        string name = CharacterKey(player), want = "";
-        try
-        {
-            using (var doc = JsonDocument.Parse(json))
-                if (doc.RootElement.TryGetProperty("n", out var n) && n.ValueKind == JsonValueKind.String) want = n.GetString() ?? "";
-            var u = EndlessUnlocks.FirstOrDefault(x => x.Name == want);
-            if (u.Name is null) { _mod.Log($"endlessstrand {name}: endless claim refused: unknown '{want}'"); return; }
-            if (!Game.OwnHideout(player)) { await Say(player, "Claim Endless rewards in your hideout.", "Endless"); return; }
-            if (EndlessBestOf(name) < u.Zone) { await Say(player, $"{u.Name} unlocks at Endless zone {u.Zone}.", "Endless"); return; }
-            bool fresh;
-            lock (_claimLock) fresh = ClaimsOf(name).Add(u.Name);
-            if (!fresh) { _mod.Log($"endlessstrand {name}: endless claim refused: {u.Name} already claimed"); await PushState(player); return; }
-            void Undo() { lock (_claimLock) ClaimsOf(name).Remove(u.Name); }
-            if (Game.UniquesFor(player).Create(u.Name, Random.Shared) is not { } item)
-            { Undo(); _mod.Log($"endlessstrand {name}: endless claim {u.Name}: not made"); await Say(player, $"{u.Name} could not be made (see the log).", "Endless"); return; }
+    sealed record ClaimDelivery(int Tab, bool NewTab, uint[] Removed, InventoryItem[] Updated);
 
-            string where;
-            bool reload = false;   // a brand-new tab: reload the hideout so it shows
-            var items = Game.ItemsOf(player);
-            var inv = items.AddStacked(PlayerInventories.MainInventory, item, Game.ShapeOf);
-            if (inv.Added.Count + inv.Changed.Count > 0)
-            {
-                await Program.PlayerOf(player).Send(InstanceItems.InventoryChange(PlayerInventories.InventoryId(PlayerInventories.MainInventory),
-                    items.NextRevision(PlayerInventories.MainInventory), [.. inv.Changed.Select(i => i.Id)], [.. inv.Changed, .. inv.Added]),
-                    $"endless claim {u.Name}");
-                where = "your inventory";
-            }
-            else
-            {
-                var stash = Game.PersonalStashOf(player);
-                var tabs = Enumerable.Range(0, stash.Count).Where(t => stash.IsShownTab(t) && !stash.IsPublic(t) && stash.NameOf(t) == EndlessRewardsTab).ToList();
-                AccountStash.Stacking? put = null;
-                int tab = -1;
-                foreach (var t in tabs)
-                {
-                    try { put = stash.AddStacked(t, item, Game.ShapeOf, out _); } catch { put = null; }
-                    if (put is { Any: true }) { tab = t; break; }
-                }
-                bool made = false;
-                if (tab < 0)
-                {
-                    tab = stash.AddTabs(7, 1, EndlessRewardsTab, 0x8a, 0x5c, 0xd4)[0];
-                    made = true;
-                    try { put = stash.AddStacked(tab, item, Game.ShapeOf, out _); } catch { put = null; }
-                }
-                if (put is not { Any: true })
-                { Undo(); _mod.Log($"endlessstrand {name}: endless claim {u.Name}: no room"); await Say(player, $"No room for {u.Name}: clear some inventory space and claim again.", "Endless"); return; }
-                // A tab made now reaches the client's tab list on the next area entry (0x21): only an existing tab gets the live change.
-                if (!made) await Game.SendTabChange(player, stash, tab, [.. put.Changed.Select(c => c.Id)], [.. put.Changed, .. put.Added], "0x00bf Endless Strand: Endless reward");
-                reload = made;
-                where = made ? $"a new \"{EndlessRewardsTab}\" stash tab (your hideout reloads to show it)" : $"your \"{EndlessRewardsTab}\" stash tab";
-            }
-            SaveClaims();
-            _mod.Log($"endlessstrand {name}: endless claim {u.Name} -> {where}: " + string.Join(", ", item.Mods.Select(m => $"{m.Hash}={string.Join("/", m.Values)}")));
-            await Say(player, $"{u.Name} claimed: it's in {where}.", "Endless", "Success");
-            await PushState(player);
-            if (reload) _ = ClaimReload(player);
+    // AccountStash.AddTabs always appends a numbered suffix.
+    static bool RewardTab(string name) => name == EndlessRewardsTab
+        || name.StartsWith(EndlessRewardsTab + " ", StringComparison.Ordinal)
+            && int.TryParse(name.AsSpan(EndlessRewardsTab.Length + 1), out int n) && n > 0;
+
+    static ClaimDelivery DeliverClaim(Player player, Item item)
+    {
+        var items = Game.ItemsOf(player);
+        const byte row = PlayerInventories.MainInventory;
+        if (items.Fits(row, item, Game.ShapeOf))
+        {
+            var inv = items.AddStacked(row, item, Game.ShapeOf);
+            if (!inv.Any || inv.Left != 0) throw new InvalidOperationException("Inventory changed during claim");
+            return new(-1, false, [.. inv.RemovedIds], [.. inv.AddedItems]);
         }
-        catch (Exception e) { _mod.Log($"endlessstrand {name}: endless claim failed: {e.GetBaseException().Message}"); }
+
+        var stash = Game.PersonalStashOf(player);
+        for (int t = 0; t <= stash.Count; t++)
+        {
+            bool made = t == stash.Count;
+            if (made) t = stash.AddTabs(GearTabType, 1, EndlessRewardsTab, 0x8a, 0x5c, 0xd4)[0];
+            else if (!ForgeTab(stash, t) || stash.TabType(t) != GearTabType || !RewardTab(stash.NameOf(t))) continue;
+            var put = stash.AddStacked(t, item, Game.ShapeOf, out _);
+            if (put is { Any: true, Left: 0 })
+                return new(t, made, [.. put.Changed.Select(i => i.Id)], [.. put.Changed, .. put.Added]);
+            if (made || put is { Any: true }) break;
+        }
+        throw new InvalidOperationException("No room in the rewards tab");
     }
 
-    // Dec 13 (design): a tab made now only reaches the client's tab list on the next area entry, so players thought the claim
-    // was lost. A quick hideout reload shows it at once.
-    async Task ClaimReload(Player player)
+    ClaimDelivery? ClaimOnce(Player player, (string Name, int Zone) reward, Func<ClaimDelivery> deliver) =>
+        Saves.Atomically(() =>
+        {
+            if (EndlessBestOf(CharacterKey(player)) < reward.Zone) return null;
+            string? previous = Receipt(player, "claims");
+            var claims = ClaimsOf(player, previous);
+            if (!claims.Add(reward.Name)) return null;
+            var result = deliver();
+            CommitSlot(player, "claims", previous, string.Join(";", claims));
+            return result;
+        });
+
+    async Task EndlessClaimFromTracker(Player player, string want)
     {
+        var u = EndlessUnlocks.FirstOrDefault(x => x.Name == want);
+        if (u.Name is null || !Game.OwnHideout(player) || InEndless(player)) return;
+        ClaimDelivery? delivery;
         try
         {
-            await Task.Delay(1500, _stopping);   // the toast first
-            if (player.Closed || player.LeavingArea || !Game.OwnHideout(player)) return;
-            _mod.Log($"endlessstrand {Name(player)}: endless claim: hideout reload for the new tab");
-            await Game.WarpToHideout(player, "Endless Strand: new Endless Rewards tab");
+            delivery = ClaimOnce(player, u, () =>
+            {
+                var item = Game.UniquesFor(player).Create(u.Name, Random.Shared)
+                    ?? throw new InvalidOperationException("Reward unavailable");
+                return DeliverClaim(player, item);
+            });
         }
-        catch (Exception e) { _mod.Log($"endlessstrand: endless claim reload failed: {e.GetBaseException().Message}"); }
+        catch (Exception e)
+        {
+            _mod.Log($"endlessstrand {Name(player)}: claim failed: {e.Message}");
+            await Say(player, "Could not deliver the reward. Check your inventory space and try again.", "Endless", "Warning");
+            return;
+        }
+        // No network operation can roll back a delivered reward or reopen its claim.
+        if (delivery is null) { await PushState(player); return; }
+        var (tab, made, removed, updated) = delivery;
+        if (tab < 0)
+        {
+            const byte row = PlayerInventories.MainInventory;
+            await Program.PlayerOf(player).Send(InstanceItems.InventoryChange(PlayerInventories.InventoryId(row),
+                Game.ItemsOf(player).NextRevision(row), removed, updated), $"endless claim {u.Name}");
+        }
+        else if (!made) await Game.SendTabChange(player, Game.PersonalStashOf(player), tab, removed, updated, "Endless reward");
+        string where = tab < 0 ? "your inventory" : made ? "a new Endless Rewards tab (visible on re-entry)" : "your Endless Rewards tab";
+        await Say(player, $"{u.Name} claimed in {where}.", "Endless", "Success");
+        await PushState(player);
+        if (made && !player.Closed && !player.LeavingArea && player.PendingTransfer is null && !_stopping.IsCancellationRequested)
+            await Game.WarpToHideout(player, "Endless Strand: new Endless Rewards tab");
     }
 }

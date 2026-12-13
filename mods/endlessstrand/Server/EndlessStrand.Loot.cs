@@ -274,7 +274,8 @@ public sealed partial class EndlessStrandMod
         }
         int curses; var rg = Of(player).Rogue; lock (rg) curses = rg.Picks.Sum(p => p.Curse2 is null ? 1 : 2);   // Greed = two curses (v0.2)
         double juice = (StackQuantity + StackRarity) * stacks + Math.Max(0, RogueTotal(player, "rarity"))
-            + Math.Max(0, RogueTotal(player, "quantity")) + JuicePerCurse * curses + PactJuice(player);   // Pacts
+            + Math.Max(0, RogueTotal(player, "quantity"))
+            + RogueTotal(player, "greed_rarity") + RogueTotal(player, "greed_quantity") + JuicePerCurse * curses + PactJuice(player);   // Pacts
         int glint = TreeValue(CharacterKey(player), "glint");   // Glint (Tree): chance and cap
         double chance = Math.Min((ChaseBasePct + ChasePerTierPct * tier) * (1 + juice / JuiceDivisor) + glint, ChaseCapPct + glint)
             + BoostHere(player, "jackpot");   // Forge Jackpot: past the cap

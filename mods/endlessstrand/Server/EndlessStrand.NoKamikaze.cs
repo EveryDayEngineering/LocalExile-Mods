@@ -70,7 +70,7 @@ public sealed partial class EndlessStrandMod
                 || pool.Zip(area.Pool).Any(z => !ReferenceEquals(z.First.Pack, z.Second.Pack))
                 || named.Any(n => !ReferenceEquals(n.Value, area.Named[n.Key]));
             if (!changed) return area;
-            if (scattered.Count == 0 && area.Scattered.Count > 0) scattered = [.. area.Scattered];   // never leave a zone empty
+            if (scattered.Count == 0 && area.Scattered.Count > 0) scattered = [.. pool];
             _mod.Log($"endlessstrand {Name(player)}: {area.AreaId}: exploding monsters taken out of its packs ({cut} pack(s) left empty and dropped)");
             return area with { Scattered = scattered, Pool = pool, Named = named };
         });

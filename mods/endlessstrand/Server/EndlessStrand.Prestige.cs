@@ -149,7 +149,9 @@ public sealed partial class EndlessStrandMod
             string name = CharacterKey(player);
             lock (_prestigeOffers) _prestigeOffers.Remove(name);
             lock (_treeOffers) _treeOffers.Remove(name);
-            lock (_offers) _offers.Remove(name);
+            // Close the old area’s window without giving a free reroll on every reconnect.
+            lock (_offers)
+                if (_offers.TryGetValue(name, out var offer)) offer.Open = offer.Card = false;
             var rec = PrestigeRecOf(name);
             if (rec.Pending.Length > 0)
             {
@@ -172,7 +174,7 @@ public sealed partial class EndlessStrandMod
                 _mod.Log($"endlessstrand {name}: prestige: last town set to Lioneye's Watch");
             }
             if (rec.Rank > 0) _ = PrestigeSkipTutorials(player);   // v38.4: a prestiged character never sees the tutorials again
-            if (rec.Rank > 0 && player.Layout.Id == GameServer.Core.Accounts.AccountService.StartingArea) _ = PrestigeHome(player);   // v38.5
+            // HookLoop redirects the intro beach to the hideout after EnsureHideout.
         });
 
         GameEvents.CharacterAtRest.Add(id, async player =>
@@ -267,19 +269,6 @@ public sealed partial class EndlessStrandMod
         catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: prestige tutorial skip failed: {e.GetBaseException().Message}"); }
     }
 
-    // v38.5: a prestiged character logging in on the intro beach (the reset puts the account record there) goes home.
-    async Task PrestigeHome(Player player)
-    {
-        try
-        {
-            await Task.Delay(1500, _stopping);
-            if (player.Closed || player.LeavingArea || Game.OwnHideout(player)) return;
-            _mod.Log($"endlessstrand {Name(player)}: prestige: intro beach skipped, sent home");
-            await Game.WarpToHideout(player, "Endless Strand: prestige home");
-        }
-        catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: prestige home failed: {e.GetBaseException().Message}"); }
-    }
-
     PrestigeOffer OfferOf(string name)
     {
         lock (_prestigeOffers)
@@ -343,7 +332,7 @@ public sealed partial class EndlessStrandMod
                 it = ItemCatalog.Create(jewel) with { Rarity = ItemRarity.Rare, Identified = true, Mods = [new ItemMod(ModSection.Explicit, row, [v])], NameWords = words };
             }
             if (it is null) continue;
-            uint cid = Interlocked.Increment(ref _choiceIds);
+            uint cid = NextChoiceId();
             o.Choices.Add((cid, reward, v));
             built.Add((cid, it));
         }
@@ -401,16 +390,22 @@ public sealed partial class EndlessStrandMod
         // has saved the session and blocked a second login in CharacterAtRest.
         lock (_prestigeSaves)
         {
-            if (rec.Pending.Length != 0) return;
+            if (_stopping.IsCancellationRequested || rec.Pending.Length != 0 || player.Closed || player.LeavingArea || player.PendingTransfer is not null || o.Rank != rec.Rank) return;
             rec.Pending = $"{o.Picked}:{o.Value}";
             rec.Retiring = player.VitalsSessionId;
         }
         lock (_prestigeOffers) _prestigeOffers.Remove(name);
+        // EndAsync waits for this packet queue to drain. Reserve the retirement first, then release the queue.
+        _ = EndRetiringSession(player, rec);
+    }
+
+    async Task EndRetiringSession(Player player, PrestigeRec rec)
+    {
         try { await Program.EndAsync(player, "endless strand prestige", "Navali is recording this life. Select your character again."); }
         catch (Exception e)
         {
             lock (_prestigeSaves) rec.Pending = "";
-            _mod.Log($"endlessstrand {name}: prestige session end: {e.GetBaseException().Message}");
+            _mod.Log($"endlessstrand {Name(player)}: prestige session end: {e.GetBaseException().Message}");
         }
     }
 
@@ -566,7 +561,7 @@ public sealed partial class EndlessStrandMod
         lock (_runs) _runs.Remove(name);
         lock (_pendingCurrency) _pendingCurrency.Remove(name);
         WipeRogue(player);   // saves and pushes the tracker
-        PactWipe(name);   // Pacts belong to one life
+        PactWipe(player);   // Pacts belong to one life
         lock (_prestigeSaves) rec.Seen = rec.Rank;
         SavePrestige();
         _mod.Log($"endlessstrand {name}: prestige reset to rank {rec.Rank} (last life best Depth {best}): Depth {p.Depth}, picks wiped, kit and milestones again");

@@ -37,17 +37,15 @@ public sealed partial class EndlessStrandMod
 
     readonly HashSet<string> _goNext = new(StringComparer.Ordinal);    // "Portal to next": home, open, straight in
 
-    // Dec 13 (design): no exit portal on a clear (it sat in the loot); the cleared card (Next Strand / Hideout) or your own portal.
-    static readonly bool ExitPortalEnabled = false;
-
-    bool InClearedStrand(Player player) => IsStrand(player) && !InEndless(player) && Of(player).ClearedInstance == player.InstanceNumber;
+    bool InClearedStrand(Player player) => player.InstanceNumber != 0 && IsStrand(player)
+        && !InEndless(player) && Of(player).ClearedInstance == player.InstanceNumber;
 
     async Task SendStrandCleared(Player player, int delayMs)
     {
         try
         {
-            if (delayMs > 0) await Task.Delay(delayMs, _stopping);   // after the boss kill's pick (Rogue grants it 0.5 s after the kill)
-            if (player.Closed || player.LeavingArea || !InClearedStrand(player) || !KnownLece(player)) return;
+            if (delayMs > 0) await Task.Delay(delayMs, _stopping);
+            if (_stopping.IsCancellationRequested || player.Closed || player.LeavingArea || !InClearedStrand(player) || !KnownLece(player)) return;
             await PushState(player);
             await Lece(player, "StrandCleared", $"{{\"depth\":{Of(player).Depth},\"home\":true,\"strand\":true}}");
             _mod.Log($"endlessstrand {Name(player)}: cleared card sent (depth {Of(player).Depth}, picks waiting {RogueWaiting(player)})");
@@ -127,7 +125,7 @@ public sealed partial class EndlessStrandMod
         p.Depth++;
         p.Best = Math.Max(p.Best, p.Depth);
         if (act is { Act: > 0 }) p.Acts.Add(act.Act);
-        Save();
+        GrantPick(player, "Strand clear");   // saves Depth and the pick together, including minion kills
         _mod.Log($"endlessstrand {Name(player)}: boss {bossName} killed, depth {p.Depth} (best {p.Best}){(act is null ? "" : $", act {act.Act} boss beaten")}");
         if (act is not null)
         {
@@ -141,22 +139,15 @@ public sealed partial class EndlessStrandMod
             else await Say(player, $"Act {act.Act} boss down: {act.Title}!{(act.Flag is null ? "" : " Kitava's curse: -30% to all resistances.")}", "Boss Strand", "Success");
         }
         _ = BossRewards(player, p, newHeight: p.Depth > oldBest);
-        // home: the boss was at the end of the map (character 10+), so the pop-up offers Portal Home instead of Keep Going.
-        // Dec 7: no Strand Cleared pop-up (it missed under Delirium and flashed in the hideout); the exit portal is the way on.
-        if (KnownLece(player)) _ = PushState(player);
-        await Say(player, $"Strand cleared! Depth {p.Depth}. Next Strand or Hideout: the card at the top of your screen (or your own portal).");
-        if (ExitPortalEnabled) _ = ExitPortal(player);
-        _ = SendStrandCleared(player, 1500);   // Dec 13: the cleared card instead of a portal
-    }
-
-    // Cleared: the run says so, or (the mod reloaded and forgot the run) no Strand boss is left alive in this instance.
-    bool ClearedHere(Player player, Run? run)
-    {
-        if (run is not null) return run.Cleared;
-        lock (player.Area.Monsters)
+        if (KnownLece(player))
         {
-            var bosses = Game.InstanceMonsters(player).Where(m => m.Variety is { } v && (IsStrandBoss(v.Id) || IsOurExileId(player, m.ObjectId))).ToList();
-            return bosses.Count > 0 && bosses.All(m => m.Dead || m.Life <= 0);
+            await Say(player, $"Strand cleared! Depth {p.Depth}. Take your reward, then choose Next Strand or Hideout.");
+            _ = SendStrandCleared(player, 1500);
+        }
+        else
+        {
+            await Say(player, $"Strand cleared! Depth {p.Depth}. Use /strand next or the portal home.");
+            _ = ExitPortal(player);
         }
     }
 
@@ -306,26 +297,29 @@ public sealed partial class EndlessStrandMod
     // "Portal to next" on the cleared pop-up: home (the hideout opens the next Strand), then straight through one portal.
     async Task PortalNext(Player player)
     {
-        Run? run;
-        lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
-        if (!IsStrand(player) || !ClearedHere(player, run)) { await Say(player, "Endless Strand: clear the Strand first."); return; }
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0 || player.PendingTransfer is not null) return;
+        if (!InClearedStrand(player)) { await Say(player, "Endless Strand: clear the Strand first."); return; }
         if (RogueWaiting(player) > 0)   // Dec 13: the pick first (it would be lost in the next Strand); the card turns into Next Strand
         {
             string? why = await OpenRogueOffer(player);
             _mod.Log($"endlessstrand {Name(player)}: next with a pick waiting: {why ?? "window opened"}");
             return;
         }
-        lock (_goNext) _goNext.Add(CharacterKey(player));
+        lock (_goNext) if (!_goNext.Add(CharacterKey(player))) return;
         _mod.Log($"endlessstrand {Name(player)}: portal to next");
-        await Game.WarpToHideout(player, "Endless Strand: next Strand");
+        try { await Game.WarpToHideout(player, "Endless Strand: next Strand"); }
+        finally
+        {
+            if (!player.LeavingArea && player.PendingTransfer is null && !player.TransferAccepted)
+                lock (_goNext) _goNext.Remove(CharacterKey(player));
+        }
     }
 
     // "Portal Home" on the cleared pop-up (boss at the end of the map): back to the hideout, where the next Strand opens.
     async Task PortalHome(Player player)
     {
-        Run? run;
-        lock (_runs) run = _runs.GetValueOrDefault(CharacterKey(player));
-        if (!IsStrand(player) || !ClearedHere(player, run)) { await Say(player, "Endless Strand: clear the Strand first."); return; }
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0 || player.PendingTransfer is not null) return;
+        if (!InClearedStrand(player)) { await Say(player, "Endless Strand: clear the Strand first."); return; }
         _mod.Log($"endlessstrand {Name(player)}: portal home");
         await Game.WarpToHideout(player, "Endless Strand: home");
     }
@@ -428,7 +422,8 @@ public sealed partial class EndlessStrandMod
                 Save();
                 _mod.Log($"endlessstrand {Name(player)}: re-rolled, depth now {p.Depth}");
             }
-            area = StrandArea(player, StrandMapFor(player))!;   // favorite map (MapPick)
+            if (StrandArea(player, StrandMapFor(player)) is not { } selected) return;
+            area = selected;
             lock (_runs) _runs[CharacterKey(player)] = new Run();
             request.Opening = new MapDevice.Opening(area, StrandMods(area.Level)) { ContentData = new Dictionary<string, string> { ["endlessstrand.depth"] = (p.Depth + 1).ToString() } };
             request.ConsumeSlots = [];
@@ -477,7 +472,7 @@ public sealed partial class EndlessStrandMod
             {
                 await Task.Delay(1500, _stopping);
                 var p = Of(player);
-                if (player.Closed || player.InstanceNumber != here || p.ClearedInstance == here || !IsStrand(player)) return;
+                if (player.Closed || player.LeavingArea || player.InstanceNumber != here || p.ClearedInstance == here || !IsStrand(player) || InEndless(player)) return;
                 _mod.Log($"endlessstrand {Name(player)}: boss {boss} died without a kill event: cleared from its drops");
                 await ClearRun(player, p, boss, ChampionHere(player));
             });

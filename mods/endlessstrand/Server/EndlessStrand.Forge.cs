@@ -162,10 +162,11 @@ public sealed partial class EndlessStrandMod
             }));
     }
     // Prestige retire (via PactWipe): everything here resets.
-    void ForgeWipe(string name)
+    void ForgeWipe(Player player)
     {
+        string name = CharacterKey(player);
         lock (_forge) _forge.Remove(name);
-        FocusWipe(name);   // Focus.cs
+        FocusWipe(player);   // Focus.cs
         SaveForge();
         _mod.Log($"endlessstrand {name}: forge wiped (retire)");
     }
@@ -287,11 +288,16 @@ public sealed partial class EndlessStrandMod
 
     sealed record TabDiff(int Tab, uint[] Removed, InventoryItem[] Updated);
 
-    static async Task SendForgeChanges(Player player, List<TabDiff> changes, string label)
+    async Task SendForgeChanges(Player player, List<TabDiff> changes, string label)
     {
-        var stash = Game.PersonalStashOf(player);
-        foreach (var change in changes)
-            await Game.SendTabChange(player, stash, change.Tab, change.Removed, change.Updated, $"0x00bf Endless Strand forge: {label}");
+        // The spend has already committed. A disconnected client must not cancel the purchased effect.
+        try
+        {
+            var stash = Game.PersonalStashOf(player);
+            foreach (var change in changes)
+                await Game.SendTabChange(player, stash, change.Tab, change.Removed, change.Updated, $"0x00bf Endless Strand forge: {label}");
+        }
+        catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: {label} stash refresh failed: {e.GetBaseException().Message}"); }
     }
 
     async Task<bool> StashTake(Player player, List<StashStack> scan, List<(Func<StashStack, bool> Match, int N)> wants, string label,
@@ -391,6 +397,7 @@ public sealed partial class EndlessStrandMod
         string kind = a[0], arg = a.Length > 1 ? a[1] : "";
         switch (kind)
         {
+            case "remove": return await PactRemove(player, arg) ?? $"Removed {arg}.";
             case "collecthaul": return await EndlessCollectHaul(player);
             case "boost":   // boost:<id>:<size 1..3>
             {
@@ -502,7 +509,7 @@ public sealed partial class EndlessStrandMod
                 return $"Melted {plan.Items} items into {plan.Fuel} Fuel.";
             }
         }
-        if (kind is "focus" or "focusroll" or "focusrepeat") return await FocusAct(player, kind, arg);   // Focus.cs
+        if (kind is "focus" or "focusroll" or "focusrepeat") return await FocusAct(player, a);   // Focus.cs
         return "unknown action";
     }
 
@@ -533,27 +540,19 @@ public sealed partial class EndlessStrandMod
     {
         await _forgeGate.WaitAsync(_stopping);
         string result;
-        try { result = await ForgeAct(player, action); }
+        try
+        {
+            if (player.Closed || player.LeavingArea || player.PendingTransfer is not null || !Game.OwnHideout(player) || InEndless(player)) return;
+            result = await ForgeAct(player, action);
+        }
         catch (Exception e) { result = "failed: " + e.GetBaseException().Message; _mod.Log($"endlessstrand {Name(player)}: forge {action} failed: {e.GetBaseException()}"); }
         finally { _forgeGate.Release(); }
         _mod.Log($"endlessstrand {Name(player)}: forge {action} ({from}): {result}");
         _ = Say(player, result, "Strand Forge");
         await PushState(player);
     }
-    async Task ForgeFromTracker(Player player, string json)
-    {
-        try
-        {
-            string act = "";
-            using (var doc = System.Text.Json.JsonDocument.Parse(json))
-                foreach (var prop in doc.RootElement.EnumerateObject())
-                    if (prop.Name.Equals("a", StringComparison.OrdinalIgnoreCase)) act = prop.Value.GetString() ?? "";
-            if (act.StartsWith("remove:", StringComparison.Ordinal)) { await PactRemoveFromTracker(player, json); return; }
-            if (act == "refresh") { await PushState(player); return; }   // the window opened: fresh stash counts
-            await ForgeRun(player, act, "window");
-        }
-        catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: forge request failed: {e.GetBaseException().Message}"); }
-    }
+    Task ForgeFromTracker(Player player, string action) =>
+        action == "refresh" ? PushState(player) : ForgeRun(player, action, "window");
 
     // ---- Pact tab ----
     static int PactCost(ForgeData f, string kind, string mech)
@@ -645,7 +644,7 @@ public sealed partial class EndlessStrandMod
     // ---- Window data (Lece.PushState "forge", client v28): every boost with its three sizes ----
     string ForgeStateJson(Player player)
     {
-        if (!ForgeEnabled) return "null";
+        if (!ForgeEnabled || !Game.OwnHideout(player) || InEndless(player)) return "null";
         try
         {
             var scan = ScanStash(player);
@@ -723,7 +722,7 @@ public sealed partial class EndlessStrandMod
             string name = CharacterKey(drops.Player);
             string v = drops.Monster.VarietyId ?? "";
             var rng = Random.Shared;
-            bool unique = drops.Monster.Rarity == MonsterRarity.Unique, boss = unique && (IsStrandBoss(v) || IsOurExile(drops.Player, drops.Monster));
+            bool unique = drops.Monster.Rarity == MonsterRarity.Unique, boss = IsRunBoss(drops.Player, drops.Monster);
 
             // Boosts: Coin (currency share of every roll, more orbs from the boss), Relics (extra unique).
             bool pays = false;
@@ -813,7 +812,7 @@ public sealed partial class EndlessStrandMod
             }
             if (sub == "reset")
             {
-                ForgeWipe(name);
+                ForgeWipe(player);
                 await PushState(player);
                 await player.Commands!.Reply("Forge reset (boosts, old mastery and seals).");
                 return;

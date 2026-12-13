@@ -254,7 +254,7 @@ public sealed partial class EndlessStrandMod
         {
             var (m, tier) = cands[rng.Next(cands.Count)];
             cands.RemoveAll(c => c.M == m);
-            list.Add(new PactChoice(Interlocked.Increment(ref _choiceIds), m.Name, tier, RollPactLines(m, tier, rng)));
+            list.Add(new PactChoice(NextChoiceId(), m.Name, tier, RollPactLines(m, tier, rng)));
         }
         return list;
     }
@@ -361,11 +361,11 @@ public sealed partial class EndlessStrandMod
     }
 
     // Prestige retire: Pacts belong to one life.
-    void PactWipe(string name)
+    void PactWipe(Player player)
     {
-        lock (_pacts) _pacts.Remove(name);
+        lock (_pacts) _pacts.Remove(CharacterKey(player));
         SavePacts();
-        ForgeWipe(name);   // Forge: a retire resets it too (Phase 12)
+        ForgeWipe(player);   // Forge: a retire resets it too (Phase 12)
     }
 
     // Tracker (Rogue.RoguePicksJson): one parchment line per Pact, its danger red-orange.
@@ -447,7 +447,7 @@ public sealed partial class EndlessStrandMod
             }
             if (sub == "wipe")
             {
-                PactWipe(CharacterKey(player));
+                PactWipe(player);
                 _ = PushState(player);
                 await player.Commands!.Reply("Pacts wiped.");
                 return;
