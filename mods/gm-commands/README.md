@@ -28,7 +28,10 @@ progress, a boss's stage skipped), `life <pct>` moves its life, `anim <index> [s
 shows what is near, nearest first. Without an id the nearest living monster is used, and the reply names it; the id
 (hex) may lead or trail the verb. `/ai off` first keeps a scripted fight from playing on its own.
 
-**Unsupported types.** In 1.8.2, `/item` and `/gem` explain why a type cannot be created and leave the inventory unchanged.
+**Unsupported types.** `/npc <name or row> [degrees]` lists only components the server cannot write and reports missing
+NPC or state machine data separately. Use a finite angle for `/npc`, `/npc_place` and `/npc_face`.
+
+In 1.8.2, `/item` and `/gem` explain why a type cannot be created and leave the inventory unchanged.
 Energy Blade needs an original item, so these commands also reject standalone blades on LocalExile v0.7.3-beta and earlier.
 
 **Top rolls.** `/item <name> max` gives the item as well rolled as it can be (`/item Mageblood max`,
@@ -56,7 +59,8 @@ item crafter send these commands: install this mod for them.
 
 `/item_tab` fills (slotted, Flask and Gem tabs) refresh unloaded inventories before publishing their changes, including tabs kept in the client cache. Existing items are preserved; quantities are added only once.
 
-Works with: 1.7.2 works with LocalExile v0.6.1-beta, v0.7.0-beta and v0.7.1-beta (a maximum roll keeps a Forbidden Flame's or Flesh's notable). 1.7.0 requires LocalExile v0.6.1-beta (`MonsterActions` for `/entity`, LocalExile/LocalExile#1354). 1.6.1 requires LocalExile v0.6.1-beta (`AscendancyFamilies`, LocalExile/LocalExile#1578). 1.6.0 requires LocalExile v0.6.0-beta (`Player`, `GameArea`, `AreaStatBuffs`, LocalExile/LocalExile#1040).
+Works with: 1.8.3 supports LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta and v0.7.3-beta.
+1.7.2 works with LocalExile v0.6.1-beta, v0.7.0-beta and v0.7.1-beta (a maximum roll keeps a Forbidden Flame's or Flesh's notable). 1.7.0 requires LocalExile v0.6.1-beta (`MonsterActions` for `/entity`, LocalExile/LocalExile#1354). 1.6.1 requires LocalExile v0.6.1-beta (`AscendancyFamilies`, LocalExile/LocalExile#1578). 1.6.0 requires LocalExile v0.6.0-beta (`Player`, `GameArea`, `AreaStatBuffs`, LocalExile/LocalExile#1040).
 1.5.0, 1.4.1 and 1.4.0 need LocalExile v0.5.2-beta (from 1.4.1 `/god` and `/set_aoe` relight a
 burning Righteous Fire through its `RelightRighteousFire`, LocalExile/LocalExile#1070; `/cluster_jewel` uses its
 `ClusterJewels`, LocalExile/LocalExile#948). 1.3.0 needs LocalExile v0.5.1-beta (`/stash_add` uses LocalExile/LocalExile#891, and the server's monster calls

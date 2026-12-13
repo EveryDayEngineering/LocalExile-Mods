@@ -54,7 +54,8 @@ static class GmCommands
             return $"{npc} has no object type under Metadata/NPC/ in the game data, so the server has no components for it and can't spawn it.";
         // NpcObject.CanSerialize needs the NPC component; with it, a component alone is writable when this is true.
         // Every reason is listed: fixing one must not reveal the next only on the following try.
-        var unwritable = components.Where(c => !NpcObject.CanSerialize(["NPC", c], haveStateMachine: true)).Distinct(StringComparer.Ordinal).ToList();
+        var unwritable = components.Where(c => !NpcObject.CanSerialize(["NPC", c], haveStateMachine: true))
+            .Select(c => string.IsNullOrWhiteSpace(c) ? "(unnamed)" : c).Distinct(StringComparer.Ordinal).ToList();
         var reasons = new List<string>();
         if (unwritable.Count > 0) reasons.Add($"has components the server cannot write: {string.Join(", ", unwritable)}");
         if (!components.Contains("NPC")) reasons.Add("has no NPC component");
@@ -1610,8 +1611,10 @@ static class GmCommands
         .Add("npc", "/npc <NPCs row, Id or name> [rotation°] (spawns an NPC next to you)", async args =>
         {
             if (args.Length == 0) throw new ArgumentException("which NPC");
+            float? deg = args.Length > 1 && float.TryParse(args[^1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float d) ? d : null;
+            if (deg is float angle && !float.IsFinite(angle)) throw new ArgumentException("degrees: a finite number");
             if (Npcs.Error is { } error) { await player.Commands!.Reply(error); return; }
-            float? deg = args.Length > 1 && float.TryParse(args[^1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float d) && float.IsFinite(d) ? d : null;
             string query = string.Join(' ', deg is null ? args : args[..^1]);
             if (Npcs.Find(query) is not { } npc) { await player.Commands!.Reply($"No NPC {query}."); return; }
             if (!npc.Supported) { await player.Commands!.Reply(NpcUnsupported(npc)); return; }
