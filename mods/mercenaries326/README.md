@@ -43,4 +43,6 @@ Until your next area change, `/merc326 status` then shows LECE as a vanilla clie
 
 ## Compatibility
 
-Works with LocalExile 0.7.0-beta and 0.7.1-beta (requires [LocalExile PR #1639](https://github.com/LocalExile/LocalExile/pull/1639) for permanent mercenaries, Luminary mechanics, and the `CompanionRules` / `CompanionEquip` / `EncounterSpawn` hooks).
+Version 1.1.1 requires a LocalExile build containing [#1968](https://github.com/LocalExile/LocalExile/pull/1968).
+LocalExile 0.7.3-beta and earlier lack the destination area fields. Use a build of main with that change
+for testing. The encounter roll uses the destination even when a player opens a map from a hideout.
