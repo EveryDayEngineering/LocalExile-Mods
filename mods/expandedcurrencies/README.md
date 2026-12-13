@@ -11,6 +11,7 @@ A dynamic, mod-extensible virtual stash for unspecialized Path of Exile currenci
 Open your **Currency Stash** tab and click **Expanded** in the bottom-right corner (or bind the optional `Expanded Currencies: toggle panel` keybind in LECE):
 
 - **Search, Category & Held filters:** Filter across `All`, `Mod Orbs`, `Ducats`, `Special`, `Reports`, `Runes`, `Omens`, and `Tattoos`, toggle `Held: On/Off`, or search by name/description.
+- **Language and search** — Stock items use the active LECE tables when available. Missing names and descriptions fall back independently to server text. Registered mod currencies keep their custom text. Search matches both localized and server text. Use Ctrl+V for non-ASCII text. Chinese tables and recognized Chinese patches switch the panel labels to Chinese. Other languages keep English controls. Reopen the panel or click Sync to refresh the tables.
 - **Withdraw from panel:**
   - `LMB`: Take 1
   - `Shift+LMB`: Take 10
