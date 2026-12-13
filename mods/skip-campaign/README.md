@@ -16,6 +16,7 @@ This is a **dual mod** for LECE (formerly NativeMods), the LocalExile Client Ext
 ## Good to know
 
 - A character created with **Skip Campaign** ticked starts with **no items**: no starter weapon, gem, flasks or scrolls. `/skipcampaign apply` leaves the character's items as they are.
+- On a Waypoint PoB import, newly granted quest points replace existing extra passive points up to the number granted. The save combines imported and manually added points, so only the excess is preserved. Characters without a PoB import keep all manually added points.
 - The starting gold goes to the shared league stash **once per skipped character**, so players can repeat it with new characters. Set `startingGold` to `0` on a shared server.
 - The ascendancy points are granted, but the ascendancy class is still chosen in a Labyrinth. `grantAscendancyTrials` also completes the Trials of Ascendancy, so the Labyrinths are open.
 - When the skip is refused (disabled, or no completed character in the league), the character starts normally and a chat message says why.
