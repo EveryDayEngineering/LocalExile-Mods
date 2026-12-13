@@ -149,7 +149,9 @@ public sealed partial class EndlessStrandMod
             string name = CharacterKey(player);
             lock (_prestigeOffers) _prestigeOffers.Remove(name);
             lock (_treeOffers) _treeOffers.Remove(name);
-            lock (_offers) _offers.Remove(name);
+            // Close the old area’s window without giving a free reroll on every reconnect.
+            lock (_offers)
+                if (_offers.TryGetValue(name, out var offer)) offer.Open = offer.Card = false;
             var rec = PrestigeRecOf(name);
             if (rec.Pending.Length > 0)
             {
@@ -164,6 +166,15 @@ public sealed partial class EndlessStrandMod
             if (rec.Rank > rec.Seen) PrestigeReset(player, rec);
 
             if (NavaliInHideout && Game.OwnHideout(player)) _ = PlaceChronicler(player);
+            // v38.6: hideout travel needs a last town (Travel.HasReachedTown); the reset cleared it. Set before the Loop's hook,
+            // so its "not part of the league" redirect off the intro beach works. 0x235c = Lioneye's Watch (core's default).
+            if (rec.Rank > 0 && player.Character.LastTown == 0)
+            {
+                player.Character.LastTown = 0x235c;
+                _mod.Log($"endlessstrand {name}: prestige: last town set to Lioneye's Watch");
+            }
+            if (rec.Rank > 0) _ = PrestigeSkipTutorials(player);   // v38.4: a prestiged character never sees the tutorials again
+            // HookLoop redirects the intro beach to the hideout after EnsureHideout.
         });
 
         GameEvents.CharacterAtRest.Add(id, async player =>
@@ -242,6 +253,22 @@ public sealed partial class EndlessStrandMod
         });
     }
 
+    // v38.4: the same flags the HUD "Skip All Tutorials" button sets (Quests.AllTutorialFlags). The prestige reset writes a
+    // fresh save without quest flags, so tutorials came back; set them again on every entry while they're missing.
+    async Task PrestigeSkipTutorials(Player player)
+    {
+        try
+        {
+            await Task.Delay(1500, _stopping);
+            if (player.Closed || player.LeavingArea) return;
+            var world = Program.WorldOf(player);
+            if (world.HasQuestFlag(Quests.CompletedAllTutorials)) return;
+            await world.SetQuestFlagsAsync(Quests.AllTutorialFlags);
+            _mod.Log($"endlessstrand {Name(player)}: prestige: tutorials skipped ({Quests.AllTutorialFlags.Count} flags)");
+        }
+        catch (Exception e) { _mod.Log($"endlessstrand {Name(player)}: prestige tutorial skip failed: {e.GetBaseException().Message}"); }
+    }
+
     PrestigeOffer OfferOf(string name)
     {
         lock (_prestigeOffers)
@@ -305,7 +332,7 @@ public sealed partial class EndlessStrandMod
                 it = ItemCatalog.Create(jewel) with { Rarity = ItemRarity.Rare, Identified = true, Mods = [new ItemMod(ModSection.Explicit, row, [v])], NameWords = words };
             }
             if (it is null) continue;
-            uint cid = Interlocked.Increment(ref _choiceIds);
+            uint cid = NextChoiceId();
             o.Choices.Add((cid, reward, v));
             built.Add((cid, it));
         }
@@ -363,21 +390,27 @@ public sealed partial class EndlessStrandMod
         // has saved the session and blocked a second login in CharacterAtRest.
         lock (_prestigeSaves)
         {
-            if (rec.Pending.Length != 0) return;
+            if (_stopping.IsCancellationRequested || rec.Pending.Length != 0 || player.Closed || player.LeavingArea || player.PendingTransfer is not null || o.Rank != rec.Rank) return;
             rec.Pending = $"{o.Picked}:{o.Value}";
             rec.Retiring = player.VitalsSessionId;
         }
         lock (_prestigeOffers) _prestigeOffers.Remove(name);
+        // EndAsync waits for this packet queue to drain. Reserve the retirement first, then release the queue.
+        _ = EndRetiringSession(player, rec);
+    }
+
+    async Task EndRetiringSession(Player player, PrestigeRec rec)
+    {
         try { await Program.EndAsync(player, "endless strand prestige", "Navali is recording this life. Select your character again."); }
         catch (Exception e)
         {
             lock (_prestigeSaves) rec.Pending = "";
-            _mod.Log($"endlessstrand {name}: prestige session end: {e.GetBaseException().Message}");
+            _mod.Log($"endlessstrand {Name(player)}: prestige session end: {e.GetBaseException().Message}");
         }
     }
 
     // After the session is saved: the character becomes a fresh level-1 start. Gear rows (CharacterBuildImports.Replaced) are
-    // moved to the Life tab in the reset transaction and replaced by the class start kit.
+    // moved to a Prestige tab in the reset transaction and replaced by the class start kit.
     void ApplyPrestigeReset(Player player, PrestigeRec rec)
     {
         string name = CharacterKey(player);
@@ -410,6 +443,18 @@ public sealed partial class EndlessStrandMod
             var inv = prev.Inventories.Where(kv => !CharacterBuildImports.Replaced.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
             uint next = inv.Values.SelectMany(l => l).Select(i => i.Id).DefaultIfEmpty(0u).Max();
             var (weapon, tutorial) = StartKit(catalog, player.Character.ClassRow, inv, ref next, ref kitItems);
+            // v38.5: no intro beach after a prestige (the character is sent home): the start weapon goes straight into the
+            // main hand with the start skill + support gems socketed. No StartWeapon / Tutorial record = no beach weapon,
+            // no tutorial chest, and core starts the character with every tutorial flag (Progression: Tutorial null).
+            if (weapon is not null)
+            {
+                var gems = new[] { tutorial?.SkillGem, tutorial?.SupportGem };
+                var socks = (weapon.Sockets ?? []).Select((sk, i) => sk with { Gem = i < gems.Length ? gems[i] : null }).ToList();
+                inv[PlayerInventories.Weapon1] = [new CharacterSaves.SavedPlacement(++next, 0, 0, weapon with { Sockets = socks })];
+                kitItems++;
+                weapon = null;
+                tutorial = null;
+            }
             var data = prev.ModuleData?.Where(kv => !PrestigeDroppedData.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
             var fresh = new CharacterSaves.Save(inv, Experience: 0, Waypoints: prev.Waypoints, Gold: prev.Gold,
                 StartWeapon: weapon, PortalCosmetic: prev.PortalCosmetic, Cosmetics: prev.Cosmetics, SkillCosmetics: prev.SkillCosmetics,
@@ -418,7 +463,7 @@ public sealed partial class EndlessStrandMod
                 AtlasPassivePoints: prev.AtlasPassivePoints, SelectedAtlasLayout: prev.SelectedAtlasLayout,
                 ModuleData: data is { Count: > 0 } ? data : null) { Unknown = prev.Unknown };
             CharacterSaves.Write(character, fresh);
-            store.UpdateCharacter(record with { Level = 1, AreaId = GameServer.Core.Accounts.AccountService.StartingArea, LastTown = null });
+            store.UpdateCharacter(record with { Level = 1, AreaId = GameServer.Core.Accounts.AccountService.StartingArea });   // LastTown kept: hideout travel needs a reached town (v38.6)
             if (store.GetCharacter(record.Id)?.Level != 1) throw new InvalidOperationException("Account reset failed");
             Saves.FlushSession(character, player.Character.Account, record.League);
         });
@@ -496,7 +541,7 @@ public sealed partial class EndlessStrandMod
         }
         if (ids.Count == 0) return "";
         var stash = Game.PersonalStashOf(player);
-        int tab = stash.AddTabs(GearTabType, 1, "Life", 0xd4, 0xaf, 0x37)[0];
+        int tab = stash.AddTabs(GearTabType, 1, "Prestige", 0xd4, 0xaf, 0x37)[0];
         foreach (uint id in ids)
             if (ItemMoves.InventoryToStash(stash, items, tab, id, Game.ShapeOf, out string why) is null)
                 throw new InvalidOperationException($"Cannot stash gear {id}: {why}");
@@ -516,7 +561,7 @@ public sealed partial class EndlessStrandMod
         lock (_runs) _runs.Remove(name);
         lock (_pendingCurrency) _pendingCurrency.Remove(name);
         WipeRogue(player);   // saves and pushes the tracker
-        PactWipe(name);   // Pacts belong to one life
+        PactWipe(player);   // Pacts belong to one life
         lock (_prestigeSaves) rec.Seen = rec.Rank;
         SavePrestige();
         _mod.Log($"endlessstrand {name}: prestige reset to rank {rec.Rank} (last life best Depth {best}): Depth {p.Depth}, picks wiped, kit and milestones again");

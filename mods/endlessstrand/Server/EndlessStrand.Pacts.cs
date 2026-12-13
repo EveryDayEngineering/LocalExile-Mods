@@ -254,7 +254,7 @@ public sealed partial class EndlessStrandMod
         {
             var (m, tier) = cands[rng.Next(cands.Count)];
             cands.RemoveAll(c => c.M == m);
-            list.Add(new PactChoice(Interlocked.Increment(ref _choiceIds), m.Name, tier, RollPactLines(m, tier, rng)));
+            list.Add(new PactChoice(NextChoiceId(), m.Name, tier, RollPactLines(m, tier, rng)));
         }
         return list;
     }
@@ -361,11 +361,11 @@ public sealed partial class EndlessStrandMod
     }
 
     // Prestige retire: Pacts belong to one life.
-    void PactWipe(string name)
+    void PactWipe(Player player)
     {
-        lock (_pacts) _pacts.Remove(name);
+        lock (_pacts) _pacts.Remove(CharacterKey(player));
         SavePacts();
-        ForgeWipe(name);   // Forge: a retire resets it too (Phase 12)
+        ForgeWipe(player);   // Forge: a retire resets it too (Phase 12)
     }
 
     // Tracker (Rogue.RoguePicksJson): one parchment line per Pact, its danger red-orange.
@@ -391,6 +391,7 @@ public sealed partial class EndlessStrandMod
         // Death: each Pact drops one tier (soft failure), never below I (design: Pacts never disappear until prestige).
         GameEvents.PlayerDeath.Add(id, async ctx =>
         {
+            if (InPinnacle(ctx.Player)) return;   // pinnacle arenas: no Endless Strand death penalty (Pinnacles.cs)
             if (InEndless(ctx.Player)) return;   // an Endless run's Pacts end with the run: no tier loss, no Forge seal spent
             var d = PactsOf(PactKey(ctx.Player));
             string before, after;
@@ -446,7 +447,7 @@ public sealed partial class EndlessStrandMod
             }
             if (sub == "wipe")
             {
-                PactWipe(CharacterKey(player));
+                PactWipe(player);
                 _ = PushState(player);
                 await player.Commands!.Reply("Pacts wiped.");
                 return;

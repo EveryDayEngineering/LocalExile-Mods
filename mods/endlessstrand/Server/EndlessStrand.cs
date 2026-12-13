@@ -48,7 +48,7 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
         // The league's rules: gem vendors (hideout Lilly) follow the character's level (core LeagueRules.GemVendorsFollowLevel).
         _mod.ProvideLeagueRules(() => LeagueRules.Standard with { GemVendorsFollowLevel = true, QuestRewardsAtAnyNpc = true, AscendancyChoiceInHideout = true });
 
-        HookPrestige(id); HookTree(id); HookLoop(id); HookLoot(id); HookMilestones(id); HookLece(id); HookDev(id); HookRogue(id); HookPacts(id); HookCards(id); HookForge(id); HookScarabs(id); HookDeadDrops(id); HookZones(id); HookExiles(id); HookGearBoost(id);
+        HookPrestige(id); HookTree(id); HookLoop(id); HookLoot(id); HookMilestones(id); HookLece(id); HookDev(id); HookRogue(id); HookPacts(id); RegisterPactWords(); HookForge(id); HookScarabs(id); HookDeadDrops(id); HookZones(id); HookExiles(id); HookGearBoost(id); HookMapPick(id); HookNoKamikaze(id); HookPinnacles(id); HookFocus(id);
 
     }
 
@@ -162,6 +162,7 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
             if (f.Length > 6 && long.TryParse(f[6], out long started)) p.Started = started;
             if (f.Length > 7) { var t = f[7].Split(','); for (int i = 0; i < Math.Min(3, t.Length); i++) long.TryParse(t[i], out p.LevelSeconds[i]); }
             if (f.Length > 8) foreach (var a in f[8].Split(',', StringSplitOptions.RemoveEmptyEntries)) if (int.TryParse(a, out int act)) p.Acts.Add(act);
+            p.Rogue.Tier = StrandTier(p.Depth + 1);
             RogueLoad(p.Rogue, f, 9);   // fields 9..12: picks, pending steal, active steal, waiting picks
             _saves[f[0]] = p;
         }

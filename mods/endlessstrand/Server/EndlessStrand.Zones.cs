@@ -320,7 +320,7 @@ public sealed partial class EndlessStrandMod
         int mode = 0, zone = 0, pick = 0;   // pick: rewards to take before the next zone (client v22's "Pick Reward")
         if (InEndless(player) && EndlessOf(player) is { } r) { mode = 2; zone = r.P.Depth + (r.Cleared ? 0 : 1); lock (r.P.Rogue) pick = r.P.Rogue.Offers; }
         else if (EndlessEnabled && Game.OwnHideout(player)) mode = 1;   // always shown: with a Strand open, the click says why it can't start
-        return $"{{\"mode\":{mode},\"best\":{EndlessBestOf(CharacterKey(player))},\"zone\":{zone},\"pick\":{pick}{(mode == 1 ? $",\"records\":{EndlessRecordsJson()}" : "")}}}";
+        return $"{{\"mode\":{mode},\"best\":{EndlessBestOf(CharacterKey(player))},\"zone\":{zone},\"pick\":{pick}{(mode == 1 ? $",\"records\":{EndlessRecordsJson()},\"me\":{J(Name(player))},\"cl\":{EndlessClaimsJson(player)}" : "")}}}";
     }
 
     void LoadEndless()
@@ -380,6 +380,7 @@ public sealed partial class EndlessStrandMod
         }
         if (f.Length > 2 && f[0] == "endlessrogue" && _endless.TryGetValue(f[1], out var run))
         {
+            run.P.Rogue.Tier = StrandTier(run.P.Depth + 1);
             RogueLoad(run.P.Rogue, f, 2);
             return true;
         }
@@ -507,7 +508,8 @@ public sealed partial class EndlessStrandMod
     {
         try
         {
-            if (EndlessOf(player) is not { Over: false } run || !IsStrand(player)) return;
+            if (player.Closed || player.LeavingArea || player.PlayerLife == 0 || player.PendingTransfer is not null
+                || EndlessOf(player) is not { Over: false, Moving: false } run || run.Instance != player.InstanceNumber || !IsStrand(player)) return;
             if (!run.Cleared) await EndlessCheck(player, run, "next click");   // a clear the kill hooks missed (a reload, a minion's kill)
             if (!run.Cleared) { await Say(player, EndlessLeftLine(player, run), "Endless"); return; }
             if (await EndlessPickFirst(player, run)) return;
@@ -723,6 +725,7 @@ public sealed partial class EndlessStrandMod
             if (!IsStrand(player)) { await EndlessEnd(player, run, "left the run"); if (Game.OwnHideout(player)) lock (_endless) _endless.Remove(CharacterKey(player)); return; }
             bool fresh = player.InstanceNumber != run.Instance;
             run.Moving = false;
+            _ = EndlessNoStartPortal(player);
             if (!fresh) { _ = PushState(player); return; }   // back in the same zone (a login)
             run.Instance = player.InstanceNumber;
             run.Cleared = false;
@@ -801,5 +804,22 @@ public sealed partial class EndlessStrandMod
             _mod.Log($"endlessstrand {Name(player)}: endless packs for {area.AreaId} level {level}: {from} ({result.Scattered.Count} scattered, {result.Pool.Count} pool)");
             return result;
         });
+    }
+
+    // Dec 13 (design): an Endless zone has no portal home at its start: only your own portal or the cleared card (Portal Home).
+    // Core's SpawnMapReturnPortal places one on entry (modules' hooks run before mods'); close it, as a replaced portal closes.
+    async Task EndlessNoStartPortal(Player player)
+    {
+        try
+        {
+            // Core has already spawned the entry portal. Never wait for a player-created replacement.
+            if (_stopping.IsCancellationRequested || player.Closed || player.LeavingArea || !InEndlessZone(player) || player.ReturnPortal is not { } rp || player.ReturnPortalTo != 0 || (rp.X, rp.Y) != player.Layout.Near(player.Layout.Anchor)) return;
+            player.ReturnPortal = null;
+            player.ReturnPortalTo = 0;
+            await Program.PlayerOf(player).Send(InstanceMapDevice.Portals(0, [new InstanceMapDevice.Portal(rp.Id, 0)]), $"0x008f Endless: close the start portal 0x{rp.Id:x}");
+            Game.RemoveAfterDelay(player, rp.Id, 0.5, $"remove the Endless start portal 0x{rp.Id:x}");
+            _mod.Log($"endlessstrand {Name(player)}: endless start portal 0x{rp.Id:x} closed");
+        }
+        catch (Exception e) { _mod.Log($"endlessstrand: endless start portal not closed: {e.GetBaseException().Message}"); }
     }
 }

@@ -14,7 +14,9 @@ public sealed partial class EndlessStrandMod
     // Boss Rare (design, Dec 10: the exiles felt weak): a big rare from the zone's packs instead of an exile. false = exiles.
     const bool BossRareEnabled = true;
     const int BossRareAffixes = 8, BossRareGiantAffixes = 9;    // a normal rare has up to 6 (3 prefixes, 3 suffixes)
-    static readonly int[] BossRareAffixDepths = [25, 50];       // +1 mod at each of these Depths
+    static readonly int[] BossRareAffixDepths = [85];   // Dec 12: Depth 68+ only (8/9, +1 at 85)
+    const int BossRareLevelingMin = 4, BossRareLevelingMax = 6, BossRareMapDepth = 68;   // Dec 12 (design): 4-6 mods (touch included) before Depth 68, giants too
+          // +1 mod at each of these Depths
     const int BossRareLifePerDepthPct = 1, BossRareLifeDepthCap = 50;   // normal Strand: +1% life per Depth (Endless has its own ramp)
     const int BossRareLifePct = 100;         // of Kraityn's real life at this level (his unique and map-boss bonuses in); the
                                              // rare's own bonuses, touch and life mods are divided back out (they stacked x8-12)
@@ -54,7 +56,7 @@ public sealed partial class EndlessStrandMod
     static Dictionary<string, List<string>> ExileRecent => ExileShared<Dictionary<string, List<string>>>("endlessstrand.exile.recent");
 
     // The boss a run clears on: the old bosses by variety, or our exile by its id.
-    bool IsRunBoss(Player player, MonsterInfo monster) => IsStrandBoss(monster.VarietyId) || IsOurExile(player, monster);
+    bool IsRunBoss(Player player, MonsterInfo monster) => IsStrandBoss(monster.VarietyId) || IsOurExile(player, monster) || IsPickedMapBoss(player, monster.VarietyId);
 
     static bool IsOurExile(Player player, MonsterInfo monster) => IsOurExileId(player, monster.ObjectId);
 
@@ -263,8 +265,8 @@ public sealed partial class EndlessStrandMod
         string touchId = ChampionTouches[rng.Next(ChampionTouches.Length)];
         var forced = Game.MonsterModRolls.Mods.ById(touchId) is { } touch ? new List<ModCatalog.Mod> { touch } : null;
         int depth = Of(player).Depth + 1;
-        int want = (giant ? BossRareGiantAffixes : BossRareAffixes) + BossRareAffixDepths.Count(d => depth >= d)
-            - (depth <= 5 ? 4 : depth <= 10 ? 3 : depth <= 15 ? 2 : 0);   // Dec 11 (design): 4/5/6 mods to Depth 15, then 8
+        int want = depth < BossRareMapDepth ? rng.Next(BossRareLevelingMin, BossRareLevelingMax + 1)
+            : (giant ? BossRareGiantAffixes : BossRareAffixes) + BossRareAffixDepths.Count(d => depth >= d);   // Dec 12 (design): 4-6 until Depth 68 (was 4/5/6 to 15, then 8-10)
         var mods = BossRareMods(leader, level, want, forced, rng);
         int lifePct = (int)Math.Round((BossRareLifePct + (InEndless(player) ? 0 : Math.Min(depth * BossRareLifePerDepthPct, BossRareLifeDepthCap))) * (InEndless(player) ? 1 : LevelingBossLife(depth)));   // leveling: GearBoost.cs
         var scale = Game.Monsters.MapBossScaling(level);
@@ -311,6 +313,8 @@ public sealed partial class EndlessStrandMod
         List<ModCatalog.Mod> Explicit(MonsterModSet set) =>
             set.Mods.Where(m => m.Section == ModSection.Explicit).Select(m => rolls.Mods.ByHash(m.Hash)).OfType<ModCatalog.Mod>().ToList();
         var picked = Explicit(rolls.Roll(leader, level, MonsterRarity.Rare, rng, count: 6, forced: forced));
+        if (picked.Count > want)   // Dec 12: the plain roll can give 6 (3+3); trim to want, the forced touch kept
+            picked = [.. picked.OrderByDescending(m => forced?.Any(f => f.Hash == m.Hash) == true).Take(want)];
         for (int tries = 0; tries < 10 && picked.Count < want; tries++)
             foreach (var m in Explicit(rolls.Roll(leader, level, MonsterRarity.Rare, rng, count: 6)))
                 if (picked.Count < want && !picked.Any(c => c.Hash == m.Hash || c.Families.Intersect(m.Families).Any())) picked.Add(m);

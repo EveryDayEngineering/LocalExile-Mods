@@ -16,11 +16,14 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
 
+    <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\LocalExile-ClientExtender\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\LocalExile-ClientExtender\</NativeModsRoot>
     <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\</NativeModsRoot>
     <NativeModsDir Condition="'$(NativeModsRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NativeModsRoot)'))</NativeModsDir>
     <_SdkProjectPath Condition="'$(NativeModsDir)' != ''">$(NativeModsDir)src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj</_SdkProjectPath>
-    <_Sdk Condition="'$(ClientSdkFeed)' != ''">package</_Sdk>
     <_Sdk Condition="'$(_SdkProjectPath)' != '' and Exists('$(_SdkProjectPath)')">project</_Sdk>
+    <!-- A release feed must win over any sibling source checkout. -->
+    <_Sdk Condition="'$(ClientSdkFeed)' != ''">package</_Sdk>
+    <ClientSdkVersion Condition="'$(ClientSdkVersion)' == ''">1.6.0</ClientSdkVersion>
     <RestoreAdditionalProjectSources Condition="'$(_Sdk)' == 'package'">$(ClientSdkFeed)</RestoreAdditionalProjectSources>
     <EnableDefaultItems Condition="'$(_Sdk)' == ''">false</EnableDefaultItems>
 
@@ -31,7 +34,7 @@
   <ItemGroup Condition="'$(_Sdk)' != ''">
     <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
     <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_Sdk)' == 'project'" Private="false" />
-    <PackageReference Include="LocalExile.Client.Sdk" Version="1.6.0" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="[$(ClientSdkVersion)]" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
 
     <!-- Copy the unified dual-side mod.json alongside endlessstrand.Client.dll for the LECE ClientModLoader. -->
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />

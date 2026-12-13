@@ -61,10 +61,22 @@ public sealed partial class EndlessStrandMod
                 await Say(player, $"Endless Strand (dev): {query} {(spawned is > 0 ? "spawned" : "failed")}.");
                 return;
             }
+            if (args is ["pinnacle", ..]) { await PinnacleDev(player, args.Skip(1).ToArray()); return; }   // dev: portal to a pinnacle arena (Pinnacles.cs)
             if (args is ["reroll", ..]) { await Reroll(player); return; }
             if (args is ["uniques", ..]) { await EndlessUniquesDev(player); return; }   // dev: one of each Endless unique into the stash
             if (args is ["endless", "banner", ..]) { await Lece(player, "EndlessBanner", "{\"text\":\"Check Your Stash For Your Endless Loot!\",\"seconds\":5}"); return; }   // dev: the loot banner
             if (args is ["endless", "stop", ..]) { await EndlessHome(player); return; }
+            if (args is ["endless", "unclaim", ..]) { await EndlessUnclaimDev(player); return; }   // dev (v40): clear your Endless reward claims
+            if (args is ["endless", "best", var eb, ..] && int.TryParse(eb, out int setBest))   // dev (v40): set your Endless best to test the Rewards tab; changes Endless tree points too
+            {
+                string bn = CharacterKey(player); setBest = Math.Clamp(setBest, 0, 100);
+                lock (_endlessBest) { if (setBest > 0) { _endlessBest[bn] = setBest; _endlessWho[bn] = (player.Pools.Level, EndlessAscName(player)); } else _endlessBest.Remove(bn); }
+                SaveEndless();
+                _mod.Log($"endlessstrand {bn}: DEV endless best set to {setBest}");
+                await Say(player, $"Endless best set to zone {setBest} (dev).", "Endless");
+                await PushState(player);
+                return;
+            }
             if (args is ["endless", "zone", var ez, ..] && int.TryParse(ez, out int testZone)) { await EndlessTest(player, testZone); return; }   // dev: straight to zone N, no records
             if (args is ["endless", ..]) { await EndlessStart(player); return; }
             if (args is ["next", ..] && InEndless(player)) { await EndlessNext(player); return; }

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using GameServer.Modding;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
@@ -87,20 +86,9 @@ public sealed partial class EndlessStrandMod
         ("map_affliction_rewards_+%_chance_to_drop_delirium_orbs", "+{0}% Delirium Orb chance"),
     ];
 
-    void HookCards(string id)
+    static void RegisterPactWords()
     {
         foreach (var (st, w) in MorePactWords) PactWords[st] = w;
-        GameEvents.PlayerEntered.Add(id, async player =>
-        {
-            OpenOffer? o;
-            lock (_offers) _offers.TryGetValue(CharacterKey(player), out o);
-            if (o is { Open: true, Card: true })
-            {
-                o.Open = false; o.Card = false; o.ClosedAt = DateTime.UtcNow;
-                _mod.Log($"endlessstrand {Name(player)}: card window closed by the area change, the pick waits");
-            }
-            await Task.CompletedTask;
-        });
     }
 
     async Task<string?> OpenCardOffer(Player player, OpenOffer o)
@@ -110,7 +98,7 @@ public sealed partial class EndlessStrandMod
         catch (Exception e) { return $"card window failed: {e.GetBaseException().Message}"; }
         o.Open = true; o.Card = true;
         try { await Program.PlayerOf(player).Send(InstanceNpcs.Talk(0), "0x0084 Endless Strand cards: dialogue ended"); } catch { }
-        _mod.Log($"endlessstrand {Name(player)}: card window opened ({(o.Pacts.Count > 0 ? "pact" : "pick")}, {o.Choices.Count + o.Pacts.Count + (o.SkipId != 0 ? 1 : 0)} cards)");
+        _mod.Log($"endlessstrand {Name(player)}: card window opened ({(o.Pacts.Count > 0 ? "pact" : "pick")}, {o.Choices.Count + o.Pacts.Count + (o.SkipId != 0 ? 1 : 0)} cards){(o.Choices.FirstOrDefault(c => c.Curse2 is not null) is { } gc ? $", Greed size {gc.Size}: {gc.Curse.Name} + {gc.Curse2!.Name}" : "")}: {string.Join(" | ", o.Choices.Select(c => c.Boon.Name + " " + c.Size))}");
         await Lece(player, "PickOffer", json);
         return null;
     }
@@ -137,19 +125,19 @@ public sealed partial class EndlessStrandMod
         _ = PushState(player);
     }
 
-    async Task CardFromTracker(Player player, string json)
+    bool CanPickHere(Player player) => IsStrand(player)
+        ? InClearedStrand(player) || EndlessOf(player) is { Over: false, Moving: false } run && run.Instance == player.InstanceNumber
+        : Game.OwnHideout(player) && !InEndless(player);
+
+    async Task CardFromTracker(Player player, Button button)
     {
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            bool later = root.TryGetProperty("later", out var l) && l.ValueKind == JsonValueKind.True;
-            bool reroll = root.TryGetProperty("reroll", out var rr) && rr.ValueKind == JsonValueKind.True;
-            uint id = root.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetUInt32(out var u) ? u : 0;
+            var (_, id, later, reroll) = button;
             OpenOffer? o;
             lock (_offers) _offers.TryGetValue(CharacterKey(player), out o);
             if (o is not { Open: true, Card: true }) { _mod.Log($"endlessstrand {Name(player)}: card request with no window open"); await Lece(player, "PickClose", "{}"); return; }
-            if (Of(player).Rogue.Offers <= 0 || !Game.OwnHideout(player) && !InEndlessZone(player)) return;
+            if (Of(player).Rogue.Offers <= 0 || !CanPickHere(player)) return;
             if (reroll)
             {
                 string? why = await CardReroll(player, o);
@@ -166,7 +154,6 @@ public sealed partial class EndlessStrandMod
             bool known = o.Choices.Any(c => c.Id == id) || o.Pacts.Any(p => p.Id == id) || o.SkipId != 0 && o.SkipId == id;
             if (!known) { _mod.Log($"endlessstrand {Name(player)}: card take {id} refused: not in the offer"); return; }
             _mod.Log($"endlessstrand {Name(player)}: card take {id}");
-            if (o.SkipId != 0 && id == o.SkipId && o.Cur is { } cur && await CardCurrencyToInventory(player, o, cur)) return;
             await TakePick(player, id);
             _ = PushState(player);
         }
@@ -197,29 +184,40 @@ public sealed partial class EndlessStrandMod
     }
 
     // Taking the currency choice in the card window: straight into the main inventory, as a quest reward goes.
-    // False (nothing changed) when it doesn't fit: TakePick then queues it to drop at your feet as before.
+    // A full bag leaves this offer intact. A delayed ground drop could be lost on disconnect or reload.
     async Task<bool> CardCurrencyToInventory(Player player, OpenOffer o, (string Base, string Name, int N) cur)
     {
         if (Game.ItemsFor(player) is not ItemCatalog catalog || catalog.Find(cur.Base) is not { Supported: true } type) return false;
         var item = ItemCatalog.Create(type) with { StackSize = (ushort)cur.N };
         var inv = Game.ItemsOf(player);
         const byte row = PlayerInventories.MainInventory;
-        if (!inv.Fits(row, item, Game.ShapeOf)) { _mod.Log($"endlessstrand {Name(player)}: currency choice doesn't fit the inventory, it drops instead"); return false; }
+        if (!inv.Fits(row, item, Game.ShapeOf))
+        {
+            await Say(player, "Make room in your inventory or choose another reward.", "Strand pick");
+            await Lece(player, "PickOffer", CardOfferJson(player, o));
+            return true;
+        }
+        var rs = Of(player).Rogue;
+        int left = 0;
         var added = Saves.Atomically(() =>
         {
+            var owner = OwnedCharacter(new GameServer.Storage.SqliteAccountStore(Saves.Db), player);
             var result = inv.AddStacked(row, item, Game.ShapeOf);
-            if (result.Left != 0) throw new InvalidOperationException("Inventory changed during reward delivery");
+            if (!result.Any || result.Left != 0) throw new InvalidOperationException("Inventory changed during reward delivery");
+            lock (rs)
+            {
+                if (rs.Offers <= 0 || rs != o.Owner || !o.Open) throw new InvalidOperationException("Reward changed");
+                left = --rs.Offers;
+            }
+            Saves.Db.OnRollback(() => { lock (rs) rs.Offers++; });
+            Saves.FlushSession(owner.Name, player.Character.Account, owner.League);
+            Save();
             return result;
         });
-        o.Open = false;
-        var rs = Of(player).Rogue;
-        int left;
-        lock (rs) { rs.Offers = Math.Max(0, rs.Offers - 1); left = rs.Offers; }
-        Save();
+        lock (_offers) { o.Open = false; o.Choices = []; o.SkipId = 0; o.Cur = null; }
         await Program.PlayerOf(player).Send(InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), inv.NextRevision(row), added.RemovedIds, added.AddedItems),
             $"0x00bf Endless Strand currency choice: {cur.Name} x{cur.N}");
         await CloseRogueWindow(player, o, "currency taken");
-        lock (_offers) { o.Choices = []; o.SkipId = 0; o.Cur = null; }
         _mod.Log($"endlessstrand {Name(player)}: took currency {cur.Name} x{cur.N} into the inventory instead of a pick, {left} waiting");
         _ = PushState(player);
         if (left > 0) _ = OpenOfferLater(player, 800);
@@ -229,21 +227,6 @@ public sealed partial class EndlessStrandMod
     // Remove a Pact (design, Dec 10: reverses the Dec 8 "never remove" rule): Forge Pact tab, paid in Fuel by tier, hideout only.
     // Frees the slot; the Pact's Empower ranks, seal and upgrade counts go with it.
     static readonly int[] PactRemoveFuel = [0, 500, 1000, 1800, 3000];   // by tier I..IV
-
-    async Task PactRemoveFromTracker(Player player, string json)
-    {
-        try
-        {
-            string act = "";
-            using (var doc = JsonDocument.Parse(json))
-                if (doc.RootElement.TryGetProperty("a", out var a)) act = a.GetString() ?? "";
-            string mech = act.StartsWith("remove:", StringComparison.Ordinal) ? act[7..] : "";
-            string? why = await PactRemove(player, mech);
-            if (why is not null) { _mod.Log($"endlessstrand {Name(player)}: pact remove {mech} refused: {why}"); _ = Say(player, why, "Strand Forge"); }
-            await PushState(player);
-        }
-        catch (Exception e) { _mod.Log($"endlessstrand: pact remove failed: {e.GetBaseException().Message}"); }
-    }
 
     async Task<string?> PactRemove(Player player, string mech)
     {
@@ -267,8 +250,7 @@ public sealed partial class EndlessStrandMod
         }
         SavePacts(); SaveForge();
         _mod.Log($"endlessstrand {Name(player)}: pact removed: {mech} {Roman(tier)} for {cost} Fuel");
-        _ = Say(player, $"{mech} Pact removed for {cost} Fuel. Its slot is free.", "Strand Forge");
-        return null;
+        return $"{mech} Pact removed for {cost} Fuel. Its slot is free.";
     }
 
     // {k,title,sub,where,endless,cards:[{id,n,size,tag,up,cur,b:[],cn,c,notes:[]}],slots:[{t,on}]}
@@ -315,6 +297,16 @@ public sealed partial class EndlessStrandMod
         {
             foreach (var c in o.Choices)
             {
+                if (c.Curse2 is { } c2)   // Greed card (v0.2): loot lines for you, two curses (one per line: client v37.4)
+                {
+                    int gHeld = held.Count(h => h.Boon == "Greed");
+                    var gLines = GreedShown(Of(player).Depth + 1).Select(g => CapFirst(Describe(g, c.Size, tier))).ToList();
+                    cards.Add(Card(c.Id, "Greed", c.Size, CardSizes[Math.Clamp(c.Size, 0, 3)], false, false, gLines,
+                        $"{c.Curse.Name} + {c2.Name}", $"{CapFirst(Describe(c.Curse, c.Size, tier))}\n{CapFirst(Describe(c2, c.Size, tier))}",
+                        [gHeld > 0 ? $"You hold {gHeld} Greed already." : "No boon for you: more loot for two curses.",
+                         Of(player).Depth + 1 < GreedPackDepth ? $"Pack size joins at Depth {GreedPackDepth}." : ""]));
+                    continue;
+                }
                 var same = held.Where(h => h.Boon == c.Boon.Name).ToList();
                 int have = same.Sum(h => BoonBy(h.Boon) is { } e ? Value(e, h.Size, tier) : 0), v = Value(c.Boon, c.Size, tier);
                 string note = c.Boon.Fixed ? (same.Count > 0 ? $"You hold {same.Count} already." : "")
@@ -324,7 +316,7 @@ public sealed partial class EndlessStrandMod
             }
             if (o.SkipId != 0 && o.Cur is { } cur)
                 cards.Add(Card(o.SkipId, $"{cur.Name} x{cur.N}", 0, "instead of a pick", false, true,
-                    ["Goes straight into your inventory"], "", "", ["No boon and no curse. A full inventory drops it at your feet in the next Strand."], CurrencyArt(cur.Base)));
+                    ["Goes straight into your inventory"], "", "", ["No boon and no curse. Make room in your inventory before claiming."], CurrencyArt(cur.Base)));
         }
         string rerollJson = "null";
         if (pact && PactRerollUnlocked(player))
