@@ -67,7 +67,24 @@ item crafter send these commands: install this mod for them.
 
 `/item_tab` fills (slotted, Flask and Gem tabs) refresh unloaded inventories before publishing their changes, including tabs kept in the client cache. Existing items are preserved; quantities are added only once.
 
-Works with: 1.8.4 supports LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta and v0.7.3-beta.
+**Stash tabs.** `/stash_add <type> [count]` adds 1–10 tabs. The default limit is 40 visible tabs per stash
+(`Game_STASH_TAB_CAP` overrides it). Use a StashType row number or one of the following names.
+
+- `normal`, `premium`, `quad`, `currency`, `essence`, `fragment`, `divination`, `delve`, `blight`, `ultimatum`,
+  `delirium`, `flask` and `gem` go into the personal stash. Re-enter the area or relog to see the tabs.
+- `merchant` adds public tabs to the merchant shop. Reopen the shop to see them. Solo Self-Found has no shop.
+- `map`, `unique` and `breach` restore a missing tab, one at a time. Map pages are created immediately.
+  Restart LocalExile before using a new Unique or Breach tab so the server can load its hidden pages.
+  Breach requires a server and stash with Wombgift pages from a previous tab. Releases through v0.7.3-beta
+  have only a placeholder and cannot add a usable Breach tab.
+
+Aliases include `trade`, `frag`, `fragments`, `div`, `divcard`, `cards`, `essences`, `flasks`, `gems`, `maps` and `uniques`.
+
+**Missing arguments.** A command missing an argument it needs answers with its usage instead of running anyway. From
+1.8.5 a bare `/goto` no longer sends the character into one of the atlas's nameless placeholder areas, which crashed
+the client, and a bare `/hideout_keys` no longer clears the hideout keys.
+
+Works with: 1.8.5 supports LocalExile v0.6.1-beta, v0.7.0-beta, v0.7.1-beta, v0.7.2-beta and v0.7.3-beta.
 1.7.2 works with LocalExile v0.6.1-beta, v0.7.0-beta and v0.7.1-beta (a maximum roll keeps a Forbidden Flame's or Flesh's notable). 1.7.0 requires LocalExile v0.6.1-beta (`MonsterActions` for `/entity`, LocalExile/LocalExile#1354). 1.6.1 requires LocalExile v0.6.1-beta (`AscendancyFamilies`, LocalExile/LocalExile#1578). 1.6.0 requires LocalExile v0.6.0-beta (`Player`, `GameArea`, `AreaStatBuffs`, LocalExile/LocalExile#1040).
 1.5.0, 1.4.1 and 1.4.0 need LocalExile v0.5.2-beta (from 1.4.1 `/god` and `/set_aoe` relight a
 burning Righteous Fire through its `RelightRighteousFire`, LocalExile/LocalExile#1070; `/cluster_jewel` uses its
