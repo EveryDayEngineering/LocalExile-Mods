@@ -36,6 +36,7 @@ public sealed class IdolsClientMod : IClientMod
         Game.Lifecycle.AreaEntered += Entered;
         Game.Lifecycle.AreaLeft += Left;
         Game.Lifecycle.Disconnected += Left;
+        Game.Screens.HudChanged += HudChanged;
         Game.Screens.PreGameScreenChanged += ScreenChanged;
         Game.Lifecycle.Frame += Frame;
         _subscriptions.Add(Game.Input.OnMouse(Mouse));
@@ -53,6 +54,7 @@ public sealed class IdolsClientMod : IClientMod
         Game.Lifecycle.AreaEntered -= Entered;
         Game.Lifecycle.AreaLeft -= Left;
         Game.Lifecycle.Disconnected -= Left;
+        Game.Screens.HudChanged -= HudChanged;
         Game.Screens.PreGameScreenChanged -= ScreenChanged;
         Game.Lifecycle.Frame -= Frame;
         foreach (var subscription in _subscriptions) subscription.Dispose();
@@ -60,6 +62,21 @@ public sealed class IdolsClientMod : IClientMod
         Reset();
         _view?.Dispose();
         _view = null;
+    }
+
+    void HudChanged(HudChangedEventArgs e)
+    {
+        _input?.Cancel();
+        _input = null;
+        _openedInventory = _paired = false;
+        _inventoryHandle = 0;
+        if (_view is not null && (e.OldHud != 0 || !_view.IsLiveFor(e.NewHud)))
+        {
+            // LECE releases windows embedded under a freed InGameUI; drop native handles without closing into freed memory.
+            _view.Dispose(nativeFreed: e.OldHud != 0);
+            _view = null;
+        }
+        _failed = false;
     }
 
     void ScreenChanged(PreGameScreenChangedEventArgs e)
@@ -89,6 +106,16 @@ public sealed class IdolsClientMod : IClientMod
     {
         _boardAvailable = false;
         Close();
+        if (_view is not null)
+        {
+            nint liveHud = Game.Screens.GetPanelControl(GamePanel.Hud)?.NativeHandle ?? 0;
+            if (!Game.Screens.IsInGame || liveHud == 0 || liveHud != _view.HudHandle)
+            {
+                _view.Dispose(nativeFreed: true);
+                _view = null;
+                _failed = false;
+            }
+        }
         _state = null;
         _pending = false;
         _toggle?.Dispose();
@@ -303,7 +330,14 @@ public sealed class IdolsClientMod : IClientMod
                 return;
             }
 
-            _view ??= new BoardView(Game, Close, Migrate);
+            if (Game.Screens.GetPanelControl(GamePanel.Hud) is not { Visible: true, NativeHandle: not 0 } hud)
+                return;
+            if (_view is not null && !_view.IsLiveFor(hud.NativeHandle))
+            {
+                _view.Dispose(nativeFreed: _view.HudHandle != hud.NativeHandle);
+                _view = null;
+            }
+            _view ??= new BoardView(Game, hud, Close, Migrate);
             _view.Show();
             _input = new BoardInput(Game, _view, Send, Send, Send);
             _input.Apply(_state);

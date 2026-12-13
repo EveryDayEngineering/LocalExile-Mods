@@ -28,12 +28,15 @@ internal sealed class BoardView : IDisposable
     int _layoutAttempts;
     (string Text, string Hint, string Color) _guidance;
 
+    public nint HudHandle { get; }
     public UiRect Grid => _slots.Rect;
+    public bool IsLiveFor(nint hudHandle) => HudHandle == hudHandle && _panel.IsOpen && _drag.IsOpen;
 
-    public BoardView(IGameServices game, Action close, Action migrate)
+    public BoardView(IGameServices game, IUiControl hud, Action close, Action migrate)
     {
         _game = game;
-        _panel = game.Ui.Load(IdolBoardProtocol.PanelUiPath, IdolBoardProtocol.PanelWindowId);
+        HudHandle = hud.NativeHandle;
+        _panel = game.Ui.CreateWindowInto(hud, IdolBoardProtocol.PanelUiPath, IdolBoardProtocol.PanelWindowId);
         try
         {
             _slots = Require<IUiControl>(_panel, "slots");
@@ -41,15 +44,15 @@ internal sealed class BoardView : IDisposable
             _effects = Enumerable.Range(0, VisibleLines).Select(i => Label($"effect_{i}")).ToArray();
             Require<IButton>(_panel, "close_button").Clicked += close;
             _migrate.Clicked += migrate;
-            _drag = game.Ui.Load("Metadata/UI/Mods/Idols/IdolsDrag.ui", "idols_drag");
+            _drag = game.Ui.CreateWindowInto(hud, "Metadata/UI/Mods/Idols/IdolsDrag.ui", "idols_drag");
             _source = Require<IUiControl>(_drag, "drag_source");
             _valid = Require<IUiControl>(_drag, "drag_valid");
             _invalid = Require<IUiControl>(_drag, "drag_invalid");
         }
         catch
         {
-            _drag?.Close();
-            _panel.Close();
+            if (_drag is { IsOpen: true }) _drag.Close();
+            if (_panel.IsOpen) _panel.Close();
             throw;
         }
     }
@@ -215,10 +218,13 @@ internal sealed class BoardView : IDisposable
     public void Cancel()
     {
         Hover(null);
-        if (_ghost is not null) _ghost.Visible = false;
+        if (_drag.IsOpen)
+        {
+            if (_ghost is { IsOpen: true }) _ghost.Visible = false;
+            _drag.Visible = false;
+            _valid.Visible = _invalid.Visible = _source.Visible = false;
+        }
         _ghost = null;
-        _drag.Visible = false;
-        _valid.Visible = _invalid.Visible = _source.Visible = false;
     }
 
     public void Guidance(string text, string hint, string color = Muted)
@@ -320,14 +326,30 @@ internal sealed class BoardView : IDisposable
     public void Hide()
     {
         Cancel();
-        _panel.Visible = false;
+        if (_panel.IsOpen) _panel.Visible = false;
     }
 
-    public void Dispose()
+    public void Dispose() => Dispose(nativeFreed: false);
+
+    public void Dispose(bool nativeFreed)
     {
-        foreach (var picture in _pictures.Values) picture.Close();
+        if (_tip)
+        {
+            _game.Tooltips.HideTooltip();
+            _tip = false;
+        }
+        _hover = null;
+        _ghost = null;
+        if (!nativeFreed)
+        {
+            foreach (var picture in _pictures.Values)
+                if (picture.IsOpen) picture.Close();
+            if (_drag.IsOpen) _drag.Close();
+            if (_panel.IsOpen) _panel.Close();
+        }
+        _pictures.Clear();
+        _placed.Clear();
         foreach (var file in _files) file.Dispose();
-        _drag.Close();
-        _panel.Close();
+        _files.Clear();
     }
 }
