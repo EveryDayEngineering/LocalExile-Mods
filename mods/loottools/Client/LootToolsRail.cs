@@ -6,6 +6,12 @@ namespace LocalExile.Mods.LootTools.Client;
 
 public sealed partial class LootToolsClientMod
 {
+    const GamePanel BlockingPanels = GamePanel.LeftSide | GamePanel.Stash | GamePanel.GuildStash | GamePanel.TradeStash
+        | GamePanel.Vendor | GamePanel.VendorBuy | GamePanel.VendorSell | GamePanel.PlayerTrade | GamePanel.CharacterSheet
+        | GamePanel.NpcDialogue | GamePanel.PassiveTree | GamePanel.AtlasPassiveTree | GamePanel.MapDevice
+        | GamePanel.CraftingBench | GamePanel.DeathScreen | GamePanel.EscapeMenu | GamePanel.CurrencyExchange
+        | GamePanel.TradeMarket | GamePanel.DynamicCraftingBench | GamePanel.MercenaryEncounter;
+
     ISlotAttachment? _slot;
     IButton[] _icons = [];
     readonly List<IDisposable> _tips = [];
@@ -13,6 +19,7 @@ public sealed partial class LootToolsClientMod
     long _flyoutUntil;
     float _viewportHeight;
     bool _railFailed;
+    bool _idolsOpen;
 
     void ReleaseRail()
     {
@@ -29,18 +36,18 @@ public sealed partial class LootToolsClientMod
         _tips.Clear();
         _icons = [];
         _flyoutUntil = _nextLayout = 0;
+        _idolsOpen = false;
     }
 
     void UpdateRail(IGameServices game, IUiControl hud, long now)
     {
-        if (_railFailed || now < _nextLayout) return;
-        _nextLayout = now + 160;
+        if (_railFailed) return;
         var camera = game.Camera.GetState();
         if (camera.ViewportWidth < 320 || camera.ViewportHeight < 200) return;
         float scale = 1600f / camera.ViewportHeight;
-        float side = MathF.Round(Math.Clamp(MathF.Round(40 + camera.ViewportHeight / 180), 44, 48) * scale);
+        float side = MathF.Round(Math.Clamp(MathF.Round(40 + camera.ViewportHeight / 180f), 44, 48) * scale);
         float gap = MathF.Round(6 * scale), inset = MathF.Round(12 * scale);
-        float pitch = side + gap, height = 5 * pitch - gap;
+        float pitch = side + gap, barWidth = 5 * pitch - gap;
 
         try
         {
@@ -49,10 +56,10 @@ public sealed partial class LootToolsClientMod
             {
                 ReleaseRail();
                 _viewportHeight = camera.ViewportHeight;
-                // Keep the rail ahead of LECE's transient toast slot (order -100) so a toast
-                // cannot push a button into a new column between mouse-down and mouse-up.
+                // Reserve width + tall column ahead of LECE's transient toast slot (order -100)
+                // so toasts wrap cleanly left of the horizontal toolbar without displacing it.
                 _slot = game.Screens.RegisterSlot(ScreenSlot.HudTopRight, RailId, RailUiPath,
-                    new SlotAttachmentOptions(Order: -110, Width: side, Height: height, Spacing: gap + Math.Max(0, inset - 16)));
+                    new SlotAttachmentOptions(Order: -110, Width: barWidth + inset, Height: 600f, Spacing: gap));
                 _slot.Unmounted += UnmountRail;
             }
             if (_slot.Control is not { NativeHandle: not 0 } rail) return;
@@ -67,33 +74,53 @@ public sealed partial class LootToolsClientMod
                 }
             }
 
-            var map = game.Screens.GetPanelControl(GamePanel.Minimap);
-            var quests = hud.Find("quest_tracker");
-            var slot = _slot.ComputedRect;
+            if (now >= _nextLayout)
+            {
+                _nextLayout = now + 80;
+                _idolsOpen = hud.Find("idols_board_panel") is { Visible: true };
+            }
+
+            // Hide cleanly whenever a left-side/modal panel (Stash, Vendor, Idols Board, Passive Tree, etc.) is open.
+            if ((game.Screens.ActivePanels & BlockingPanels) != 0 || _idolsOpen)
+            {
+                if (rail.Visible) rail.Visible = false;
+                return;
+            }
+
             float width = camera.ViewportWidth * scale;
-            float right = width - inset;
-            float top = slot.Y <= 16 ? inset : slot.Y;
-            bool collapsed = game.Screens.IsPanelOpen(GamePanel.Inventory) || game.Screens.IsPanelOpen(GamePanel.RightSide);
-            if (map is { Visible: true, Rect: { X: > 0, Width: > 0 } mapRect } && mapRect.X < width)
-                right = mapRect.X - inset;
-            else
-                right = Math.Min(right, width - 2560 + slot.X + slot.Width);
+            bool rightOpen = game.Screens.IsPanelOpen(GamePanel.Inventory) || game.Screens.IsPanelOpen(GamePanel.RightSide);
+            float rightEdge = width;
+            if (rightOpen)
+            {
+                if (game.Screens.GetPanelControl(GamePanel.Inventory) is { Visible: true, Rect: { X: > 0, Width: > 0 } invRect })
+                    rightEdge = Math.Min(rightEdge, invRect.X);
+                if (game.Screens.GetPanelControl(GamePanel.RightSide) is { Visible: true, Rect: { X: > 0, Width: > 0 } rsRect })
+                    rightEdge = Math.Min(rightEdge, rsRect.X);
+                if (rightEdge >= width)
+                    rightEdge = width - 986f;
+            }
 
-            if (collapsed && game.Screens.GetPanelControl(GamePanel.RightSide) is { Rect.X: > 0 } panel)
-                right = Math.Min(right, panel.Rect.X - inset);
+            // Never use GamePanel.Minimap.Rect.X (it tracks the full gameplay viewport and shifts to Stash.Width).
+            // Subtract PoE's verified 420 VU corner minimap width whenever the minimap is active.
+            bool minimapVisible = game.Screens.IsPanelOpen(GamePanel.Minimap);
+            float right = rightEdge - (minimapVisible ? 420f : 0f) - inset;
             float minRight = inset + side, maxRight = width - inset;
-            if (maxRight <= minRight) return;
+            if (maxRight <= minRight || right < minRight)
+            {
+                if (rail.Visible) rail.Visible = false;
+                return;
+            }
             right = Math.Clamp(right, minRight, maxRight);
-            if (quests is { Visible: true, Rect: { Width: > 0, Height: > 0 } q }
-                && q.X < right && q.X + q.Width > right - side && q.Y < top + height && q.Y + q.Height > top)
-                collapsed = true;
 
-            // Keep the gear clickable when a side panel pushes the map inward. Hover reveals the other actions.
+            // Lay out horizontally at the top beside the minimap (stays well above the combat quest tracker).
+            // Collapse to the single Settings gear when Inventory is open or viewport is narrow; hover expands leftward.
+            bool collapsed = rightOpen || right < barWidth + inset;
             if (collapsed && game.Hover.HoveredControl is { } hover && _icons.Any(i => i.NativeHandle == hover.NativeHandle))
                 _flyoutUntil = now + 650;
-            bool flyout = collapsed && now < _flyoutUntil && right >= height + inset;
-            float railWidth = flyout ? height : side;
-            var target = new UiRect(MathF.Round(right - railWidth), MathF.Round(top), MathF.Round(railWidth), MathF.Round(collapsed ? side : height));
+            bool flyout = collapsed && now < _flyoutUntil && right >= barWidth + inset;
+            bool showAll = !collapsed || flyout;
+            float railWidth = showAll ? barWidth : side;
+            var target = new UiRect(MathF.Round(right - railWidth), MathF.Round(inset), MathF.Round(railWidth), MathF.Round(side));
             if (!Place(rail, target))
             {
                 rail.Visible = false;
@@ -103,13 +130,13 @@ public sealed partial class LootToolsClientMod
             for (int i = 0; i < _icons.Length; ++i)
             {
                 IButton icon = _icons[i];
-                if (collapsed && !flyout && i != 4)
+                if (!showAll && i != 4)
                 {
                     if (icon.Visible) icon.Visible = false;
                     continue;
                 }
-                float x = MathF.Round(rect.X + (flyout ? pitch * i : 0));
-                float y = MathF.Round(rect.Y + (collapsed ? 0 : pitch * i));
+                float x = MathF.Round(rect.X + (showAll ? pitch * i : 0));
+                float y = MathF.Round(rect.Y);
                 if (!Place(icon, new(x, y, side, side))) icon.Visible = false;
             }
         }
