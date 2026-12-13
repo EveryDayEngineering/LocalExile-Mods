@@ -243,8 +243,8 @@ internal sealed class BoardInput(IGameServices game, BoardView view, Action<Plac
 
     static string Describe(PlacedIdolItem i) =>
         i.Name.Contains(i.BaseName, StringComparison.Ordinal) || i.Name.Length + i.BaseName.Length > 45
-            ? $"{i.Name}   ·   {i.Width} × {i.Height}"
-            : $"{i.Name}   ·   {i.BaseName}   ·   {i.Width} × {i.Height}";
+            ? $"{i.Name}   ·   {i.Width}x{i.Height}"
+            : $"{i.Name}   ·   {i.BaseName}   ·   {i.Width}x{i.Height}";
 
     void Preview(Pickup held, float x, float y)
     {

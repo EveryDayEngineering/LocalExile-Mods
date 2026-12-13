@@ -262,7 +262,7 @@ internal sealed class BoardView : IDisposable
         string color = rarity switch { ItemRarity.Unique => "rgb(175, 96, 37)", ItemRarity.Rare => "rgb(255, 255, 119)", ItemRarity.Magic => Magic, _ => Bone };
         List<TooltipLine> lines = [];
         if (item.Name != item.BaseName) lines.Add(new(item.BaseName, color));
-        lines.Add(new($"{item.Width} × {item.Height}   ·   {(item.Identified ? "Identified" : "Unidentified")}", Muted));
+        lines.Add(new($"{item.Width}x{item.Height}   ·   {(item.Identified ? "Identified" : "Unidentified")}", Muted));
         foreach (string line in item.ModLines)
             lines.Add(new(line, line.StartsWith("Limited to ", StringComparison.Ordinal) ? Bone : item.Identified ? Magic : Red));
         lines.Add(new("Right-click to return to Inventory.", Muted));

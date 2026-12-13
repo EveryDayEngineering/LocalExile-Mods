@@ -128,16 +128,42 @@ public sealed class IdolsClientMod : IClientMod
         }
 
         if (_hud.Control is not { NativeHandle: not 0 } hudRoot) return;
-        float viewWidth = camera.ViewportWidth * units;
-        float right = viewWidth - inset;
-        float top = inset;
-        if (Game.Screens.GetPanelControl(GamePanel.Minimap) is { Visible: true, Rect: { X: > 0, Width: > 0 } mapRect } && mapRect.X < viewWidth)
-            right = Math.Min(right, mapRect.X - inset);
-        bool rightOpen = Game.Screens.IsPanelOpen(GamePanel.Inventory) || Game.Screens.IsPanelOpen(GamePanel.RightSide);
-        if (rightOpen && Game.Screens.GetPanelControl(GamePanel.RightSide) is { Visible: true, Rect.X: > 0 } rightPanel)
-            right = Math.Min(right, rightPanel.Rect.X - inset);
 
-        // If another HUD toolbar sits directly above us at the same right edge (e.g. Loot Tools), stack below it.
+        // Hide cleanly while the Idol Board itself or any competing left/modal panel (Stash, Vendor, PassiveTree, etc.) is open.
+        if (_input is not null || (Game.Screens.ActivePanels & Competing) != 0)
+        {
+            if (hudRoot.Visible) hudRoot.Visible = false;
+            return;
+        }
+
+        float viewWidth = camera.ViewportWidth * units;
+        bool rightOpen = Game.Screens.IsPanelOpen(GamePanel.Inventory) || Game.Screens.IsPanelOpen(GamePanel.RightSide);
+        float rightEdge = viewWidth;
+        if (rightOpen)
+        {
+            if (Game.Screens.GetPanelControl(GamePanel.Inventory) is { Visible: true, Rect: { X: > 0, Width: > 0 } invRect })
+                rightEdge = Math.Min(rightEdge, invRect.X);
+            if (Game.Screens.GetPanelControl(GamePanel.RightSide) is { Visible: true, Rect: { X: > 0, Width: > 0 } rsRect })
+                rightEdge = Math.Min(rightEdge, rsRect.X);
+            if (rightEdge >= viewWidth)
+                rightEdge = viewWidth - 986f;
+        }
+
+        // Never use GamePanel.Minimap.Rect.X (it tracks the full gameplay viewport and shifts to Stash.Width).
+        // Subtract PoE's verified 420 VU corner minimap width whenever the minimap is active.
+        bool minimapVisible = Game.Screens.IsPanelOpen(GamePanel.Minimap);
+        float right = rightEdge - (minimapVisible ? 420f : 0f) - inset;
+        float minRight = inset + size;
+        float maxRight = viewWidth - inset;
+        if (maxRight <= minRight || right < minRight)
+        {
+            if (hudRoot.Visible) hudRoot.Visible = false;
+            return;
+        }
+        right = Math.Clamp(right, minRight, maxRight);
+
+        float top = inset;
+        // If Loot Tools' horizontal toolbar sits at the top beside the minimap, dock neatly below its right-most button.
         if (Game.Screens.GetPanelControl(GamePanel.Hud) is { Visible: true } hudPanel
             && hudPanel.Find("loottools_rail") is { Visible: true, Rect: { Width: > 0, Height: > 0 } railRect }
             && Math.Abs((railRect.X + railRect.Width) - right) < size)
@@ -145,10 +171,7 @@ public sealed class IdolsClientMod : IClientMod
             top = railRect.Y + railRect.Height + gap;
         }
 
-        float minRight = inset + size;
-        float maxRight = viewWidth - inset;
-        if (maxRight <= minRight) return;
-        right = Math.Clamp(right, minRight, maxRight);
+        if (!hudRoot.Visible) hudRoot.Visible = true;
         float targetX = MathF.Round(right - size);
         float targetY = MathF.Round(top);
         var cur = hudRoot.Rect;
