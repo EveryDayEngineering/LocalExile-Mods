@@ -1,30 +1,35 @@
 {
-  "version": 1,
+  "version": 2,
+  "renamed": {
+    "magnetRadius": "maxMagnetRadius",
+    "pickupRadius": "maxPickupRadius",
+    "mergeRadius": "maxMergeRadius"
+  },
   "settings": {
-    "magnetRadius": {
+    "maxMagnetRadius": {
       "type": "integer",
       "default": 60,
       "min": 5,
       "max": 80,
-      "label": "Loot Magnet Radius (Cells)",
+      "label": "Maximum Loot Magnet Radius (Cells)",
       "unit": "cells",
       "description": "Maximum grid-cell radius around the player for Loot Magnet relocation (server-clamped to 80)."
     },
-    "pickupRadius": {
+    "maxPickupRadius": {
       "type": "integer",
       "default": 50,
       "min": 5,
       "max": 80,
-      "label": "AoE Pickup Radius (Cells)",
+      "label": "Maximum AoE Pickup Radius (Cells)",
       "unit": "cells",
       "description": "Maximum grid-cell radius around the player for AoE Pickup (server-clamped to 80)."
     },
-    "mergeRadius": {
+    "maxMergeRadius": {
       "type": "integer",
       "default": 60,
       "min": 5,
       "max": 80,
-      "label": "Loot Merger Radius (Cells)",
+      "label": "Maximum Loot Merger Radius (Cells)",
       "unit": "cells",
       "description": "Maximum grid-cell radius around the player for ground stack merging (server-clamped to 80)."
     },
@@ -54,8 +59,8 @@
     "scopeMergeToFilter": {
       "type": "bool",
       "default": false,
-      "label": "Scope Manual Merge To Filter-Visible Items",
-      "description": "When true, manual Loot Merge from LECE only merges stackables currently visible under the client's active item filter."
+      "label": "Require Filter-Visible Stacks",
+      "description": "Require filter-visible IDs from the Loot Tools client for every merge, including automatic merges and chat commands."
     }
   }
 }

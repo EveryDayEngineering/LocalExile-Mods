@@ -1,404 +1,286 @@
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using GameServer.Core.Protocol.Instance;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace LocalExile.Mods.LootTools;
 
-/// <summary>
-/// Minimal zero-dependency LECE <c>HostRuleset</c> (<c>0xA0</c>) <c>NMOD</c> envelope transport
-/// over <c>S→C 0x02C9</c> / <c>C→S 0x02CA</c>. Uses <see cref="Utf8JsonWriter"/> and <see cref="JsonDocument"/>
-/// directly so <c>System.Text.Json</c> never caches mod types in a collectible <c>AssemblyLoadContext</c>,
-/// and coexists cleanly with other LECE mods and any external <c>GatewayBridgeBus</c>.
-/// </summary>
+// Keep metadata local to this mod and accept only the explicit 1.2 wire contracts.
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false)]
+[JsonSerializable(typeof(LootMagnetRequest))]
+[JsonSerializable(typeof(AoePickupRequest))]
+[JsonSerializable(typeof(LootMergeRequest))]
+[JsonSerializable(typeof(LootToolsPreferences))]
+[JsonSerializable(typeof(LootToolsStateRequest))]
+[JsonSerializable(typeof(LootToolsState))]
+[JsonSerializable(typeof(LootToolsFilterPass))]
+[JsonSerializable(typeof(LootToolsToastNotification))]
+internal partial class LootJson : JsonSerializerContext;
+
 internal sealed class NativeBridgeProtocol
 {
-    public const byte HostRulesetId = 0xA0;
-    public const uint EnvelopeMagic = 0x4E4D4F44; // "NMOD"
-    public const ushort ProtocolVersion = 1;
-    public const string SystemChannel = "__host";
-    public const string ModChannel = LootToolsProtocol.ChannelName;
-    public const string ClientHandshakeType = "ClientHandshake";
-    public const string ServerHandshakeType = "ServerHandshake";
+    const byte HostRulesetId = 0xA0;
+    const uint EnvelopeMagic = 0x4E4D4F44; // NMOD
+    const uint ChunkMagic = 0x4E4D434B; // NMCK
+    const ushort ProtocolVersion = 1;
+    const string SystemChannel = "__host";
+    const string ModChannel = LootToolsProtocol.ChannelName;
     const string GatewayBusDomainKey = "LocalExile.NativeMods.GatewayBus.v1";
+    const string ServerHandshake = """
+        {"serverVersion":"LocalExile-0.7.4-beta","bridgeVersion":"1.7.0","protocolVersion":1,"hostRulesetId":160,
+         "preferredTransport":1,"requiredMods":[],"serverCapabilities":["ruleset.0x2c9","transport.chunking","loottools"]}
+        """;
 
-    public sealed class ClientStatus
+    // ServerBridgeLite and GatewayBridgeBus exchange only BCL types in this domain slot.
+    // Never put mod objects, delegates, or player references in it.
+    static ConcurrentDictionary<string, object> Bus()
     {
-        public bool HasNativeHost;
-        public bool HasLootToolsPlugin;
+        lock (AppDomain.CurrentDomain)
+        {
+            if (AppDomain.CurrentDomain.GetData(GatewayBusDomainKey) is ConcurrentDictionary<string, object> state)
+                return state;
+            state = new(StringComparer.Ordinal)
+            {
+                ["participants"] = new ConcurrentDictionary<string, object[]>(),
+                ["counter"] = new long[1],
+                ["handshakes"] = new ConcurrentDictionary<string, object[]>(),
+                ["lite_handshake_replies"] = new ConcurrentDictionary<string, long>(),
+            };
+            AppDomain.CurrentDomain.SetData(GatewayBusDomainKey, state);
+            return state;
+        }
     }
 
-    public sealed record Handlers(
-        Func<Player, LootMagnetRequest, Task> OnLootMagnet,
-        Func<Player, AoePickupRequest, Task> OnAoePickup,
-        Func<Player, LootMergeRequest, Task> OnLootMerge,
-        Func<Player, LootToolsSetAutoMergeRequest, Task> OnSetAutoMerge);
+    readonly ConcurrentDictionary<string, object> _bus = Bus();
+    ConcurrentDictionary<string, object[]> Handshakes =>
+        (ConcurrentDictionary<string, object[]>)_bus.GetOrAdd("handshakes", static _ => new ConcurrentDictionary<string, object[]>());
+    ConcurrentDictionary<string, long> Replies =>
+        (ConcurrentDictionary<string, long>)_bus.GetOrAdd("lite_handshake_replies", static _ => new ConcurrentDictionary<string, long>());
 
-    readonly ConditionalWeakTable<Player, ClientStatus> _clients = new();
+    sealed class Session
+    {
+        public bool? HasPlugin;
+        public readonly Dictionary<uint, Transfer> Transfers = [];
+    }
+
+    readonly ConditionalWeakTable<Player, Session> _clients = new();
     long _sequence;
 
-    public ClientStatus? StatusOf(Player player) =>
-        _clients.TryGetValue(player, out var status) ? status : null;
+    public bool IsPluginReady(Player player)
+    {
+        var session = _clients.GetOrCreateValue(player);
+        if (session.HasPlugin is null &&
+            Handshakes.TryGetValue(Client.For(player).ConnectionId, out var cached) &&
+            cached is [HostRulesetId, byte[] bytes, false, long, ..] &&
+            Decode(bytes, out var frame) && TryHandshake(frame, out bool installed))
+            session.HasPlugin = installed;
+        return session.HasPlugin == true;
+    }
 
-    public bool IsPluginReady(Player player) =>
-        _clients.TryGetValue(player, out var status) && status.HasLootToolsPlugin;
+    public void Remove(Player player)
+    {
+        _clients.Remove(player);
+        string key = Client.For(player).ConnectionId;
+        Handshakes.TryRemove(key, out _);
+        foreach (string reply in Replies.Keys)
+            if (reply.StartsWith(key + "|", StringComparison.Ordinal)) Replies.TryRemove(reply, out _);
+    }
 
-    public void Remove(Player player) => _clients.Remove(player);
-
+    // A mod reload must leave the live connections' handshakes available to the next mod instance.
     public void Clear() => _clients.Clear();
 
-    /// <summary>
-    /// Handles incoming <c>C→S 0x02CA</c> packets for ruleset <c>0xA0</c>.
-    /// Returns <c>false</c> for <c>ClientHandshake</c> so every LECE server mod observes it;
-    /// returns <c>true</c> for <c>channel == "loottools"</c> messages after dispatching them.
-    /// </summary>
-    public async Task<bool> TryHandleRulesetActionAsync(Player player, byte[] message, Handlers handlers)
+    bool ShouldReply(string key, long sequence)
     {
-        byte row;
-        byte[] payload;
-        try { (row, payload) = InstanceRulesets.ReadAction(message); }
-        catch (InvalidDataException) { return false; }
-
-        if (row != HostRulesetId) return false;
-        if (!TryDecodeEnvelope(payload, out string channel, out string messageType, out string payloadJson))
+        if (_bus.TryGetValue("participants", out var raw) && raw is ConcurrentDictionary<string, object[]> { IsEmpty: false })
             return false;
+        var replies = Replies;
+        string id = $"{key}|{HostRulesetId}|{sequence}";
+        long now = DateTime.UtcNow.Ticks;
+        if (replies.Count >= 4096)
+            foreach (var pair in replies)
+                if (now - pair.Value > TimeSpan.TicksPerMinute * 5) replies.TryRemove(pair);
+        if (replies.TryAdd(id, now)) return true;
+        return replies.TryGetValue(id, out long previous) && now - previous >= TimeSpan.TicksPerSecond / 2
+            && replies.TryUpdate(id, now, previous);
+    }
 
-        if (string.Equals(channel, SystemChannel, StringComparison.Ordinal)
-            && string.Equals(messageType, ClientHandshakeType, StringComparison.Ordinal))
+    public async Task<bool> Receive(IClientChannel client, ReadOnlyMemory<byte> payload, Func<Player, object, Task> dispatch)
+    {
+        var player = client.Player;
+        var session = _clients.GetOrCreateValue(player);
+        if (payload.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(payload.Span) == ChunkMagic)
         {
-            bool hasPlugin = ParseHasLootToolsPlugin(payloadJson);
-            var status = _clients.GetOrCreateValue(player);
-            status.HasNativeHost = true;
-            status.HasLootToolsPlugin = hasPlugin;
-
-            if (!HasExternalGatewayBus())
+            if (Reassemble(session, payload.Span) is not { } joined) return false;
+            payload = joined;
+        }
+        if (!Decode(payload, out var frame)) return false;
+        if (frame.Channel == SystemChannel)
+        {
+            if (TryHandshake(frame, out bool installed))
             {
-                string handshakeJson = SerializeServerHandshakeJson();
-                await SendEnvelopeAsync(player, SystemChannel, ServerHandshakeType, handshakeJson,
-                    "0x02c9 LECE ServerHandshake (0xA0)").ConfigureAwait(false);
+                session.HasPlugin = installed;
+                var cache = Handshakes;
+                long now = DateTime.UtcNow.Ticks;
+                if (cache.Count >= 4096)
+                    foreach (var pair in cache)
+                        if (pair.Value is [_, _, _, long timestamp, ..] && now - timestamp > TimeSpan.TicksPerDay)
+                            cache.TryRemove(pair);
+                cache[client.ConnectionId] = [HostRulesetId, payload.ToArray(), false, now];
+                if (ShouldReply(client.ConnectionId, frame.Sequence))
+                    await Write(client, SystemChannel, "ServerHandshake", Encoding.UTF8.GetBytes(ServerHandshake));
+                if (installed) await dispatch(player, new LootToolsStateRequest());
             }
-
-            return false;
+            return false; // All co-loaded plugins must see ClientHandshake.
         }
-
-        if (!string.Equals(channel, ModChannel, StringComparison.Ordinal))
-            return false;
-
-        var client = _clients.GetOrCreateValue(player);
-        client.HasNativeHost = true;
-        client.HasLootToolsPlugin = true;
-
-        switch (messageType)
-        {
-            case LootToolsProtocol.LootMagnetRequestType:
-                if (TryParseLootMagnetRequest(payloadJson, out LootMagnetRequest? magnetReq))
-                    await handlers.OnLootMagnet(player, magnetReq).ConfigureAwait(false);
-                return true;
-
-            case LootToolsProtocol.AoePickupRequestType:
-                if (TryParseAoePickupRequest(payloadJson, out AoePickupRequest? pickupReq))
-                    await handlers.OnAoePickup(player, pickupReq).ConfigureAwait(false);
-                return true;
-
-            case LootToolsProtocol.LootMergeRequestType:
-                if (TryParseLootMergeRequest(payloadJson, out LootMergeRequest? mergeReq))
-                    await handlers.OnLootMerge(player, mergeReq).ConfigureAwait(false);
-                return true;
-
-            case LootToolsProtocol.SetAutoMergeRequestType:
-                if (TryParseSetAutoMergeRequest(payloadJson, out LootToolsSetAutoMergeRequest? autoMergeReq))
-                    await handlers.OnSetAutoMerge(player, autoMergeReq).ConfigureAwait(false);
-                return true;
-
-            default:
-                return true;
-        }
-    }
-
-    public Task SendToastAsync(Player player, LootToolsToastNotification notification)
-    {
-        if (player.Closed || player.LeavingArea) return Task.CompletedTask;
-        string json = SerializeToastNotificationJson(notification);
-        return SendEnvelopeAsync(player, ModChannel, LootToolsProtocol.ToastNotificationType, json,
-            $"0x02c9 loottools toast ({notification.Feature}: {notification.Title})");
-    }
-
-    async Task SendEnvelopeAsync(Player player, string channel, string messageType, string payloadJson, string log)
-    {
-        if (player.Closed || player.LeavingArea) return;
-        long seq = Interlocked.Increment(ref _sequence);
-        byte[] frame = EncodeEnvelope(channel, messageType, payloadJson, seq);
-        byte[] packet = InstanceRulesets.Data(HostRulesetId, frame);
-        try
-        {
-            await Program.Send(player, packet, log).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Ignore transient send errors during disconnect or unload.
-        }
-    }
-
-    static bool HasExternalGatewayBus()
-    {
-        if (AppDomain.CurrentDomain.GetData(GatewayBusDomainKey) is not ConcurrentDictionary<string, object> state)
-            return false;
-        if (!state.TryGetValue("participants", out object? raw)
-            || raw is not ConcurrentDictionary<string, object[]> participants)
-            return false;
-        return !participants.IsEmpty;
-    }
-
-    static bool ParseHasLootToolsPlugin(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object
-                || !TryGetPropertyIgnoreCase(doc.RootElement, "installedMods", out var mods)
-                || mods.ValueKind != JsonValueKind.Array)
-                return false;
-            foreach (var entry in mods.EnumerateArray())
-            {
-                if (entry.ValueKind == JsonValueKind.Object
-                    && TryGetPropertyIgnoreCase(entry, "id", out var idProp)
-                    && idProp.ValueKind == JsonValueKind.String
-                    && string.Equals(idProp.GetString(), LootToolsProtocol.ModId, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
-        {
-        }
-        return false;
-    }
-
-    static bool TryParseLootMagnetRequest(string json, out LootMagnetRequest request)
-    {
-        request = null!;
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-            uint[] entityIds = ReadUIntArray(doc.RootElement, "entityIds") ?? [];
-            int radius = ReadInt32(doc.RootElement, "radiusCells", LootToolsProtocol.DefaultMagnetRadiusCells);
-            request = new LootMagnetRequest(entityIds, radius);
-            return true;
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
-        {
-            return false;
-        }
-    }
-
-    static bool TryParseAoePickupRequest(string json, out AoePickupRequest request)
-    {
-        request = null!;
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-            uint[] entityIds = ReadUIntArray(doc.RootElement, "entityIds") ?? [];
-            int radius = ReadInt32(doc.RootElement, "radiusCells", LootToolsProtocol.DefaultPickupRadiusCells);
-            request = new AoePickupRequest(entityIds, radius);
-            return true;
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
-        {
-            return false;
-        }
-    }
-
-    static bool TryParseLootMergeRequest(string json, out LootMergeRequest request)
-    {
-        request = null!;
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-            uint[]? entityIds = ReadUIntArray(doc.RootElement, "entityIds");
-            int radius = ReadInt32(doc.RootElement, "radiusCells", LootToolsProtocol.DefaultMergeRadiusCells);
-            bool isAutoMerge = ReadBool(doc.RootElement, "isAutoMerge", false);
-            request = new LootMergeRequest(entityIds, radius, isAutoMerge);
-            return true;
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
-        {
-            return false;
-        }
-    }
-
-    static bool TryParseSetAutoMergeRequest(string json, out LootToolsSetAutoMergeRequest request)
-    {
-        request = null!;
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-            bool enabled = ReadBool(doc.RootElement, "enabled", false);
-            int radius = ReadInt32(doc.RootElement, "radiusCells", LootToolsProtocol.DefaultMergeRadiusCells);
-            request = new LootToolsSetAutoMergeRequest(enabled, radius);
-            return true;
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
-        {
-            return false;
-        }
-    }
-
-    static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
-    {
-        if (obj.TryGetProperty(name, out value))
-            return true;
-        foreach (JsonProperty prop in obj.EnumerateObject())
-        {
-            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                value = prop.Value;
-                return true;
-            }
-        }
-        value = default;
-        return false;
-    }
-
-    static uint[]? ReadUIntArray(JsonElement obj, string name)
-    {
-        if (!TryGetPropertyIgnoreCase(obj, name, out JsonElement elem) || elem.ValueKind != JsonValueKind.Array)
-            return null;
-        int len = elem.GetArrayLength();
-        if (len == 0) return [];
-        var list = new List<uint>(Math.Min(len, LootToolsProtocol.MaxBatchEntityCount * 2));
-        foreach (JsonElement item in elem.EnumerateArray())
-        {
-            if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt32(out uint id))
-                list.Add(id);
-        }
-        return [.. list];
-    }
-
-    static int ReadInt32(JsonElement obj, string name, int fallback) =>
-        TryGetPropertyIgnoreCase(obj, name, out JsonElement elem)
-        && elem.ValueKind == JsonValueKind.Number
-        && elem.TryGetInt32(out int value)
-            ? value
-            : fallback;
-
-    static bool ReadBool(JsonElement obj, string name, bool fallback) =>
-        TryGetPropertyIgnoreCase(obj, name, out JsonElement elem)
-        && elem.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? elem.GetBoolean()
-            : fallback;
-
-    static string SerializeServerHandshakeJson()
-    {
-        var buffer = new ArrayBufferWriter<byte>(256);
-        using (var w = new Utf8JsonWriter(buffer))
-        {
-            w.WriteStartObject();
-            w.WriteString("serverVersion", "LocalExile-3.29.3d");
-            w.WriteString("bridgeVersion", "1.2.3");
-            w.WriteNumber("protocolVersion", ProtocolVersion);
-            w.WriteNumber("hostRulesetId", HostRulesetId);
-            w.WriteNumber("preferredTransport", 1); // NetTransportKind.HostRuleset
-            w.WriteStartArray("requiredMods");
-            w.WriteEndArray();
-            w.WriteStartArray("serverCapabilities");
-            w.WriteStringValue(ModChannel);
-            w.WriteEndArray();
-            w.WriteNull("expectedContentRowMapDigest");
-            w.WriteEndObject();
-        }
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
-
-    static string SerializeToastNotificationJson(LootToolsToastNotification n)
-    {
-        var buffer = new ArrayBufferWriter<byte>(256);
-        using (var w = new Utf8JsonWriter(buffer))
-        {
-            w.WriteStartObject();
-            w.WriteString("feature", n.Feature);
-            w.WriteString("title", n.Title);
-            w.WriteString("message", n.Message);
-            w.WriteString("severity", n.Severity);
-            w.WriteNumber("affectedCount", n.AffectedCount);
-            w.WriteNumber("goldPicked", n.GoldPicked);
-            w.WriteNumber("inventoryFullSkipped", n.InventoryFullSkipped);
-            w.WriteNumber("mergedPilesRemoved", n.MergedPilesRemoved);
-            w.WriteNumber("mergedPilesCreated", n.MergedPilesCreated);
-            w.WriteEndObject();
-        }
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
-
-    public static byte[] EncodeEnvelope(string channel, string messageType, string payloadJson, long sequence)
-    {
-        byte[] channelBytes = Encoding.UTF8.GetBytes(channel);
-        byte[] typeBytes = Encoding.UTF8.GetBytes(messageType);
-        byte[] payloadBytes = Encoding.UTF8.GetBytes(payloadJson);
-
-        int totalLength = 4 + 2 + 2 + channelBytes.Length + 2 + typeBytes.Length + 4 + payloadBytes.Length + 8;
-        byte[] buffer = new byte[totalLength];
-        Span<byte> span = buffer;
-        int offset = 0;
-
-        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(offset, 4), EnvelopeMagic);
-        offset += 4;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), ProtocolVersion);
-        offset += 2;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), (ushort)channelBytes.Length);
-        offset += 2;
-        channelBytes.CopyTo(span.Slice(offset, channelBytes.Length));
-        offset += channelBytes.Length;
-        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(offset, 2), (ushort)typeBytes.Length);
-        offset += 2;
-        typeBytes.CopyTo(span.Slice(offset, typeBytes.Length));
-        offset += typeBytes.Length;
-        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(offset, 4), (uint)payloadBytes.Length);
-        offset += 4;
-        payloadBytes.CopyTo(span.Slice(offset, payloadBytes.Length));
-        offset += payloadBytes.Length;
-        BinaryPrimitives.WriteInt64BigEndian(span.Slice(offset, 8), sequence);
-
-        return buffer;
-    }
-
-    public static bool TryDecodeEnvelope(ReadOnlySpan<byte> frame, out string channel, out string messageType, out string payloadJson)
-    {
-        channel = string.Empty;
-        messageType = string.Empty;
-        payloadJson = string.Empty;
-
-        if (frame.Length < 22) return false;
-        int offset = 0;
-        if (BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4)) != EnvelopeMagic)
-            return false;
-        offset += 4;
-
-        // protocolVersion (u16 BE)
-        offset += 2;
-
-        ushort channelLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
-        offset += 2;
-        if (offset + channelLen + 2 > frame.Length) return false;
-        channel = Encoding.UTF8.GetString(frame.Slice(offset, channelLen));
-        offset += channelLen;
-
-        ushort typeLen = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(offset, 2));
-        offset += 2;
-        if (offset + typeLen + 4 > frame.Length) return false;
-        messageType = Encoding.UTF8.GetString(frame.Slice(offset, typeLen));
-        offset += typeLen;
-
-        uint payloadLen = BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(offset, 4));
-        offset += 4;
-        // Compared as long: offset + payloadLen + 8 overflows an int for a huge length.
-        if (offset + (long)payloadLen + 8 > frame.Length) return false;
-        payloadJson = Encoding.UTF8.GetString(frame.Slice(offset, (int)payloadLen));
+        if (frame.Channel != ModChannel) return false;
+        if (!IsPluginReady(player) || frame.Json.Length > ushort.MaxValue) return true;
+        if (ParseRequest(frame.Type, frame.Json.Span) is { } request) await dispatch(player, request);
         return true;
+    }
+
+    static bool TryHandshake(Frame frame, out bool installed)
+    {
+        installed = false;
+        if (frame.Channel != SystemChannel || frame.Type != "ClientHandshake") return false;
+        try
+        {
+            using var json = JsonDocument.Parse(frame.Json);
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("protocolVersion", out var version)
+                || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int protocol) || protocol != ProtocolVersion
+                || !root.TryGetProperty("installedMods", out var mods) || mods.ValueKind != JsonValueKind.Array)
+                return false;
+            installed = mods.EnumerateArray().Any(m => m.ValueKind == JsonValueKind.Object
+                && m.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                && string.Equals(id.GetString(), LootToolsProtocol.ModId, StringComparison.OrdinalIgnoreCase));
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    internal static object? ParseRequest(string type, ReadOnlySpan<byte> json)
+    {
+        static bool Valid(uint[]? ids) => ids is { Length: > 0 and <= LootToolsProtocol.MaxCandidateIds }
+            && !ids.Contains(0u);
+
+        try
+        {
+            var codec = LootJson.Default;
+            switch (type)
+            {
+                case nameof(LootToolsStateRequest): return JsonSerializer.Deserialize(json, codec.LootToolsStateRequest);
+                case nameof(LootToolsPreferences): return JsonSerializer.Deserialize(json, codec.LootToolsPreferences);
+                case nameof(LootMagnetRequest):
+                    var magnet = JsonSerializer.Deserialize(json, codec.LootMagnetRequest);
+                    return Valid(magnet?.EntityIds) ? magnet : null;
+                case nameof(AoePickupRequest):
+                    var pickup = JsonSerializer.Deserialize(json, codec.AoePickupRequest);
+                    return Valid(pickup?.EntityIds) ? pickup : null;
+                case nameof(LootMergeRequest):
+                    var merge = JsonSerializer.Deserialize(json, codec.LootMergeRequest);
+                    if (merge is null || merge.PassId < 0) return null;
+                    if (merge.AllNearby) return merge is { PassId: 0, EntityIds.Length: 0 } ? merge : null;
+                    if (merge is { PassId: > 0, EntityIds.Length: 0 }) return merge;
+                    return Valid(merge.EntityIds) ? merge : null;
+                default: return null;
+            }
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public Task Send<T>(Player player, T payload, JsonTypeInfo<T> codec) =>
+        Write(Client.For(player), ModChannel, typeof(T).Name, JsonSerializer.SerializeToUtf8Bytes(payload, codec));
+
+    Task Write(IClientChannel client, string channel, string type, byte[] json)
+    {
+        if (!client.Connected || client.Player.LeavingArea) return Task.CompletedTask;
+        // Outgoing messages are small snapshots, pass requests and toasts, all bounded to one frame.
+        byte[] frame = new byte[22 + channel.Length + type.Length + json.Length];
+        var span = frame.AsSpan();
+        BinaryPrimitives.WriteUInt32BigEndian(span, EnvelopeMagic);
+        BinaryPrimitives.WriteUInt16BigEndian(span[4..], ProtocolVersion);
+        BinaryPrimitives.WriteUInt16BigEndian(span[6..], (ushort)channel.Length);
+        int offset = 8 + Encoding.ASCII.GetBytes(channel, span[8..]);
+        BinaryPrimitives.WriteUInt16BigEndian(span[offset..], (ushort)type.Length);
+        offset += 2;
+        offset += Encoding.ASCII.GetBytes(type, span[offset..]);
+        BinaryPrimitives.WriteInt32BigEndian(span[offset..], json.Length);
+        json.CopyTo(span[(offset + 4)..]);
+        BinaryPrimitives.WriteInt64BigEndian(span[^8..], Interlocked.Increment(ref _sequence));
+        return client.SendRuleset(HostRulesetId, frame, $"0x02c9 {channel}/{type}");
+    }
+
+    internal readonly record struct Frame(string Channel, string Type, ReadOnlyMemory<byte> Json, long Sequence);
+
+    internal static bool Decode(ReadOnlyMemory<byte> bytes, out Frame frame)
+    {
+        frame = default;
+        var data = bytes.Span;
+        if (data.Length < 22 || BinaryPrimitives.ReadUInt32BigEndian(data) != EnvelopeMagic
+            || BinaryPrimitives.ReadUInt16BigEndian(data[4..]) != ProtocolVersion) return false;
+        int channel = BinaryPrimitives.ReadUInt16BigEndian(data[6..]);
+        if (channel == 0 || channel > data.Length - 22) return false;
+        int type = BinaryPrimitives.ReadUInt16BigEndian(data[(8 + channel)..]);
+        if (type == 0 || type > data.Length - 22 - channel) return false;
+        int offset = 10 + channel + type;
+        int length = BinaryPrimitives.ReadInt32BigEndian(data[offset..]);
+        if (length != data.Length - offset - 12) return false;
+        frame = new(Encoding.UTF8.GetString(data.Slice(8, channel)), Encoding.UTF8.GetString(data.Slice(10 + channel, type)),
+            bytes.Slice(offset + 4, length), BinaryPrimitives.ReadInt64BigEndian(data[^8..]));
+        return true;
+    }
+
+    // Other channels share 0xA0. Retain only a small number of short-lived transfers per connection.
+    sealed class Transfer(int count, int total)
+    {
+        public readonly byte[]?[] Parts = new byte[count][];
+        public readonly long Started = Environment.TickCount64;
+        public readonly int Total = total;
+        public int Received;
+        public int Size;
+    }
+
+    static byte[]? Reassemble(Session session, ReadOnlySpan<byte> chunk)
+    {
+        if (chunk.Length <= 22 || BinaryPrimitives.ReadUInt16BigEndian(chunk[4..]) != 1) return null;
+        uint id = BinaryPrimitives.ReadUInt32BigEndian(chunk[6..]);
+        int index = BinaryPrimitives.ReadUInt16BigEndian(chunk[10..]);
+        int count = BinaryPrimitives.ReadUInt16BigEndian(chunk[12..]);
+        int total = BinaryPrimitives.ReadInt32BigEndian(chunk[14..]);
+        int length = BinaryPrimitives.ReadInt32BigEndian(chunk[18..]);
+        if (id == 0 || index >= count || count > 128 || total is < 22 or > 1048576
+            || length != chunk.Length - 22 || length > total) return null;
+        var transfers = session.Transfers;
+        lock (transfers)
+        {
+            foreach (var pair in transfers)
+                if (Environment.TickCount64 - pair.Value.Started > 15000) transfers.Remove(pair.Key);
+            if (!transfers.TryGetValue(id, out var transfer))
+            {
+                if (transfers.Count >= 4) return null;
+                transfers[id] = transfer = new(count, total);
+            }
+            if (transfer.Total != total || transfer.Parts.Length != count)
+            {
+                transfers.Remove(id);
+                return null;
+            }
+            if (transfer.Parts[index] is not null) return null;
+            if (transfer.Size + length > total)
+            {
+                transfers.Remove(id);
+                return null;
+            }
+            transfer.Parts[index] = chunk[22..].ToArray();
+            transfer.Size += length;
+            if (++transfer.Received < count) return null;
+            transfers.Remove(id);
+            return transfer.Size == total ? [.. transfer.Parts.SelectMany(part => part!)] : null;
+        }
     }
 }
