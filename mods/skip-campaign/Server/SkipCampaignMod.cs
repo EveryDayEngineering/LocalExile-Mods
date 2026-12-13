@@ -198,7 +198,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
                     }
                     else
                     {
-                        _bridge.QueueNotice(player.Character.Id, player.Character.Name, notice, deferChatSummary: false);
+                        _bridge.QueueNotice(player.Character.Id, player.Character.Name, notice, deferChatSummary: false, requireDestinationMatch: false);
                     }
 
                     await Client.For(player).SendChat(FormatChatSummary(notice)).ConfigureAwait(false);
@@ -339,6 +339,42 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         public bool HasQuestFlag(string flag, bool earnedOnly = false) =>
             world.HasQuestFlag(flag, earnedOnly);
 
+        public bool CanApplyProgression(out string? refusalReason)
+        {
+            if (player.Closed)
+            {
+                refusalReason = "connection is closed";
+                return false;
+            }
+
+            if (Game.HardcoreProgressBlocked(player))
+            {
+                refusalReason = "character has a recorded Hardcore death";
+                return false;
+            }
+
+            if (player.PlayerLife == 0)
+            {
+                refusalReason = "character must be alive";
+                return false;
+            }
+
+            if (player.LeavingArea || player.PendingTransfer is not null)
+            {
+                refusalReason = "area change is already in progress";
+                return false;
+            }
+
+            if (!Saves.IsOpen || string.IsNullOrWhiteSpace(CharacterName))
+            {
+                refusalReason = "character save database is unavailable";
+                return false;
+            }
+
+            refusalReason = null;
+            return true;
+        }
+
         public bool CanTravelTo(string areaId, out string? refusalReason)
         {
             if (player.Closed)
@@ -442,16 +478,21 @@ public sealed class SkipCampaignMod : IMod, IDisposable
         public Task<int> AwardAscendancyAsync(IEnumerable<string> awardKeys, CancellationToken cancellationToken = default) =>
             world.AwardAscendancyAsync(awardKeys);
 
-        public async Task<(long GoldGranted, uint TotalGold)> GrantGoldIdempotentlyAsync(
+        public async Task<(long GoldGranted, uint TotalGold, bool ReceiptConfirmed)> GrantGoldIdempotentlyAsync(
             long delta,
             Guid characterId,
             string receiptKey,
             string? reason = null,
             CancellationToken cancellationToken = default)
         {
-            if (delta <= 0 || Game.HardcoreProgressBlocked(player) || !Saves.IsOpen || string.IsNullOrWhiteSpace(CharacterName))
+            if (delta <= 0)
             {
-                return (0L, world.Gold);
+                return (0L, world.Gold, true);
+            }
+
+            if (Game.HardcoreProgressBlocked(player) || !Saves.IsOpen || string.IsNullOrWhiteSpace(CharacterName))
+            {
+                return (0L, world.Gold, false);
             }
 
             var (granted, total) = Saves.Atomically(() =>
@@ -480,7 +521,7 @@ public sealed class SkipCampaignMod : IMod, IDisposable
                 await Program.Send(player, InstanceEntities.Gold(total), $"0x02aa gold: {total} ({reason ?? "skip-campaign"})").ConfigureAwait(false);
             }
 
-            return (granted, total);
+            return (granted, total, true);
         }
 
         public async Task<bool> TravelToAsync(string areaId, string reason, CancellationToken cancellationToken = default)

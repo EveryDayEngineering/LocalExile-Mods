@@ -47,10 +47,16 @@ internal sealed class NativeBridgeProtocol
         internal ChunkReassembler Reassembler { get; } = new(DefaultMaxReassembledBytes);
     }
 
-    private sealed class PendingArrivalEntry(SkipCampaignAppliedNotice notice, bool sendChatSummary, DateTimeOffset queuedUtc)
+    private sealed class PendingArrivalEntry(
+        SkipCampaignAppliedNotice notice,
+        bool sendChatSummary,
+        bool requireDestinationMatch,
+        DateTimeOffset queuedUtc)
     {
         public SkipCampaignAppliedNotice Notice { get; } = notice;
         public bool SendChatSummary { get; set; } = sendChatSummary;
+        public bool SendToast { get; set; } = true;
+        public bool RequireDestinationMatch { get; } = requireDestinationMatch;
         public DateTimeOffset QueuedUtc { get; } = queuedUtc;
     }
 
@@ -177,7 +183,12 @@ internal sealed class NativeBridgeProtocol
     public bool IsPluginReady(Player player) =>
         TryGetOrHydrateStatus(player) is { HasSkipCampaignPlugin: true };
 
-    public void QueueNotice(Guid? characterId, string? characterName, SkipCampaignAppliedNotice notice, bool deferChatSummary = false)
+    public void QueueNotice(
+        Guid? characterId,
+        string? characterName,
+        SkipCampaignAppliedNotice notice,
+        bool deferChatSummary = false,
+        bool requireDestinationMatch = true)
     {
         string? key = BuildCharacterKey(characterId, characterName);
         if (key is null)
@@ -186,12 +197,25 @@ internal sealed class NativeBridgeProtocol
         }
 
         PruneExpiredNoticesIfNeeded();
-        _pendingNotices[key] = new PendingArrivalEntry(notice, deferChatSummary, DateTimeOffset.UtcNow);
+        _pendingNotices[key] = new PendingArrivalEntry(notice, deferChatSummary, requireDestinationMatch, DateTimeOffset.UtcNow);
+    }
+
+    private bool IsReadyForDelivery(Player player, PendingArrivalEntry entry)
+    {
+        if (player.Closed || player.LeavingArea || !player.Connection.PlayerSent)
+            return false;
+        if (DateTimeOffset.UtcNow - entry.QueuedUtc > PendingNoticeTtl)
+            return false;
+        if (entry.RequireDestinationMatch
+            && !string.IsNullOrWhiteSpace(entry.Notice.StartingAreaId)
+            && !string.Equals(player.Layout.Id, entry.Notice.StartingAreaId, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return true;
     }
 
     /// <summary>
-    /// Returns and clears the deferred chat summary notice for <paramref name="player"/> (if queued during travel),
-    /// while leaving the binary toast notice queued until <see cref="TryDeliverQueuedNoticeAsync"/> delivers it.
+    /// Returns and clears the deferred chat summary notice for <paramref name="player"/> only after completed
+    /// arrival at the target destination, while retaining the binary toast notice independently.
     /// </summary>
     public SkipCampaignAppliedNotice? TakeDeferredChatSummary(Player player)
     {
@@ -201,30 +225,63 @@ internal sealed class NativeBridgeProtocol
             return null;
         }
 
-        if (!entry.SendChatSummary)
+        if (DateTimeOffset.UtcNow - entry.QueuedUtc > PendingNoticeTtl)
+        {
+            _pendingNotices.TryRemove(new KeyValuePair<string, PendingArrivalEntry>(key, entry));
+            return null;
+        }
+
+        if (!entry.SendChatSummary || !IsReadyForDelivery(player, entry))
         {
             return null;
         }
 
-        entry.SendChatSummary = false;
-        return entry.Notice;
+        lock (entry)
+        {
+            if (!entry.SendChatSummary)
+                return null;
+            entry.SendChatSummary = false;
+            if (!entry.SendToast)
+                _pendingNotices.TryRemove(new KeyValuePair<string, PendingArrivalEntry>(key, entry));
+            return entry.Notice;
+        }
     }
 
     /// <summary>
-    /// Delivers any queued arrival notice for <paramref name="player"/> if the player is currently connected,
-    /// not leaving the area, and has the <c>skip-campaign</c> client plugin ready.
+    /// Delivers any queued arrival toast for <paramref name="player"/> only after completed arrival at the
+    /// target destination and verified plugin readiness, without discarding an undelivered chat summary.
     /// </summary>
     public async Task<bool> TryDeliverQueuedNoticeAsync(Player player)
     {
-        if (player.Closed || player.LeavingArea || !IsPluginReady(player))
+        if (!IsPluginReady(player))
         {
             return false;
         }
 
         string? key = BuildCharacterKey(player.Character.Id, player.Character.Name);
-        if (key is null || !_pendingNotices.TryRemove(key, out PendingArrivalEntry? queued))
+        if (key is null || !_pendingNotices.TryGetValue(key, out PendingArrivalEntry? queued))
         {
             return false;
+        }
+
+        if (DateTimeOffset.UtcNow - queued.QueuedUtc > PendingNoticeTtl)
+        {
+            _pendingNotices.TryRemove(new KeyValuePair<string, PendingArrivalEntry>(key, queued));
+            return false;
+        }
+
+        if (!IsReadyForDelivery(player, queued))
+        {
+            return false;
+        }
+
+        lock (queued)
+        {
+            if (!queued.SendToast)
+                return false;
+            queued.SendToast = false;
+            if (!queued.SendChatSummary)
+                _pendingNotices.TryRemove(new KeyValuePair<string, PendingArrivalEntry>(key, queued));
         }
 
         await SendAppliedNoticeAsync(player, queued.Notice).ConfigureAwait(false);

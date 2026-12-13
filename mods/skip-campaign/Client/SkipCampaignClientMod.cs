@@ -234,6 +234,7 @@ public sealed class SkipCampaignClientMod : IClientMod
         }
 
         RefreshConfiguredTargetFromSettings();
+        _serverConfig = null;
         SyncMirrorControlState();
     });
 
@@ -495,6 +496,7 @@ public sealed class SkipCampaignClientMod : IClientMod
             return;
         }
 
+        _serverConfig = null;
         UnbindMirrorControl();
         DisposeLeagueCardTooltips();
         DismissActiveToast();

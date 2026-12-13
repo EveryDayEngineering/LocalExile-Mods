@@ -76,6 +76,7 @@ public interface ISkipCampaignPlayerWorld
     int AscendancyPointsEarned { get; }
 
     bool HasQuestFlag(string flag, bool earnedOnly = false);
+    bool CanApplyProgression(out string? refusalReason);
     bool CanTravelTo(string areaId, out string? refusalReason);
     Task<bool> SetLevelAsync(int level, string? reason = null, CancellationToken cancellationToken = default);
     Task<int> GrantCampaignFlagsAsync(IEnumerable<string> flags, bool reconcileImportedPoints, CancellationToken cancellationToken = default);
@@ -83,7 +84,7 @@ public interface ISkipCampaignPlayerWorld
     Task<int> GrantWaypointsAsync(IEnumerable<string> areaIds, string? reason = null, CancellationToken cancellationToken = default);
     Task<ushort> SetRefundPointsAsync(ushort points, CancellationToken cancellationToken = default);
     Task<int> AwardAscendancyAsync(IEnumerable<string> awardKeys, CancellationToken cancellationToken = default);
-    Task<(long GoldGranted, uint TotalGold)> GrantGoldIdempotentlyAsync(
+    Task<(long GoldGranted, uint TotalGold, bool ReceiptConfirmed)> GrantGoldIdempotentlyAsync(
         long delta,
         Guid characterId,
         string receiptKey,
@@ -330,8 +331,19 @@ public sealed class SkipCampaignHandler
             ? Math.Clamp(existingPending.StartingLevel, 1, 100)
             : Math.Clamp(Settings.StartingLevel, 1, 100);
 
-        // Pre-flight travel eligibility BEFORE mutating progression/gold so a dead/leaving/restricted
-        // character does not consume the one-time skip or mutate state while unable to travel.
+        // Unconditionally validate player eligibility (alive, connected, not Hardcore-blocked, saves open)
+        // even when already standing in the destination area.
+        if (!world.CanApplyProgression(out string? applyRefusal))
+        {
+            string detail = string.IsNullOrWhiteSpace(applyRefusal) ? "character is not eligible right now" : applyRefusal;
+            return new SkipCampaignFirstEnterResult(
+                Applied: false,
+                AlreadyFinalized: false,
+                DenialReason: $"Cannot apply campaign skip right now: {detail}.");
+        }
+
+        // Pre-flight travel eligibility BEFORE mutating progression/gold so a restricted character
+        // does not consume the one-time skip or mutate state while unable to travel.
         bool needsTravel = !string.Equals(world.CurrentAreaId, startingArea, StringComparison.OrdinalIgnoreCase);
         if (needsTravel && !world.CanTravelTo(startingArea, out string? refusal))
         {
@@ -357,6 +369,14 @@ public sealed class SkipCampaignHandler
                 RefundPoints = (ushort)Math.Clamp(Settings.RefundPoints, (ushort)0, (ushort)255),
             },
             CreatedUtc: DateTimeOffset.UtcNow);
+
+        // Persist the approved direct-apply snapshot BEFORE mutating progression/gold so any interruption
+        // retains deterministic recovery with the same approved settings snapshot.
+        if (existingPending is null)
+        {
+            string encoded = EncodePendingRecord(grant);
+            world.ChangeCharacterData(SkipCampaignProtocol.PendingCharacterDataKey, _ => encoded);
+        }
 
         return await ApplyGrantAsync(world, grant, raiseLevelAndTravel: true, cancellationToken).ConfigureAwait(false);
     }
@@ -676,12 +696,24 @@ public sealed class SkipCampaignHandler
                 !string.Equals(world.CurrentAreaId, pending.StartingAreaId, StringComparison.OrdinalIgnoreCase);
 
             // Stage 1: Progression (independently idempotent on retry)
+            if (!world.CanApplyProgression(out string? eligibilityError))
+            {
+                return new SkipCampaignFirstEnterResult(
+                    Applied: false,
+                    AlreadyFinalized: false,
+                    DenialReason: $"Campaign skip paused ({eligibilityError ?? "character unavailable"}); pending recovery retained.");
+            }
+
             if (raiseLevelAndTravel && world.Level < pending.StartingLevel)
             {
                 bool leveled = await world.SetLevelAsync(pending.StartingLevel, "skip-campaign", cancellationToken).ConfigureAwait(false);
-                if (!leveled)
+                if (!leveled || world.Level < pending.StartingLevel)
                 {
-                    _log?.Invoke($"[skip-campaign] Warning: SetLevelAsync({pending.StartingLevel}) returned false for '{world.CharacterName}' (actual level={world.Level}).");
+                    _log?.Invoke($"[skip-campaign] SetLevelAsync({pending.StartingLevel}) failed for '{world.CharacterName}' (actual level={world.Level}); retaining pending recovery.");
+                    return new SkipCampaignFirstEnterResult(
+                        Applied: false,
+                        AlreadyFinalized: false,
+                        DenialReason: $"Could not set character level to {pending.StartingLevel}; pending skip retained for retry.");
                 }
             }
 
@@ -724,12 +756,21 @@ public sealed class SkipCampaignHandler
             uint totalGold = world.Gold;
             if (cfg.StartingGold > 0)
             {
-                (goldGranted, totalGold) = await world.GrantGoldIdempotentlyAsync(
+                bool receiptConfirmed;
+                (goldGranted, totalGold, receiptConfirmed) = await world.GrantGoldIdempotentlyAsync(
                     cfg.StartingGold,
                     world.CharacterId,
                     SkipCampaignProtocol.GoldReceiptCharacterDataKey,
                     "skip-campaign",
                     cancellationToken).ConfigureAwait(false);
+                if (!receiptConfirmed)
+                {
+                    _log?.Invoke($"[skip-campaign] Gold credit receipt could not be confirmed for '{world.CharacterName}'; retaining pending recovery.");
+                    return new SkipCampaignFirstEnterResult(
+                        Applied: false,
+                        AlreadyFinalized: false,
+                        DenialReason: "Could not commit starting gold receipt; pending skip retained for retry.");
+                }
             }
 
             // Stage 3: Finalize durable markers (record pending travel before finalizing so interrupted travel can retry safely)
