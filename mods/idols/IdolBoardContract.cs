@@ -16,6 +16,7 @@ public static class IdolBoardProtocol
 
     public const string SyncRequestType = nameof(SyncIdolBoardRequest);
     public const string PlaceRequestType = nameof(PlaceIdolRequest);
+    public const string RepositionRequestType = nameof(RepositionIdolRequest);
     public const string RemoveRequestType = nameof(RemoveIdolRequest);
     public const string MigrateLegacyRequestType = nameof(MigrateLegacyIdolsRequest);
     public const string StateSyncMessageType = nameof(IdolBoardStateSync);
@@ -58,7 +59,7 @@ public static class IdolBoardGeometry
             return false;
         }
 
-        if (col < 0 || row < 0 || col + width > Columns || row + height > Rows)
+        if (col < 0 || row < 0 || col > Columns - width || row > Rows - height)
         {
             reason = $"Cell ({col}, {row}) with size {width}x{height} is outside the 6x6 Idol Board.";
             return false;
@@ -133,7 +134,7 @@ public static class IdolBoardGeometry
 }
 
 /// <summary>Snapshot of a real PoE Idol item placed in <c>MapRelics1</c> (row 89).</summary>
-public sealed record PlacedIdolItem(
+public record PlacedIdolItem(
     uint ItemId,
     int Col,
     int Row,
@@ -159,7 +160,9 @@ public sealed record InventoryIdolItem(
     int Rarity,
     bool Identified,
     string IconPath,
-    string[] ModLines);
+    string[] ModLines,
+    string? PlacementRefusal = null)
+    : PlacedIdolItem(ItemId, Col, Row, Width, Height, Name, BaseName, Rarity, Identified, IconPath, ModLines);
 
 /// <summary>Client → Server request for a fresh snapshot of the 32-cell board and inventory Idols.</summary>
 public sealed record SyncIdolBoardRequest();
@@ -168,7 +171,10 @@ public sealed record SyncIdolBoardRequest();
 public sealed record PlaceIdolRequest(uint SourceInventoryId, uint ItemId, int Col, int Row);
 
 /// <summary>Client → Server request to move a real Idol from the 32-cell board back to inventory.</summary>
-public sealed record RemoveIdolRequest(uint ItemId);
+public sealed record RemoveIdolRequest(uint ItemId, int? TargetCol = null, int? TargetRow = null, uint? TargetInventoryId = null);
+
+/// <summary>Move a placed Idol without passing it through the cursor or bag.</summary>
+public sealed record RepositionIdolRequest(uint ItemId, int Col, int Row);
 
 /// <summary>Client → Server request to migrate Idols from the vanilla 4×5 side panel (row 62) to the 32-cell board (row 89).</summary>
 public sealed record MigrateLegacyIdolsRequest();
@@ -183,7 +189,9 @@ public sealed record IdolBoardStateSync(
     string[] ActiveModSummary,
     string StatusMessage,
     bool Succeeded = true,
-    bool OpenPanel = false);
+    bool OpenPanel = false,
+    uint MainInventoryId = 1,
+    bool Available = true);
 
 /// <summary>Server → Client toast notification for board actions and errors.</summary>
 public sealed record IdolBoardToast(

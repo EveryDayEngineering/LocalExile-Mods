@@ -29,7 +29,7 @@ internal static class IdolBoardService
         var activeStats = activeIdols.Count > 0
             ? ItemModStats.Sum(activeIdols, catalog.Mods)
             : new Dictionary<uint, int>();
-        string[] activeSummary = IdolRules.FormatStatLines(activeStats, maxLines: 32);
+        string[] activeSummary = IdolRules.FormatStatLines(activeStats);
 
         return new IdolBoardStateSync(
             Placed: placed,
@@ -40,174 +40,121 @@ internal static class IdolBoardService
             ActiveModSummary: activeSummary,
             StatusMessage: statusMessage,
             Succeeded: succeeded,
-            OpenPanel: openPanel);
+            OpenPanel: openPanel,
+            MainInventoryId: PlayerInventories.InventoryId(PlayerInventories.MainInventory));
     }
 
-    public static async Task<(IdolBoardStateSync Sync, IdolBoardToast? Toast)> PlaceIdolAsync(
-        Player player,
-        PlaceIdolRequest request)
+    public static string? MutationRefusal(Player player) =>
+        player.Closed || player.LeavingArea ? "Wait until you finish changing areas."
+        : player.Trade is not null || player.Sale is not null ? "Finish trading or selling before moving Idols."
+        : null;
+
+    static (IdolBoardStateSync, IdolBoardToast) Reject(Player player, string reason) =>
+        (BuildSync(player, reason, succeeded: false), new IdolBoardToast("Idol Board", reason, "Warning"));
+
+    public static Task<(IdolBoardStateSync Sync, IdolBoardToast? Toast)> PlaceIdolAsync(Player player, PlaceIdolRequest request) =>
+        MoveAsync(player, request.ItemId, PlayerInventories.Row(request.SourceInventoryId), IdolRules.BoardRow,
+            request.Col, request.Row, reposition: false);
+
+    public static Task<(IdolBoardStateSync Sync, IdolBoardToast? Toast)> RepositionIdolAsync(Player player, RepositionIdolRequest request) =>
+        MoveAsync(player, request.ItemId, IdolRules.BoardRow, IdolRules.BoardRow, request.Col, request.Row, reposition: true);
+
+    public static Task<(IdolBoardStateSync Sync, IdolBoardToast? Toast)> RemoveIdolAsync(Player player, RemoveIdolRequest request) =>
+        MoveAsync(player, request.ItemId, IdolRules.BoardRow,
+            request.TargetInventoryId is uint id ? PlayerInventories.Row(id) : PlayerInventories.MainInventory,
+            request.TargetCol, request.TargetRow, reposition: false);
+
+    static async Task<(IdolBoardStateSync Sync, IdolBoardToast? Toast)> MoveAsync(
+        Player player, uint itemId, byte? source, byte? destination, int? col, int? row, bool reposition)
     {
-        var items = ItemsOf(player);
-        var catalog = ItemsFor(player);
+        if (source is not byte from || destination is not byte to
+            || from is not (PlayerInventories.MainInventory or PlayerInventories.ExpandedInventory or IdolRules.Row or IdolRules.BoardRow)
+            || to is not (PlayerInventories.MainInventory or PlayerInventories.ExpandedInventory or IdolRules.BoardRow)
+            || (from == to) != reposition
+            || ((from == PlayerInventories.ExpandedInventory || to == PlayerInventories.ExpandedInventory) && player.ExpandedInventoryMode != 1))
+            return Reject(player, "Invalid Idol inventory.");
 
-        if (PlayerInventories.Row(request.SourceInventoryId) is not byte srcRow
-            || srcRow is not (PlayerInventories.MainInventory or PlayerInventories.ExpandedInventory or IdolRules.Row))
-        {
-            string msg = "Idols can only be placed from your inventory or the Atlas side panel.";
-            return (BuildSync(player, msg, succeeded: false), new IdolBoardToast("Idol Board", msg, "Warning"));
-        }
-
-        InventoryItem? moved = null;
-        string? error = null;
-        string? displayName = null;
-        bool unidentified = false;
-
-        Saves.Atomically(() =>
-        {
-            if (items.RowOf(request.ItemId) != srcRow)
-            {
-                error = "That Idol is no longer available in your inventory.";
-                return;
-            }
-
-            InventoryItem? found = items.Items(srcRow).FirstOrDefault(i => i.Id == request.ItemId);
-            if (found is null)
-            {
-                error = "That Idol was not found in the source inventory.";
-                return;
-            }
-
-            if (catalog.ByHash(found.Item.TypeHash) is not { } baseType || !IdolRules.IsIdol(baseType))
-            {
-                error = "Only Idols can be placed on the Idol Board.";
-                return;
-            }
-
-            PlacedIdolItem[] currentBoard = SnapshotBoard(items, catalog);
-            if (!IdolBoardGeometry.CanPlace(request.Col, request.Row, baseType.Width, baseType.Height, currentBoard, out string geomReason))
-            {
-                error = geomReason;
-                return;
-            }
-
-            InventoryItem? replaced = srcRow == IdolRules.Row ? found : null;
-            if (IdolRules.LimitRefusal(items, found.Item, replaced) is { } limitReason)
-            {
-                error = limitReason;
-                return;
-            }
-
-            InventoryItem? removed = items.Remove(srcRow, found.Id);
-            if (removed is null)
-            {
-                error = "Could not take that Idol from the source inventory.";
-                return;
-            }
-
-            moved = items.Put(IdolRules.BoardRow, removed with { X = (byte)request.Col, Y = (byte)request.Row });
-            displayName = IdolRules.DisplayNameOf(moved.Item, baseType, catalog.Mods);
-            unidentified = !moved.Item.Identified;
-        });
-
-        if (error is not null || moved is null)
-        {
-            string reason = error ?? "Failed to place Idol.";
-            return (BuildSync(player, reason, succeeded: false), new IdolBoardToast("Idol Board", reason, "Warning"));
-        }
-
-        await Program.Send(
-            player,
-            InstanceItems.InventoryChange(
-                PlayerInventories.InventoryId(srcRow),
-                items.NextRevision(srcRow),
-                [moved.Id],
-                []),
-            $"0x00bf idols: move item {moved.Id} from row {srcRow} to board ({request.Col},{request.Row})").ConfigureAwait(false);
-
-        string name = displayName ?? "Idol";
-        string status = unidentified
-            ? $"Placed {name} at ({request.Col}, {request.Row}). Identify it so its modifiers apply to maps."
-            : $"Placed {name} at ({request.Col}, {request.Row}).";
-        IdolBoardToast? toast = unidentified
-            ? new IdolBoardToast("Unidentified Idol", $"{name} will not affect maps until identified.", "Warning")
-            : null;
-
-        return (BuildSync(player, status, succeeded: true), toast);
-    }
-
-    public static async Task<(IdolBoardStateSync Sync, IdolBoardToast? Toast)> RemoveIdolAsync(
-        Player player,
-        RemoveIdolRequest request)
-    {
         var items = ItemsOf(player);
         var catalog = ItemsFor(player);
         PlayerInventories.Shape? ShapeOf(Item item) => IdolRules.ShapeOf(item, catalog);
+        InventoryItem? moved = null;
+        string name = "Idol";
 
-        byte destRow = PlayerInventories.MainInventory;
-        InventoryItem? returned = null;
-        string? error = null;
-        string? displayName = null;
-
-        Saves.Atomically(() =>
+        // A normal return commits. Complete every check before removing the single source item.
+        string? error = Saves.Atomically<string?>(() =>
         {
-            InventoryItem? found = items.Items(IdolRules.BoardRow).FirstOrDefault(i => i.Id == request.ItemId);
-            if (found is null)
-            {
-                error = "That Idol is no longer on the Idol Board.";
-                return;
-            }
+            if (MutationRefusal(player) is { } busy) return busy;
+            if (items.RowOf(itemId) != from || items.Items(from).FirstOrDefault(i => i.Id == itemId) is not { } found)
+                return "That Idol is no longer in its original inventory.";
+            if (catalog.ByHash(found.Item.TypeHash) is not { } type || !IdolRules.IsIdol(type))
+                return "Only Idols can be moved here.";
 
-            if (catalog.ByHash(found.Item.TypeHash) is not { } baseType)
+            int x, y;
+            if (to == IdolRules.BoardRow)
             {
-                error = "Unknown Idol base type.";
-                return;
+                if (col is not int c || row is not int r) return "Choose a board cell.";
+                if (!IdolBoardGeometry.CanPlace(c, r, type.Width, type.Height, SnapshotBoard(items, catalog),
+                        out string reason, reposition ? itemId : null)) return reason;
+                if (IdolRules.LimitRefusal(items, found.Item, IdolRules.IsIdolRow(from) ? found : null) is { } limit)
+                    return limit;
+                (x, y) = (c, r);
             }
-
-            (byte X, byte Y)? free = items.FreeCell(PlayerInventories.MainInventory, baseType.Width, baseType.Height, ShapeOf);
-            destRow = PlayerInventories.MainInventory;
-            if (free is null && player.ExpandedInventoryMode == 1)
+            else if (col is null && row is null)
             {
-                free = items.FreeCell(PlayerInventories.ExpandedInventory, baseType.Width, baseType.Height, ShapeOf);
-                if (free is not null)
+                var free = items.FreeCell(to, type.Width, type.Height, ShapeOf);
+                if (free is null && to == PlayerInventories.MainInventory && player.ExpandedInventoryMode == 1)
                 {
-                    destRow = PlayerInventories.ExpandedInventory;
+                    to = PlayerInventories.ExpandedInventory;
+                    free = items.FreeCell(to, type.Width, type.Height, ShapeOf);
                 }
+                if (free is not { } cell) return $"No room in Inventory for {type.Name}.";
+                (x, y) = cell;
             }
-
-            if (free is not { } cell)
+            else
             {
-                error = $"Not enough space in your inventory for {baseType.Name} ({baseType.Width}x{baseType.Height}).";
-                return;
+                var bag = InstanceInventories.PlayerDefaults[to];
+                if (col is not int c || row is not int r || c < 0 || r < 0 || c > bag.Width - type.Width || r > bag.Height - type.Height)
+                    return "The whole Idol must fit inside Inventory.";
+                foreach (var other in items.Items(to))
+                    if (ShapeOf(other.Item) is not { } shape || (c < other.X + shape.Width && c + type.Width > other.X
+                        && r < other.Y + shape.Height && r + type.Height > other.Y))
+                        return "That space in Inventory is occupied.";
+                (x, y) = (c, r);
             }
 
-            InventoryItem? removed = items.Remove(IdolRules.BoardRow, found.Id);
-            if (removed is null)
-            {
-                error = "Could not remove that Idol from the Idol Board.";
-                return;
-            }
-
-            returned = items.Put(destRow, removed with { X = cell.X, Y = cell.Y });
-            displayName = IdolRules.DisplayNameOf(returned.Item, baseType, catalog.Mods);
+            name = IdolRules.DisplayNameOf(found.Item, type, catalog.Mods);
+            if (items.Remove(from, itemId) is not { } taken) return "That Idol is no longer available.";
+            moved = items.Put(to, taken with { X = checked((byte)x), Y = checked((byte)y) });
+            return null;
         });
 
-        if (error is not null || returned is null)
+        if (error is not null || moved is null) return Reject(player, error ?? "Could not move that Idol.");
+        await PublishMove(player, from, to, [moved]).ConfigureAwait(false);
+        string status = to != IdolRules.BoardRow ? $"Returned {name} to Inventory."
+            : !moved.Item.Identified ? "Identify this Idol to activate its map modifiers."
+            : reposition ? $"Moved {name}." : $"Placed {name}.";
+        return (BuildSync(player, status), null);
+    }
+
+    // Remove before adding so the client never sees the same ID in two inventories.
+    // A reposition replaces the item in a single row-89 revision, even with a full bag.
+    static async Task PublishMove(Player player, byte from, byte to, IReadOnlyList<InventoryItem> moved)
+    {
+        var items = ItemsOf(player);
+        Task Change(byte row, uint[] removed, IReadOnlyList<InventoryItem> added) =>
+            Program.Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(row),
+                items.NextRevision(row), removed, added), $"0x00bf idols: row {row}, -{removed.Length} +{added.Count}");
+
+        uint[] ids = [.. moved.Select(i => i.Id)];
+        if (from == to)
+            await Change(to, ids, moved).ConfigureAwait(false);
+        else
         {
-            string reason = error ?? "Failed to remove Idol.";
-            return (BuildSync(player, reason, succeeded: false), new IdolBoardToast("Inventory Full", reason, "Warning"));
+            await Change(from, ids, []).ConfigureAwait(false);
+            await Change(to, [], moved).ConfigureAwait(false);
         }
-
-        await Program.Send(
-            player,
-            InstanceItems.InventoryChange(
-                PlayerInventories.InventoryId(destRow),
-                items.NextRevision(destRow),
-                [],
-                [returned]),
-            $"0x00bf idols: return item {returned.Id} from board to row {destRow} ({returned.X},{returned.Y})").ConfigureAwait(false);
-
-        string name = displayName ?? "Idol";
-        return (BuildSync(player, $"Returned {name} to inventory.", succeeded: true), null);
+        if (IdolRules.IsIdolRow(from) && IdolRules.IsIdolRow(to))
+            await Change(PlayerInventories.MainInventory, [], []).ConfigureAwait(false);
     }
 
     public static async Task<(int Moved, int Remaining, IdolBoardStateSync Sync, IdolBoardToast Toast)> MigrateLegacyToBoardAsync(Player player)
@@ -215,9 +162,11 @@ internal static class IdolBoardService
         var items = ItemsOf(player);
         var catalog = ItemsFor(player);
 
-        var removedIds = new List<uint>();
+        var addedToBoard = new List<InventoryItem>();
         int remaining = 0;
 
+        if (MutationRefusal(player) is { } busy)
+            return (0, 0, BuildSync(player, busy, succeeded: false), new IdolBoardToast("Idol Migration", busy, "Warning"));
         Saves.Atomically(() =>
         {
             var legacy = items.Items(IdolRules.Row)
@@ -258,53 +207,47 @@ internal static class IdolBoardService
                 }
 
                 InventoryItem placed = items.Put(IdolRules.BoardRow, taken with { X = (byte)free.Value.Col, Y = (byte)free.Value.Row });
-                removedIds.Add(placed.Id);
+                addedToBoard.Add(placed);
                 boardList.Add(ToPlacedItem(placed, baseType, catalog));
             }
         });
 
-        if (removedIds.Count > 0)
-        {
-            await Program.Send(
-                player,
-                InstanceItems.InventoryChange(
-                    PlayerInventories.InventoryId(IdolRules.Row),
-                    items.NextRevision(IdolRules.Row),
-                    removedIds,
-                    []),
-                $"0x00bf idols: migrated {removedIds.Count} Idol(s) from row 62 to row 89").ConfigureAwait(false);
-        }
+        if (addedToBoard.Count > 0)
+            await PublishMove(player, IdolRules.Row, IdolRules.BoardRow, addedToBoard).ConfigureAwait(false);
 
         string message;
         string severity;
-        if (removedIds.Count == 0 && remaining == 0)
+        if (addedToBoard.Count == 0 && remaining == 0)
         {
             message = "No Idols found in the 4x5 Atlas side panel to migrate.";
             severity = "Info";
         }
         else if (remaining == 0)
         {
-            message = string.Create(CultureInfo.InvariantCulture, $"Migrated {removedIds.Count} Idol(s) from the 4x5 side panel to the 32-cell board.");
+            message = string.Create(CultureInfo.InvariantCulture, $"Migrated {addedToBoard.Count} Idol(s) from the 4x5 side panel to the 32-cell board.");
             severity = "Success";
         }
         else
         {
-            message = string.Create(CultureInfo.InvariantCulture, $"Migrated {removedIds.Count} Idol(s); {remaining} remained in the 4x5 side panel (board full).");
+            message = string.Create(CultureInfo.InvariantCulture, $"Migrated {addedToBoard.Count} Idol(s). {remaining} stayed in the Atlas side panel.");
             severity = "Warning";
         }
 
-        return (removedIds.Count, remaining, BuildSync(player, message, succeeded: removedIds.Count > 0 || remaining == 0), new IdolBoardToast("Idol Migration", message, severity));
+        return (addedToBoard.Count, remaining, BuildSync(player, message, succeeded: addedToBoard.Count > 0 || remaining == 0), new IdolBoardToast("Idol Migration", message, severity));
     }
 
-    public static async Task<(int Moved, int Remaining, IdolBoardStateSync Sync)> UnmigrateBoardToLegacyAsync(Player player)
+    public static async Task<IdolBoardStateSync> ClearBoardAsync(Player player, bool toLegacy)
     {
         var items = ItemsOf(player);
         var catalog = ItemsFor(player);
         PlayerInventories.Shape? ShapeOf(Item item) => IdolRules.ShapeOf(item, catalog);
 
-        var addedToLegacy = new List<InventoryItem>();
+        byte destination = toLegacy ? IdolRules.Row : PlayerInventories.MainInventory;
+        var returned = new List<InventoryItem>();
         int remaining = 0;
 
+        if (MutationRefusal(player) is { } busy)
+            return BuildSync(player, busy, succeeded: false);
         Saves.Atomically(() =>
         {
             var boardItems = items.Items(IdolRules.BoardRow)
@@ -317,7 +260,12 @@ internal static class IdolBoardService
 
             foreach (var (entry, baseType) in boardItems)
             {
-                (byte X, byte Y)? free = items.FreeCell(IdolRules.Row, baseType!.Width, baseType.Height, ShapeOf);
+                if (items.RowOf(entry.Id) != IdolRules.BoardRow)
+                {
+                    remaining++;
+                    continue;
+                }
+                (byte X, byte Y)? free = items.FreeCell(destination, baseType!.Width, baseType.Height, ShapeOf);
                 if (free is null)
                 {
                     remaining++;
@@ -331,30 +279,19 @@ internal static class IdolBoardService
                     continue;
                 }
 
-                InventoryItem placed = items.Put(IdolRules.Row, taken with { X = free.Value.X, Y = free.Value.Y });
-                addedToLegacy.Add(placed);
+                InventoryItem placed = items.Put(destination, taken with { X = free.Value.X, Y = free.Value.Y });
+                returned.Add(placed);
             }
         });
 
-        if (addedToLegacy.Count > 0)
-        {
-            await Program.Send(
-                player,
-                InstanceItems.InventoryChange(
-                    PlayerInventories.InventoryId(IdolRules.Row),
-                    items.NextRevision(IdolRules.Row),
-                    [],
-                    addedToLegacy),
-                $"0x00bf idols: moved {addedToLegacy.Count} Idol(s) from row 89 back to row 62").ConfigureAwait(false);
-        }
+        if (returned.Count > 0)
+            await PublishMove(player, IdolRules.BoardRow, destination, returned).ConfigureAwait(false);
 
-        string status = addedToLegacy.Count == 0 && remaining == 0
-            ? "No Idols on the 32-cell board to move back."
-            : remaining == 0
-                ? string.Create(CultureInfo.InvariantCulture, $"Moved {addedToLegacy.Count} Idol(s) back to the 4x5 Atlas side panel.")
-                : string.Create(CultureInfo.InvariantCulture, $"Moved {addedToLegacy.Count} Idol(s) to the 4x5 side panel; {remaining} stayed on the 32-cell board (4x5 full).");
-
-        return (addedToLegacy.Count, remaining, BuildSync(player, status, succeeded: true));
+        string target = toLegacy ? "the Atlas side panel" : "Inventory";
+        string status = returned.Count == 0 && remaining == 0
+            ? "There are no Idols on the board."
+            : $"Moved {returned.Count} Idol(s) to {target}." + (remaining > 0 ? $" {remaining} stayed on the board." : "");
+        return BuildSync(player, status, succeeded: returned.Count > 0 || remaining == 0);
     }
 
     static PlacedIdolItem[] SnapshotBoard(PlayerInventories items, ItemCatalog catalog)
@@ -392,7 +329,8 @@ internal static class IdolBoardService
                     Rarity: (int)entry.Item.Rarity,
                     Identified: entry.Item.Identified,
                     IconPath: IdolRules.IconPathOf(entry.Item, baseType),
-                    ModLines: IdolRules.FormatItemModLines(entry.Item, catalog)));
+                    ModLines: IdolRules.FormatItemModLines(entry.Item, catalog),
+                    PlacementRefusal: IdolRules.LimitRefusal(items, entry.Item)));
             }
         }
         result.Sort(static (a, b) =>

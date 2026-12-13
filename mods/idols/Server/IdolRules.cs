@@ -79,8 +79,9 @@ public static class IdolRules
         if (ClientTables.Has("ItemVisualIdentity"))
         {
             foreach (var row in ClientTables.Table("ItemVisualIdentity"))
-                if (row.IntOrNull("HASH16") is int h && row.Text("DDSFile") is { Length: > 0 } dds)
-                    visuals.TryAdd((ushort)h, dds);
+                if (row.IntOrNull("HASH16") is int h && row.Text("DDSFile") is { Length: > 0 } dds
+                    && dds.StartsWith("Art/2DItems/Relics/", StringComparison.OrdinalIgnoreCase))
+                    visuals[(ushort)h] = dds;
         }
         VisualIcons = visuals;
 
@@ -145,6 +146,9 @@ public static class IdolRules
     public static string[] FormatItemModLines(Item item, ItemCatalog catalog)
     {
         var lines = new List<string>();
+        if (item.Identified && item.Rarity == ItemRarity.Unique && item.NameWords.Count > 0
+            && UniqueLimits.TryGetValue(item.NameWords[0], out int limit))
+            lines.Add($"Limited to {limit}");
         var implicitStats = SumSectionStats(item, catalog.Mods, ModSection.Enchant, ModSection.Implicit);
         if (implicitStats.Count > 0)
             lines.AddRange(FormatStatLines(implicitStats));
@@ -438,7 +442,7 @@ public static class IdolRules
         return new MapMods(stats, mods.Quality)
         {
             AtlasFamilies = mods.AtlasFamilies.Union(AtlasFamilies(stats)).ToHashSet(StringComparer.Ordinal),
-            ExplicitMods = mods.ExplicitMods, Implicit = mods.Implicit,
+            ExplicitMods = mods.ExplicitMods, ExplicitModKinds = mods.ExplicitModKinds, Implicit = mods.Implicit,
             Fragments = flat ? mods.Fragments : Added(mods.Fragments, idols),
             FragmentCount = mods.FragmentCount, ScarabCount = mods.ScarabCount, ScarabKinds = mods.ScarabKinds,
             MapRarity = mods.MapRarity, Corrupted = mods.Corrupted, ContentFlags = mods.ContentFlags,
