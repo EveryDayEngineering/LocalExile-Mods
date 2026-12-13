@@ -3,7 +3,7 @@
   "name": "Spectre Manager",
   "description": "Remembers every spectre you raise, corpse-item spectres included, and lets you summon corpses with /spectres or manage your spectres from a window (Alt+L, needs LECE).",
   "author": "PonyWarrior",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "compatibleClientVersions": [
     "0.7.4-beta"
   ],

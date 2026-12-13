@@ -7,7 +7,7 @@ level, spectre count and replacement rules stay the game's.
 Corpse-item spectres keep the item's cost: raising one from its item stores that item in the library, and each stored
 item gives one spectre at a time. Spawning it puts the item in use; it is free again once that spectre is gone, or once its
 corpse is used otherwise or left unraised in another area. The list shows them as `(item, free/stored)`; forgetting one
-discards its stored items. You may have up to 32 unconsumed library corpses in an area at once.
+discards its stored items. Saved spectres on other characters still reserve borrowed items after logout or a scope change. You may have up to 32 unconsumed library corpses in an area at once.
 
 | Command | |
 |---|---|

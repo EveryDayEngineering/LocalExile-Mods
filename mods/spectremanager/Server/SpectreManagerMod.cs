@@ -147,16 +147,57 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         return true;
     });
 
-    /// <summary>Items of a type in use: its corpse-item spectres alive now plus its corpses laid and not raised yet.</summary>
-    int Out(Player player, string variety)
+    // Snapshot once per list or placement. Other characters can keep a spectre across logout.
+    Dictionary<string, int>? InUse(Player player)
     {
-        int alive;
+        bool shared = Shared(player);
+        (Guid Account, string League, string Owner, SpectreSave File) save;
+        Dictionary<string, Player> online;
+        lock (Gate)
+        {
+            if (!_saves.TryGetValue(player, out save)) return null;
+            online = [];
+            foreach (var (current, data) in _saves)
+                if (data.File == save.File && !online.TryAdd(data.Owner, current)) return null;
+        }
+
+        string[] Live(Player current)
+        {
+            var fighters = current.Summons.Fighters.Values.Where(f => f.Definition.Kind == "Spectre")
+                .Select(f => f.Monster.Variety?.Id).OfType<string>().ToArray();
+            lock (Gate) return [.. fighters, .. _laid.GetValueOrDefault(current, []).Select(l => l.Variety)];
+        }
+
         try
         {
-            alive = player.Summons.Fighters.Count(f => f.Value.Definition.Kind == "Spectre" && f.Value.Monster.Variety?.Id == variety);
+            Dictionary<string, int> used = [];
+            if (shared || save.File.Update(save.Owner, (c, _) => c.Get(ImportedKey + ".account") is not null))
+            {
+                foreach (var other in new SqliteAccountStore(Saves.Db).CharactersOf(save.Account))
+                {
+                    string owner = other.Id.ToString("N");
+                    if (owner == save.Owner || other.League != save.League) continue;
+                    var personal = save.File.Update(owner, (c, _) => c.Get(ImportedKey + ".account") is null
+                        ? null : SpectreBook.ReadStored(c.Get(ItemsKey)) ?? []);
+                    if (personal is null) continue;
+                    var varieties = online.TryGetValue(owner, out var current) && current.Summons.Restored
+                        ? Live(current) : SpectreBook.SavedVarieties(CharacterSaves.ModuleData(other.Name, "Game.SummonedMinions"));
+                    SpectreBook.ReserveBorrowed(used, varieties, personal);
+                }
+                if (!shared)
+                {
+                    var pool = save.File.Update(save.Owner, (_, account) => SpectreBook.SharedStored(account));
+                    foreach (string variety in used.Keys)
+                        used[variety] = Math.Max(0, used[variety] - pool.GetValueOrDefault(variety));
+                }
+            }
+            var own = player.Summons.Restored ? Live(player)
+                : SpectreBook.SavedVarieties(CharacterSaves.ModuleData(Program.CharacterName(player), "Game.SummonedMinions"));
+            SpectreBook.ReserveBorrowed(used, own, []);
+            return used;
         }
-        catch (InvalidOperationException) { return int.MaxValue; }   // changed while read
-        lock (Gate) return alive + _laid.GetValueOrDefault(player, []).Count(l => l.Variety == variety);
+        catch (InvalidOperationException) { return null; } // roster changed while being read
+        catch (System.Text.Json.JsonException) { return null; }
     }
 
     /// <summary>Records newly raised spectres and settles laid corpses; true when the library changed.</summary>
@@ -263,12 +304,13 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         var all = Library(player);
         var library = SpectreBook.Ordered(all, favorites);
         var stored = Stored(player);
+        var used = stored.Count == 0 ? null : InUse(player);
         var names = SpectreBook.Names(library, variety => Monsters.Find(variety)?.Name ?? variety);
         return [.. library.Select((variety, i) =>
         {
             bool item = IsItemSpectre(variety);
             int count = item ? stored.GetValueOrDefault(variety) : 0;
-            return (i + 1, variety, names[i], item, count, item ? Math.Max(0, count - Out(player, variety)) : 0, favorites.Contains(variety));
+            return (i + 1, variety, names[i], item, count, item && used is not null ? Math.Max(0, count - used.GetValueOrDefault(variety)) : 0, favorites.Contains(variety));
         })];
     }
 
@@ -497,7 +539,9 @@ public sealed class SpectreManagerMod : IMod, IDisposable
     {
         lock (Gate)
         {
-            if (_disposed || player.Closed || player.LeavingArea || !_placing.Add(player))
+            if (_disposed || player.Closed || player.LeavingArea || !_saves.TryGetValue(player, out var save)
+                || _placing.Any(p => _saves.TryGetValue(p, out var pending) && pending.File == save.File)
+                || !_placing.Add(player))
                 return ("Cannot place another corpse right now.", 0);
         }
         try { return await Place(player, varietyId); }
@@ -512,7 +556,8 @@ public sealed class SpectreManagerMod : IMod, IDisposable
         bool item = IsItemSpectre(varietyId);
         if (item)
         {
-            if (SpectreBook.ItemRefusal(variety.Name, Stored(player).GetValueOrDefault(varietyId), Out(player, varietyId)) is { } refusal)
+            if (!player.Summons.Restored) return ("Wait for your spectres to return.", 0);
+            if (SpectreBook.ItemRefusal(variety.Name, Stored(player).GetValueOrDefault(varietyId), InUse(player)?.GetValueOrDefault(varietyId) ?? int.MaxValue) is { } refusal)
                 return (refusal, 0);
         }
 

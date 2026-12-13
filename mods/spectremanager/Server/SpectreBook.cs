@@ -165,6 +165,26 @@ public static class SpectreBook
         head + string.Join(", ", described.Take(ListedInChat))
         + (described.Count > ListedInChat ? $" ... and {described.Count - ListedInChat} more: narrow it with /spectres <words>, or use the window." : "");
 
+    // A character can leave the shared library while still using somebody else's item.
+    // Charge each character's own items first, then the shared pool, then any returned deposits.
+    public static void ReserveBorrowed(Dictionary<string, int> reserved, IEnumerable<string> summons, Dictionary<string, int> personal)
+    {
+        foreach (var group in summons.GroupBy(v => v, StringComparer.Ordinal))
+        {
+            int borrowed = group.Count() - personal.GetValueOrDefault(group.Key);
+            if (borrowed > 0) reserved[group.Key] = (int)Math.Min(int.MaxValue, (long)reserved.GetValueOrDefault(group.Key) + borrowed);
+        }
+    }
+
+    public static IEnumerable<string> SavedVarieties(string? json)
+    {
+        if (json is null) return [];
+        var saved = JsonSerializer.Deserialize<SavedSummon?[]>(json) ?? throw new JsonException();
+        return saved.Select(s => s?.Variety ?? throw new JsonException());
+    }
+
+    sealed record SavedSummon(string Variety);
+
     /// <summary>Why a corpse-item spectre cannot be laid now; null when one of its stored items is free.</summary>
     public static string? ItemRefusal(string name, int stored, int inUse) =>
         stored - inUse > 0 ? null
