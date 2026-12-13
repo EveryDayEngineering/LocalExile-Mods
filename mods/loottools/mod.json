@@ -1,13 +1,11 @@
 {
   "id": "loottools",
   "name": "Loot Tools",
-  "description": "Filter-aware Loot Magnet, AoE Pickup, atomic Ground Loot Merger, and quick Item Filter reload with optional LECE HUD/keybinds and /loottools chat commands.",
+  "description": "Pull, pick up and merge nearby loot with /loottools or use the optional LECE toolbar for filter-aware actions and quick filter reloads.",
   "author": "mrnamwen",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "compatibleClientVersions": [
-    "0.7.1-beta",
-    "0.7.2-beta",
-    "0.7.3-beta"
+    "0.7.4-beta"
   ],
   "kind": "feature",
   "depends": [
@@ -17,7 +15,7 @@
   "enabled": true,
   "nativeClient": {
     "required": false,
-    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "sdkVersionRange": ">=1.6.11 <2.0.0",
     "supportedBuilds": [
       "3.29.3d",
       "3.29.3c"
@@ -25,7 +23,8 @@
     "assembly": "loottools.Client.dll",
     "payloadDir": "client-assets",
     "overlays": [
-      "Metadata/UI/Mods/LootTools/LootToolsPanel.ui"
+      "Metadata/UI/Mods/LootTools/LootToolsPanel.ui",
+      "Metadata/UI/Mods/LootTools/LootToolsRail.ui"
     ],
     "replaces": [],
     "rawAccess": false,
@@ -35,9 +34,251 @@
     "contentRegistries": [],
     "serverHalf": {
       "id": "loottools",
-      "minVersion": "1.0.0",
+      "minVersion": "1.2.0",
       "supportsGracefulFallback": true,
       "channelName": "loottools"
-    }
+    },
+    "spritePatches": [
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsMagnetNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Magnet.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsMagnetNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Magnet.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsMagnetHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Magnet.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsMagnetHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Magnet.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsMagnetDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Magnet.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsMagnetDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Magnet.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsPickupNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Pickup.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsPickupNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Pickup.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsPickupHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Pickup.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsPickupHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Pickup.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsPickupDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Pickup.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsPickupDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Pickup.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsMergeNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Merge.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsMergeNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Merge.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsMergeHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Merge.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsMergeHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Merge.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsMergeDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Merge.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsMergeDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Merge.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsFilterNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Filter.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsFilterNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Filter.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsFilterHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Filter.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsFilterHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Filter.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsFilterDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Filter.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsFilterDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Filter.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsSettingsNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Settings.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsSettingsNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Settings.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsSettingsHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Settings.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsSettingsHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Settings.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/LootToolsSettingsDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Settings.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/LootToolsSettingsDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/LootTools/Settings.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      }
+    ]
   }
 }

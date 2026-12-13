@@ -1,271 +1,196 @@
 using System.Globalization;
-using GameServer.Core.Protocol.Instance;
+using System.Runtime.CompilerServices;
 using GameServer.Modding;
 
 namespace LocalExile.Mods.LootTools;
 
-/// <summary>
-/// LocalExile Gateway <see cref="IMod"/> entry point for <c>loottools</c>:
-/// <list type="bullet">
-/// <item>Filter-aware Loot Magnet, AoE Pickup, and atomic Ground Loot Merger over LECE <c>HostRuleset 0xA0</c>.</item>
-/// <item>Optional throttled <see cref="GameEvents.AreaTick"/> auto-merge for nearby partial ground stacks.</item>
-/// <item>Graceful <c>/loottools</c> chat command fallback for vanilla clients without LECE.</item>
-/// </list>
-/// </summary>
 public sealed class LootToolsMod : IMod, IDisposable
 {
-    sealed record RawSettings(
-        int MagnetRadius = LootToolsProtocol.DefaultMagnetRadiusCells,
-        int PickupRadius = LootToolsProtocol.DefaultPickupRadiusCells,
-        int MergeRadius = LootToolsProtocol.DefaultMergeRadiusCells,
-        int MaxBatchSize = LootToolsProtocol.MaxBatchEntityCount,
-        bool AutoMergeEnabled = false,
-        double AutoMergeIntervalSeconds = LootToolsProtocol.DefaultAutoMergeIntervalSeconds,
-        bool ScopeMergeToFilter = false);
+    const string Usage = "/loottools magnet|pickup|merge [radius], automerge [on|off], status, help";
 
-    const string CommandUsage = "/loottools magnet|pickup|merge|automerge [on|off]|status|help";
+    // Timers and filter passes belong to one connection. Preferences belong to the character.
+    sealed class AreaSession
+    {
+        public bool SnapshotSent;
+        public double NextMerge;
+        public LootToolsFilterPass? Pending;
+        public double Expires;
+    }
 
     readonly NativeBridgeProtocol _bridge = new();
+    readonly ConditionalWeakTable<Player, AreaSession> _sessions = new();
     readonly List<IDisposable> _subscriptions = [];
-    LootToolsService? _service;
-    NativeBridgeProtocol.Handlers? _bridgeHandlers;
-    bool _disposed;
+    LootToolsService _service = null!;
+    long _nextPass;
 
     public void Load(IModContext mod)
     {
-        LootToolsSettings settings = LoadSettings(mod);
-        _service = new LootToolsService(settings);
-        _bridgeHandlers = new NativeBridgeProtocol.Handlers(
-            OnLootMagnet: HandleClientMagnetAsync,
-            OnAoePickup: HandleClientPickupAsync,
-            OnLootMerge: HandleClientMergeAsync,
-            OnSetAutoMerge: HandleClientSetAutoMergeAsync);
-
+        _service = new(mod.Settings<LootToolsSettings>());
         string id = mod.Manifest.Id;
-
-        _subscriptions.Add(GameEvents.Packet(InstanceRulesets.ActionId).Add(id, HandleRulesetAction));
-        _subscriptions.Add(GameEvents.PlayerLeaving.Add(id, OnPlayerLeaving));
+        _subscriptions.Add(Client.OnRuleset(id, Client.DefaultRulesetId,
+            (client, bytes) => _bridge.Receive(client, bytes, HandleRequest)));
+        _subscriptions.Add(GameEvents.AreaGenerated.Add(id, PushState));
+        _subscriptions.Add(GameEvents.PlayerLeaving.Add(id, (player, _) =>
+        {
+            _sessions.Remove(player);
+            _bridge.Remove(player);
+            return Task.CompletedTask;
+        }));
+        _subscriptions.Add(GameEvents.CharacterAtRest.Add(id, player =>
+        {
+            _service.ForgetCharacter(player);
+            return Task.CompletedTask;
+        }));
         _subscriptions.Add(GameEvents.AreaTick.Add(id, GameEvents.Always(OnAreaTick)));
-        _subscriptions.Add(GameEvents.Command(id, "loottools", CommandUsage, HandleCommand));
-
-        mod.Log(string.Create(
-            CultureInfo.InvariantCulture,
-            $"Loaded Loot Tools (magnet={settings.MagnetRadius}, pickup={settings.PickupRadius}, merge={settings.MergeRadius}, maxBatch={settings.MaxBatchSize}, autoMerge={settings.AutoMergeEnabled} every {settings.AutoMergeIntervalSeconds:0.##}s)."));
+        _subscriptions.Add(GameEvents.Command(id, "loottools", Usage, HandleCommand));
+        mod.Log($"Loaded Loot Tools with a batch limit of {_service.Settings.MaxBatchSize} items.");
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-
-        foreach (IDisposable sub in _subscriptions)
-        {
-            sub.Dispose();
-        }
-
+        foreach (var sub in _subscriptions) sub.Dispose();
         _subscriptions.Clear();
         _bridge.Clear();
+        _sessions.Clear();
         _service?.Clear();
-        _service = null;
-        _bridgeHandlers = null;
     }
 
-    Task<bool> HandleRulesetAction(Player player, byte[] message)
+    async Task PushState(Player player)
     {
-        if (_bridgeHandlers is not { } handlers) return Task.FromResult(false);
-        return _bridge.TryHandleRulesetActionAsync(player, message, handlers);
-    }
-
-    Task OnPlayerLeaving(Player player, string _)
-    {
-        if (player.Closed)
-        {
-            _bridge.Remove(player);
-            _service?.RemovePlayer(player);
-        }
-
-        return Task.CompletedTask;
+        if (player.Closed || player.LeavingArea || !player.Connection.PlayerSent || !_bridge.IsPluginReady(player)) return;
+        var session = _sessions.GetOrCreateValue(player);
+        await _bridge.Send(player, _service.Snapshot(player), LootJson.Default.LootToolsState);
+        session.SnapshotSent = true;
     }
 
     async Task OnAreaTick(Player player, double _)
     {
-        if (_service is not { } service || player.Closed || player.LeavingArea || player.Paused)
-            return;
+        if (player.Closed || player.LeavingArea || !player.Connection.PlayerSent) return;
+        var session = _sessions.GetOrCreateValue(player);
+        // Also recovers clients already in the area when the mod or settings reload.
+        if (!session.SnapshotSent) await PushState(player);
 
-        LootMergeOutcome? outcome = await service.OnAreaTickAsync(player).ConfigureAwait(false);
-        if (outcome is { PilesRemoved: > 0 } && _bridge.IsPluginReady(player))
+        var prefs = _service.Preferences(player);
+        if (!prefs.AutoMergeEnabled || !LootToolsService.Eligible(player)) return;
+        double now = Game.AreaTime(player);
+        if (now < session.NextMerge) return;
+        session.NextMerge = now + _service.Settings.AutoMergeIntervalSeconds;
+
+        if (prefs.ScopeMergeToFilter)
         {
-            await _bridge.SendToastAsync(player, new LootToolsToastNotification(
-                Feature: "loot_merge",
-                Title: "Auto Loot Merge",
-                Message: outcome.Message,
-                Severity: "Success",
-                AffectedCount: outcome.GroupsMerged,
-                MergedPilesRemoved: outcome.PilesRemoved,
-                MergedPilesCreated: outcome.PilesCreated)).ConfigureAwait(false);
-        }
-    }
-
-    async Task HandleClientMagnetAsync(Player player, LootMagnetRequest request)
-    {
-        if (_service is not { } service) return;
-        LootMagnetOutcome outcome = await service.ExecuteLootMagnetAsync(player, request.EntityIds, request.RadiusCells).ConfigureAwait(false);
-        await _bridge.SendToastAsync(player, new LootToolsToastNotification(
-            Feature: "loot_magnet",
-            Title: "Loot Magnet",
-            Message: outcome.Message,
-            Severity: outcome.RelocatedCount > 0 ? "Success" : outcome.Success ? "Info" : "Warning",
-            AffectedCount: outcome.RelocatedCount)).ConfigureAwait(false);
-    }
-
-    async Task HandleClientPickupAsync(Player player, AoePickupRequest request)
-    {
-        if (_service is not { } service) return;
-        AoePickupOutcome outcome = await service.ExecuteAoePickupAsync(player, request.EntityIds, request.RadiusCells).ConfigureAwait(false);
-        string severity = !outcome.Success
-            ? "Warning"
-            : outcome.InventoryFullSkipped > 0
-                ? "Warning"
-                : (outcome.PickedItemCount > 0 || outcome.GoldPickedTotal > 0 ? "Success" : "Info");
-        await _bridge.SendToastAsync(player, new LootToolsToastNotification(
-            Feature: "aoe_pickup",
-            Title: "AoE Pickup",
-            Message: outcome.Message,
-            Severity: severity,
-            AffectedCount: outcome.PickedItemCount,
-            GoldPicked: outcome.GoldPickedTotal,
-            InventoryFullSkipped: outcome.InventoryFullSkipped)).ConfigureAwait(false);
-    }
-
-    async Task HandleClientMergeAsync(Player player, LootMergeRequest request)
-    {
-        if (_service is not { } service) return;
-        LootMergeOutcome outcome = await service.ExecuteLootMergeAsync(player, request.EntityIds, request.RadiusCells, request.IsAutoMerge).ConfigureAwait(false);
-        if (request.IsAutoMerge && outcome.PilesRemoved == 0)
+            if (_bridge.IsPluginReady(player) && (session.Pending is null || session.Expires < now)
+                && LootToolsService.HasPartialStacks(player, prefs.MergeRadius))
+                await RequestFilterPass(player, prefs.MergeRadius, automatic: true);
             return;
-
-        await _bridge.SendToastAsync(player, new LootToolsToastNotification(
-            Feature: "loot_merge",
-            Title: request.IsAutoMerge ? "Auto Loot Merge" : "Loot Merger",
-            Message: outcome.Message,
-            Severity: outcome.PilesRemoved > 0 ? "Success" : outcome.Success ? "Info" : "Warning",
-            AffectedCount: outcome.GroupsMerged,
-            MergedPilesRemoved: outcome.PilesRemoved,
-            MergedPilesCreated: outcome.PilesCreated)).ConfigureAwait(false);
+        }
+        var result = await _service.Merge(player, null, prefs.MergeRadius);
+        if (result.Severity == "Success" && _bridge.IsPluginReady(player)) await Notify(player, result);
     }
 
-    Task HandleClientSetAutoMergeAsync(Player player, LootToolsSetAutoMergeRequest request)
+    Task RequestFilterPass(Player player, int radius, bool automatic)
     {
-        _service?.SetAutoMerge(player, request.Enabled, request.RadiusCells);
-        return Task.CompletedTask;
+        var session = _sessions.GetOrCreateValue(player);
+        var pass = new LootToolsFilterPass(Interlocked.Increment(ref _nextPass),
+            Math.Clamp(radius, LootToolsProtocol.MinRadiusCells, _service.Settings.MaxMergeRadius), automatic);
+        session.Pending = pass;
+        session.Expires = Game.AreaTime(player) + 3;
+        return _bridge.Send(player, pass, LootJson.Default.LootToolsFilterPass);
+    }
+
+    Task Notify(Player player, LootToolsToastNotification result) =>
+        _bridge.Send(player, result, LootJson.Default.LootToolsToastNotification);
+
+    Task Apply(Player player, LootToolsPreferences prefs)
+    {
+        _sessions.GetOrCreateValue(player).Pending = null;
+        _service.Apply(player, prefs);
+        return PushState(player);
+    }
+
+    async Task HandleRequest(Player player, object request)
+    {
+        switch (request)
+        {
+            case LootToolsStateRequest:
+                await PushState(player);
+                break;
+            case LootToolsPreferences prefs:
+                await Apply(player, prefs);
+                break;
+            case LootMagnetRequest magnet:
+                await Notify(player, await _service.Magnet(player, magnet.EntityIds, magnet.RadiusCells));
+                break;
+            case AoePickupRequest pickup:
+                await Notify(player, await _service.Pickup(player, pickup.EntityIds, pickup.RadiusCells));
+                break;
+            case LootMergeRequest merge:
+                bool automatic = false;
+                int radius = merge.RadiusCells;
+                if (merge.PassId != 0)
+                {
+                    var session = _sessions.GetOrCreateValue(player);
+                    if (session.Pending is not { } pass || pass.PassId != merge.PassId) return;
+                    session.Pending = null;
+                    automatic = pass.Automatic;
+                    if (session.Expires < Game.AreaTime(player) || (automatic && !_service.Preferences(player).AutoMergeEnabled))
+                        return;
+                    radius = pass.RadiusCells;
+                }
+                var outcome = await _service.Merge(player, merge.AllNearby ? null : merge.EntityIds, radius);
+                if (!automatic || outcome.Severity == "Success") await Notify(player, outcome);
+                break;
+        }
     }
 
     async Task HandleCommand(Player player, string[] args)
     {
-        if (_service is not { } service) return;
+        var prefs = _service.Preferences(player);
+        var settings = _service.Settings;
+        Task Reply(string text) => Client.For(player).SendChat($"[Loot Tools] {text}");
+        int Radius(int fallback) => args.Length > 1 && int.TryParse(args[1], NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out int radius) ? radius : fallback;
 
-        string sub = args.Length > 0 ? args[0].Trim().ToLowerInvariant() : "status";
-        switch (sub)
+        switch (args.Length > 0 ? args[0].Trim().ToLowerInvariant() : "status")
         {
             case "magnet":
-            {
-                int radius = ParseOptionalRadius(args, 1, service.Settings.MagnetRadius);
-                LootMagnetOutcome outcome = await service.ExecuteLootMagnetAsync(player, entityIds: null, radius).ConfigureAwait(false);
-                await Client.For(player).SendChat($"[Loot Tools] {outcome.Message}").ConfigureAwait(false);
-                return;
-            }
-
+                await Reply((await _service.Magnet(player, null, Radius(prefs.MagnetRadius))).Message);
+                break;
             case "pickup":
-            {
-                int radius = ParseOptionalRadius(args, 1, service.Settings.PickupRadius);
-                AoePickupOutcome outcome = await service.ExecuteAoePickupAsync(player, entityIds: null, radius).ConfigureAwait(false);
-                await Client.For(player).SendChat($"[Loot Tools] {outcome.Message}").ConfigureAwait(false);
-                return;
-            }
-
+                await Reply((await _service.Pickup(player, null, Radius(prefs.PickupRadius))).Message);
+                break;
             case "merge":
-            {
-                int radius = ParseOptionalRadius(args, 1, service.Settings.MergeRadius);
-                LootMergeOutcome outcome = await service.ExecuteLootMergeAsync(player, entityIds: null, radius, isAutoMerge: false).ConfigureAwait(false);
-                await Client.For(player).SendChat($"[Loot Tools] {outcome.Message}").ConfigureAwait(false);
-                return;
-            }
-
-            case "automerge":
-            {
-                bool current = service.IsAutoMergeEnabledFor(player);
-                bool next;
-                if (args.Length < 2)
-                {
-                    next = !current;
-                }
+                int radius = Radius(prefs.MergeRadius);
+                if (prefs.ScopeMergeToFilter && _bridge.IsPluginReady(player) && LootToolsService.Eligible(player))
+                    await RequestFilterPass(player, radius, automatic: false);
                 else
+                    await Reply((await _service.Merge(player, null, radius)).Message);
+                break;
+            case "automerge":
+                bool? enabled = args.Length < 2 ? !prefs.AutoMergeEnabled : args[1].Trim().ToLowerInvariant() switch
                 {
-                    string arg = args[1].Trim().ToLowerInvariant();
-                    if (arg is "on" or "true" or "1" or "enable")
-                        next = true;
-                    else if (arg is "off" or "false" or "0" or "disable")
-                        next = false;
-                    else
-                    {
-                        await Client.For(player).SendChat("[Loot Tools] Usage: /loottools automerge [on|off]").ConfigureAwait(false);
-                        return;
-                    }
+                    "on" or "true" or "1" or "enable" => true,
+                    "off" or "false" or "0" or "disable" => false,
+                    _ => null,
+                };
+                if (enabled is null)
+                {
+                    await Reply("Usage: /loottools automerge [on|off]");
+                    break;
                 }
-
-                service.SetAutoMerge(player, next);
-                await Client.For(player).SendChat($"[Loot Tools] Auto-merge {(next ? "enabled" : "disabled")} (radius {service.GetMergeRadiusFor(player)} cells).").ConfigureAwait(false);
-                return;
-            }
-
+                await Apply(player, prefs with { AutoMergeEnabled = enabled.Value });
+                await Reply(enabled.Value && prefs.ScopeMergeToFilter && !_bridge.IsPluginReady(player)
+                    ? "Auto-merge is waiting for the LECE Loot Tools filter."
+                    : $"Auto-merge {(enabled.Value ? "enabled" : "disabled")} ({prefs.MergeRadius} cells).");
+                break;
             case "status":
-            {
-                LootToolsSettings cfg = service.Settings;
-                NativeBridgeProtocol.ClientStatus? status = _bridge.StatusOf(player);
-                string clientState = status is { HasLootToolsPlugin: true }
-                    ? "LECE plugin connected (filter-aware)"
-                    : status is { HasNativeHost: true }
-                        ? "LECE host connected (loottools client plugin not loaded)"
-                        : "vanilla client (radius-based /loottools commands)";
-                bool autoMerge = service.IsAutoMergeEnabledFor(player);
-                await Client.For(player).SendChat(string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"[Loot Tools] magnet={cfg.MagnetRadius}, pickup={cfg.PickupRadius}, merge={service.GetMergeRadiusFor(player)}, maxBatch={cfg.MaxBatchSize}, autoMerge={(autoMerge ? "on" : "off")} ({cfg.AutoMergeIntervalSeconds:0.##}s) | client: {clientState}."))
-                    .ConfigureAwait(false);
-                return;
-            }
-
+                await Reply($"Magnet {prefs.MagnetRadius}, pickup {prefs.PickupRadius}, merge {prefs.MergeRadius} cells. " +
+                    $"Batch {settings.MaxBatchSize}, auto-merge {(prefs.AutoMergeEnabled ? "on" : "off")} " +
+                    $"({settings.AutoMergeIntervalSeconds:0.##}s), filter only {(prefs.ScopeMergeToFilter ? "on" : "off")}. " +
+                    (_bridge.IsPluginReady(player) ? "LECE connected." : "Chat only."));
+                break;
             default:
-                await Client.For(player).SendChat($"[Loot Tools] Commands: {CommandUsage}").ConfigureAwait(false);
-                return;
-        }
-    }
-
-    static int ParseOptionalRadius(string[] args, int index, int fallback)
-    {
-        if (args.Length > index && int.TryParse(args[index].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
-            return Math.Clamp(parsed, LootToolsProtocol.MinRadiusCells, LootToolsProtocol.MaxRadiusCells);
-        return fallback;
-    }
-
-    static LootToolsSettings LoadSettings(IModContext mod)
-    {
-        try
-        {
-            RawSettings raw = mod.Settings<RawSettings>();
-            return new LootToolsSettings(
-                MagnetRadius: Math.Clamp(raw.MagnetRadius, LootToolsProtocol.MinRadiusCells, LootToolsProtocol.MaxRadiusCells),
-                PickupRadius: Math.Clamp(raw.PickupRadius, LootToolsProtocol.MinRadiusCells, LootToolsProtocol.MaxRadiusCells),
-                MergeRadius: Math.Clamp(raw.MergeRadius, LootToolsProtocol.MinRadiusCells, LootToolsProtocol.MaxRadiusCells),
-                MaxBatchSize: Math.Clamp(raw.MaxBatchSize, 1, LootToolsProtocol.MaxBatchEntityCount),
-                AutoMergeEnabled: raw.AutoMergeEnabled,
-                AutoMergeIntervalSeconds: Math.Clamp(raw.AutoMergeIntervalSeconds, LootToolsProtocol.MinAutoMergeIntervalSeconds, LootToolsProtocol.MaxAutoMergeIntervalSeconds),
-                ScopeMergeToFilter: raw.ScopeMergeToFilter);
-        }
-        catch (Exception ex)
-        {
-            mod.Log($"Using default settings ({ex.Message}).");
-            return new LootToolsSettings();
+                await Reply(Usage);
+                break;
         }
     }
 }
