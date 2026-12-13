@@ -35,17 +35,17 @@ public static class CrucibleEncounter
     /// without one is the release.</summary>
     const int StreamEndMs = 750;
     /// <summary>Steps of a full channel: each lengthens one fissure and forms a monster at a pool at its end.</summary>
-    const int ChargeSteps = 32;
+    internal const int ChargeSteps = 32;
     /// <summary>The fissures: how many, where they start and how far a step takes the pools along one. Only the first
     /// step of each is drawn, as two Fissure objects: the model is about 4.5 cells long, and none showed further out
     /// (seen live).</summary>
     const int FissureArms = 8, FissurePieces = 2;
     const double FissureStart = 14.0, FissureStep = 7.0;
     /// <summary>This many held monsters of one tier become one of the next.</summary>
-    const int MergeCount = 3;
+    internal const int MergeCount = 3;
     /// <summary>The tier of a new monster at full charge (its first is tier 1); merging reaches the second boss, tier 10.</summary>
     const int TopSpawnTier = 9;
-    const int BossTier = 9, MaxTier = 10;
+    internal const int BossTier = 9, MaxTier = 10;
     /// <summary>Percent per tier that a monster below the bosses is magic, or rare.</summary>
     const int MagicChancePerTier = 8, RareChancePerTier = 3;
     /// <summary>More damage dealt and less damage taken by a monster formed at full charge, in percent.</summary>
@@ -64,7 +64,7 @@ public static class CrucibleEncounter
     const int BreakoutDelayMs = 1000;
 
     /// <summary>The module's settings.</summary>
-    public static double ExperienceMultiplier = 1, GeodeDropRate = 1;
+    public static double ExperienceMultiplier = 1;
 
     enum Phase { Idle, Channeling, Spawning, Active, Completed }
 
@@ -106,7 +106,44 @@ public static class CrucibleEncounter
         public HashSet<uint> Monsters = [];
         public Dictionary<uint, SpawnedMonster> Bodies = [];
         public int KilledExperience;
+        /// <summary>The kills whose loot is still to roll (<see cref="CrucibleDrops"/>), by object id.</summary>
+        public readonly Dictionary<uint, CrucibleKill> Kills = [];
     }
+
+    /// <summary>A released Forge monster's kill, as its loot rolls it: the charge is the encounter's. The body is kept
+    /// because a shattered or consumed corpse is already gone from the area's monsters when the loot rolls.</summary>
+    internal readonly record struct CrucibleKill(SpawnedMonster Body, MonsterRarity Rarity, int AreaLevel, float Charge);
+
+    // Released monsters survive a reload, unlike the device, viewers and XP targets. Keep only the
+    // full-charge flag per released id in the instance. The monster was spawned at the area's level.
+    internal static void RecordRelease(InstanceState instance, uint id, float charge) =>
+        instance.ContentState[$"crucible.drop.{id}"] = charge >= 1f ? "full" : "partial";
+
+    /// <summary>Records the body until the loot roll, even if it was shattered or consumed.</summary>
+    internal static void RecordKill(InstanceState instance, uint objectId, in CrucibleKill kill)
+    {
+        if (objectId == 0) return;
+        var encounter = Instances.GetOrCreateValue(instance);
+        lock (encounter.Kills) encounter.Kills[objectId] = kill;
+    }
+
+    /// <summary>Takes the kill <see cref="OnKill"/> recorded for this monster, if it was a released Forge monster.
+    /// Allocates nothing.</summary>
+    internal static bool TakeKill(Player player, uint objectId, out CrucibleKill kill)
+    {
+        kill = default;
+        if (objectId == 0 || player.Instance is not { } instance || !Instances.TryGetValue(instance, out var encounter)) return false;
+        lock (encounter.Kills) return encounter.Kills.Remove(objectId, out kill);
+    }
+
+    /// <summary>The tier a monster formed at this step of the channel takes (its first is tier 1).</summary>
+    internal static int SpawnTier(int step) => 1 + step * TopSpawnTier / ChargeSteps;
+
+    /// <summary>Higher tiers are more often magic or rare ("internal tiering system", GGG Q&amp;A); the two bosses are
+    /// unique. <paramref name="roll"/> is 0..99.</summary>
+    internal static MonsterRarity RarityFor(int tier, int roll) => tier >= BossTier ? MonsterRarity.Unique
+        : roll < tier * RareChancePerTier ? MonsterRarity.Rare
+        : roll < tier * (RareChancePerTier + MagicChancePerTier) ? MonsterRarity.Magic : MonsterRarity.Normal;
 
     sealed class PlayerView
     {
@@ -913,7 +950,7 @@ public static class CrucibleEncounter
         if (grown.Count > 0)
             sends.Add(SendStates(player, grown));
 
-        int tier = 1 + step * TopSpawnTier / ChargeSteps;
+        int tier = SpawnTier(step);
         await Hold(player, encounter, pool, tier, sends);
         // "As you spawn additional monsters, they combine together to create larger and more fearsome foes."
         for (; tier < MaxTier; tier++)
@@ -935,11 +972,7 @@ public static class CrucibleEncounter
     static async Task Hold(Player player, EncounterState encounter, WorldObj pool, int tier, List<Task> sends)
     {
         if (encounter.Theme is not { } theme || CrucibleMonsters.VarietyForTier(theme, tier) is not { } variety) return;
-        // Higher tiers are more often magic or rare ("internal tiering system", GGG Q&A); the two bosses are unique.
-        int roll = Random.Shared.Next(100);
-        var rarity = tier >= BossTier ? MonsterRarity.Unique
-            : roll < tier * RareChancePerTier ? MonsterRarity.Rare
-            : roll < tier * (RareChancePerTier + MagicChancePerTier) ? MonsterRarity.Magic : MonsterRarity.Normal;
+        var rarity = RarityFor(tier, Random.Shared.Next(100));
         // Its damage is fixed when it is created, so it has the charge it formed at.
         int percent = (int)(encounter.Charge * 100);
         var scaling = CrucibleMonsters.ScalingMods(encounter.AreaLevel,
@@ -1041,6 +1074,7 @@ public static class CrucibleEncounter
                     (held.Body.BusyUntil, held.Body.Aggro, held.Body.EntranceGrace) = (now, true, false);
                     encounter.Monsters.Add(held.Id);
                     encounter.Bodies[held.Id] = held.Body;
+                    RecordRelease(player.Instance, held.Id, encounter.Charge);
                 }
             }
             foreach (var held in encounter.Held)
@@ -1066,6 +1100,12 @@ public static class CrucibleEncounter
     public static void OnKill(KillContext kill)
     {
         var player = kill.Player;
+        var body = kill.Monster;
+        if (body.ObjectId != 0 && player.Instance is { } instance
+            && kill.VarietyId.StartsWith(CrucibleDrops.CrucibleMonsterPrefix, StringComparison.Ordinal)
+            && instance.ContentState.TryRemove($"crucible.drop.{body.ObjectId}", out var charge))
+            RecordKill(instance, body.ObjectId, new(body, body.Rarity, body.Level, charge == "full" ? 1f : 0f));
+
         if (!HasForge(player, out var encounter) || encounter.Phase != Phase.Active) return;
         bool finished;
         lock (player.Area.Monsters)
@@ -1164,16 +1204,6 @@ public static class CrucibleEncounter
 
             Console.WriteLine($"[crucible] {CharacterName(channeller)} completed Forge: +{experience} XP on {type.Name} " +
                 $"(killed {encounter.KilledExperience}, revealed={revealedNow}, allocated={newlyAllocated})");
-        }
-
-        var allItems = ItemsFor(player);
-        if (CrucibleRemnants.RollGeodeDrop(allItems, encounter.AreaLevel, encounter.Charge >= 1f, GeodeDropRate, Random.Shared) is { } geode
-            && encounter.Device is { } dev)
-        {
-            var dropCell = player.Layout.Near((dev.X + 3, dev.Y + 3));
-            var worldItem = new WorldItemObject(dropCell.X, dropCell.Y, geode);
-            uint dropId = player.Instance.Ground.Add(worldItem, player);
-            await SendGroundItem(player, dropId, worldItem, null, justDropped: true);
         }
 
         // The channel skill goes with the completed Forge, and the items' new skills count.

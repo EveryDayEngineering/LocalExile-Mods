@@ -41,6 +41,8 @@ public static class CrucibleForgeOfTheTitans
         public List<WorldObject> Objects = [];
         // Both craft packets omit the station id. Only the last window opened by this player applies.
         public readonly ConditionalWeakTable<Player, WorldObject> ActiveStation = new();
+        /// <summary>Crucible monsters killed whose loot is still to roll (<see cref="CrucibleDrops"/>), by object id.</summary>
+        public readonly Dictionary<uint, SpawnedMonster> Kills = [];
     }
 
     static readonly ConditionalWeakTable<InstanceState, ForgeAreaState> Areas = new();
@@ -57,6 +59,7 @@ public static class CrucibleForgeOfTheTitans
             {
                 area.Stopped = true;
                 area.ActiveStation.Clear();
+                area.Kills.Clear();
                 ids = [.. area.Objects.Select(obj => obj.Id)];
             }
             CrucibleModule.RemoveObjects(instance, ids);
@@ -68,6 +71,22 @@ public static class CrucibleForgeOfTheTitans
     {
         if (player.Instance is { } instance && Areas.TryGetValue(instance, out var area))
             lock (area.Gate) area.ActiveStation.Remove(player);
+    }
+
+    /// <summary><see cref="GameEvents.Kill"/>: records a Crucible monster's body for its loot roll, which comes after.</summary>
+    public static void OnKill(KillContext kill)
+    {
+        if (kill.Monster.ObjectId == 0 || kill.Player.Instance is not { } instance || !Areas.TryGetValue(instance, out var area)
+            || !kill.VarietyId.StartsWith(CrucibleDrops.CrucibleMonsterPrefix, StringComparison.Ordinal)) return;
+        lock (area.Gate)
+            if (!area.Stopped) area.Kills[kill.Monster.ObjectId] = kill.Monster;
+    }
+
+    /// <summary>Takes the body <see cref="OnKill"/> recorded for this monster. Allocates nothing.</summary>
+    internal static SpawnedMonster? TakeKill(Player player, uint objectId)
+    {
+        if (objectId == 0 || player.Instance is not { } instance || !Areas.TryGetValue(instance, out var area)) return null;
+        lock (area.Gate) return area.Kills.Remove(objectId, out var body) ? body : null;
     }
 
     /// <summary>Populates Forge of the Titans once on <see cref="GameEvents.AreaGenerated"/>.</summary>
@@ -236,6 +255,10 @@ public static class CrucibleForgeOfTheTitans
         var tables = CrucibleTables.Current;
         var scaling = CrucibleMonsters.ScalingMods(area.Level);
         byte monsterLevel = (byte)Math.Clamp(area.Level, 1, 100);
+        // B3 (CrucibleDrops): the Remnant's "more Rare Monsters" and "more Unique Crucible Monsters" scale the packs.
+        var mods = MapModsOf(player) ?? MapMods.None;
+        int rarePercent = (int)Math.Round(CrucibleDrops.ForgeRarePercent * Math.Max(0, 1 + mods.Get(Stat.MapNumberOfRarePacksPlusPct) / 100.0));
+        double uniqueFactor = 1 + mods.Get(Stat.MapCrucibleUniqueMonstersPlusPct) / 100.0;
 
         int totalSpawned = 0;
 
@@ -246,7 +269,7 @@ public static class CrucibleForgeOfTheTitans
 
             // Ours: a random theme per spawner.
             var theme = CrucibleMonsters.ThemeFor(rng.Next(Math.Max(1, CrucibleMonsters.Pools.Count)), rng);
-            var pack = CrucibleMonsters.RollEndgamePack(tables, theme, rng);
+            var pack = CrucibleMonsters.RollEndgamePack(tables, theme, rng, rarePercent, uniqueFactor);
 
             for (int k = 0; k < pack.Count; k++)
             {

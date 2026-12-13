@@ -1,6 +1,6 @@
 # Crucible
 
-Brings back the **Crucible (3.21)** league as a selectable league (`Crucible`) with Weapon Passive Skill Trees, in-zone Crucible Forges, Magmatic Ore, Igneous/Crystalline Geodes, Primeval/Primordial Remnants, and the Forge of the Titans.
+Brings back the **Crucible (3.21)** league as a selectable league (`Crucible`) with Weapon Passive Skill Trees, in-zone Crucible Forges, Magmatic Ore, Igneous/Crystalline Geodes, Primeval/Primordial Remnants, the Crucible-only uniques, and the Forge of the Titans with its Remnant drop modifiers.
 
 ## Features
 
@@ -32,15 +32,47 @@ Brings back the **Crucible (3.21)** league as a selectable league (`Crucible`) w
 | `/crucible open` (alias `/crucible remnant`) | Opens Forge of the Titans from a `Primeval Remnant` or `Primordial Remnant` in the Map Device or inventory. |
 | `/crucible device` | Opens the classic 6-slot Map Device window without 3.29 Atlas node gating. |
 
+## Drops
+
+Crucible's own drops roll in each kill's loot (`GameEvents.Drops`), so map rules such as "Monsters drop no Items" apply to
+them. GGG never published most of these rates: every number marked *mod estimate* is ours and may change.
+
+Monsters released by an in-map Crucible Forge drop no ordinary loot (items, currency, gold, maps), as in 3.21: only the
+geodes and Crucible uniques below. Forge of the Titans monsters keep their ordinary loot.
+
+- **Igneous Geode**: each kill of a monster released by an in-map Crucible Forge, in areas of level 68 or higher. More in
+  higher-tier maps, and item quantity includes the nearby party bonus. Never in the Forge of the Titans.
+  *Mod estimate:* chance `0.003 × rarity × (1 + 0.05 × (area level − 68)) × quantity × geodeDropRate`, with rarity 1
+  (normal), 2 (magic) or 4 (rare, unique): about 0.15 to 0.20 geodes per full-charge encounter at area level 73 with 60%
+  quantity.
+- **Crystalline Geode**: each kill of a unique Forge monster when the Forge was charged to 100%, in areas of level 81 or
+  higher (*mod estimate*). Item quantity applies. *Mod estimate:* chance `0.006 × (1 + 0.05 × (area level − 68)) ×
+  quantity × geodeDropRate`, about 1 in 50 per full-charge T16 encounter.
+- **El'Abin's Visage, The Geomantic Gyre, The Redblade**: from monsters of in-map Crucible Forges and of the Forge of the
+  Titans, at or above their drop levels (43, 52 and 60, estimated). *Mod estimate:* chance `0.002 × rarity × quantity`
+  per kill, about 1 in 17 per full encounter. They also stay in LocalExile's general unique drop pool.
+- **Remnant drop modifiers in the Forge of the Titans**: each modifier rolls on its own, at its value in percent, for each
+  Rare or Unique Crucible monster (or Unique only, as its text says):
+  - a divination card whose reward is a unique weapon or shield;
+  - a Magmatic Ore holding 40,000 or 100,000 experience (half and half, *mod estimate*);
+  - a melee weapon, ranged weapon or shield with a revealed Crucible Passive Skill Tree (no experience, nothing
+    allocated, *mod estimate*);
+  - a unique melee weapon, ranged weapon or shield, by its drop weight, or (Primordial) a unique weapon or shield with a
+    tree;
+  - weapons and shields found fully linked, fully socketed, or corrupted with an implicit modifier: every weapon and
+    shield the area's kills drop. Fractured weapons and shields come from LocalExile itself.
+- **Rare monsters in the Forge of the Titans**: each non-boss pack monster is Rare at 10% (*mod estimate*), scaled by the
+  Remnant's "more Rare Monsters"; its "more Unique Crucible Monsters" scales the bosses.
+
 ## Settings
 
 Configured via `settings.json`:
 
-- `experienceMultiplier` (default `1`): Multiplier applied to Crucible weapon tree experience awarded on Forge completion.
-- `geodeDropRate` (default `1`): Multiplier applied to Igneous/Crystalline Geode drop chance from completed map Forges.
+- `experienceMultiplier` (default `1`, range `0.1–100`): Multiplier applied to Crucible weapon tree experience awarded on Forge completion.
+- `geodeDropRate` (default `1`, range `0–100`): Multiplier on each Crucible monster's Igneous and Crystalline Geode drop chance in maps. Zero disables these rolls without changing vendor rewards.
 
 ## Compatibility
 
-Requires LocalExile `0.7.2-beta` or later (includes the generic modding item hooks from `#1718`: `ItemModsWire`, `ItemExtraMods`, `GrantedPassives`, `CurrencyUse`, `CurrencyCrafted`, `MapDevice.MapArea.IsUniqueMapArea`).
+Requires LocalExile `0.7.3-beta` or later (the generic modding item hooks from `#1718`: `ItemModsWire`, `ItemExtraMods`, `GrantedPassives`, `CurrencyUse`, `CurrencyCrafted`, `MapDevice.MapArea.IsUniqueMapArea`; and, for the drops, `GameEvents.Drops` with `DropRoll.Made`/`Changes` and the game's `LootModifiersOf`, which `0.7.2-beta` does not have).
 
 Because this mod adds the `Crucible` league, installing, enabling, or disabling it requires restarting the LocalExile servers.

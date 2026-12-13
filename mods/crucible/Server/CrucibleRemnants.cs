@@ -377,18 +377,4 @@ public static class CrucibleRemnants
             "Crucible: 3.29's Atlas Map Device greys out Activate for standalone Remnants — type /crucible open, " +
             "use /crucible device for the classic Map Device, or put any map in the center slot and click Activate (only the Remnant is consumed).");
     }
-
-    // Our own numbers: GGG never published the geodes' drop rate or levels.
-    const double GeodeChance = 0.18;
-    const int GeodeAreaLevel = 68, CrystallineAreaLevel = 81;
-
-    /// <summary>The geode of a completed Forge in a map, one roll per encounter: Crystalline only from a full channel.</summary>
-    public static Item? RollGeodeDrop(ItemCatalog catalog, int areaLevel, bool fullCharge, double dropRate, Random random)
-    {
-        if (areaLevel < GeodeAreaLevel || dropRate <= 0) return null;
-        if (random.NextDouble() >= Math.Clamp(GeodeChance * dropRate, 0, 1)) return null;
-        bool uber = fullCharge && areaLevel >= CrystallineAreaLevel;
-        string id = uber ? CrucibleTables.CrystallineGeodeId : CrucibleTables.IgneousGeodeId;
-        return catalog.Find(id) is { Supported: true } type ? ItemCatalog.Create(type) : null;
-    }
 }
