@@ -1,4 +1,5 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <!-- LECE (formerly NativeMods) client plugin for mercenaries326: mercenaries326.Client.dll beside mod.json.
        It builds only with the SDK: from the checkout in -p:NativeModsRoot=<path> (or one beside this repository), or from
        the LocalExile.Client.Sdk package in the folder -p:ClientSdkFeed=<path> (.github/scripts/build-release.ps1). Without either it
@@ -15,6 +16,7 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
 
+    <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\LocalExile-ClientExtender\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\LocalExile-ClientExtender\</NativeModsRoot>
     <NativeModsRoot Condition="'$(NativeModsRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj')">$(MSBuildThisFileDirectory)..\..\..\..\NativeMods\</NativeModsRoot>
     <NativeModsDir Condition="'$(NativeModsRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NativeModsRoot)'))</NativeModsDir>
     <_SdkProjectPath Condition="'$(NativeModsDir)' != ''">$(NativeModsDir)src\LocalExile.Client.Sdk\LocalExile.Client.Sdk.csproj</_SdkProjectPath>
@@ -30,9 +32,16 @@
   <ItemGroup Condition="'$(_Sdk)' != ''">
     <!-- Compiled against LocalExile.Client.Sdk only (never copied: ClientModLoadContext unifies SDK from the host). -->
     <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_Sdk)' == 'project'" Private="false" />
-    <PackageReference Include="LocalExile.Client.Sdk" Version="1.2.3" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.6.11" Condition="'$(_Sdk)' == 'package'" ExcludeAssets="runtime" />
 
-    <!-- Copy the unified dual-side mod.json alongside mercenaries326.Client.dll for the LECE ClientModLoader. -->
+    <Compile Include="..\Mercenaries326Messages.cs" Link="Shared\Mercenaries326Messages.cs" />
+    <None Include="..\settings.json" Link="settings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\client-assets\**" Link="client-assets\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup Condition="'$(_Sdk)' == ''">
+    <BuildDependsOn />
+  </PropertyGroup>
 </Project>

@@ -1,48 +1,49 @@
 # 3.26 Mercenaries
 
-Brings Path of Exile 3.26 Mercenaries of Trarthus to every class and ascendancy from level 1:
+Hire permanent Mercenaries of Trarthus on any class or ascendancy. Win an **Exile** duel to keep a particular attribute type out of the next ten natural encounters on that character. All gameplay features work with the stock client through chat.
 
-- **Permanent mercenaries for all classes:** Grants `can_have_active_mercenary_follower` and all 7 `mercenary_can_use_unique_*` stats (Rings, Amulet, Belt, Helmet, Boots, Gloves, Weapons/Shields/Quivers) to every character.
-- **Unique Body Armours:** Allows permanent mercenaries to equip Unique Body Armours (enabled by default; configurable in `settings.json`).
-- **Optional all-zone spawning:** When enabled, spawns a mercenary encounter in every campaign combat zone, and in every map that can have one, once the character has reached The Mud Flats (never in The Twilight Strand, nor in The Coast / The Tidal Island before reaching The Mud Flats), scaled to player level. Boss arenas, maps where mercenaries are disabled and Ruthless campaigns stay without one.
-- **Luminary bonuses, on by default:** Every character gets bonuses of the Luminary ascendancy from level 1 unless you turn them off; each can be turned off on its own. Independently toggle Noble Blood's `-30%` damage penalty (off by default for 3.26 parity), Oath of Fealty, Golden Glory, Loyal Bodyguard, Bestowed Knighthood, Legendary Arms' `+8%` more damage per unique item, and all 7 Luminary small passives without double-stacking on Luminary characters.
+## Exile a mercenary
 
-## Optional client plugin for LECE (formerly NativeMods)
+Open the encounter and hover **EXILE** below the stock actions to see the mercenary's type, wager and remaining exclusions. Review the confirmation and choose **Start Duel**. In chat, `/merc326 exile` starts the duel immediately.
 
-This is a **dual mod** (`nativeClient.required = false`):
-
-- **With LECE 1.2.3 or later (`Client/` -> `mercenaries326.Client.dll`):** Unlocks the native **Hire** button in `EncounterMercenaryLoadout` for all classes and enables native drag-and-drop / Ctrl+click equipping of **Unique Body Armours** in `MercenaryLoadout`. The plugin activates automatically when this server mod is enabled and restores stock 3.29 client behavior immediately when disabled or unloaded.
-- **Without LECE (vanilla client):** All server mechanics work out of the box, with `/merc326 hire` and `/merc326 equip` chat commands providing graceful fallbacks for the two client-side UI gates.
+- Victory excludes the exact type. Exiling **Str/Dex** leaves **Str** and **Dex** eligible. You can have three types exiled at once. At the limit, choose which one to replace. Winning against an already exiled type resets its counter to ten.
+- The usual wager and refund rules apply. Losing or leaving forfeits the wager and leaves every exclusion unchanged. Exile awards no hire, temporary recruit, gear or Warrant, even with **Should Recruit** checked.
+- Each natural encounter uses one count when it spawns, including encounters forced by the all-zone setting. Areas without an encounter cost nothing. Warrant calls bypass the exclusions and consume no counts. The stock **Rematch** action still awards a Warrant.
+- Exclusions are saved in the character's mercenary roster. Disabling the mod pauses exclusion and countdown processing. Re-enabling it resumes them.
 
 ## Chat commands
 
-| Command | What it does |
+| Command | Effect |
 |---|---|
-| `/merc326` or `/merc326 status` | Shows active settings and whether the LECE client plugin is connected |
-| `/merc326 hire [join\|reserve]` | Vanilla client fallback: starts a permanent Hire duel on the current area's open mercenary encounter (`join` by default, or `reserve`) |
-| `/merc326 equip [1-3]` | Vanilla client fallback: equips an identified Unique Body Armour from your cursor or inventory onto your invited (or specified slot 1–3) permanent mercenary |
+| `/merc326`, `/merc326 status` or `/merc326 help` | Show settings, client status and exiled types with remaining counts. |
+| `/merc326 exile` | Wager gold on the current encounter. At three exclusions, the command lists replacement choices before taking a wager. |
+| `/merc326 exile replace <attr>` | Choose the active type to remove **on victory**, for example `/merc326 exile replace Str/Dex`. |
+| `/merc326 hire [join\|reserve]` | Start a permanent Hire duel. Victory invites the mercenary by default. Use `reserve` to keep them in reserve. |
+| `/merc326 equip [1-3]` | Equip the identified unique body armour on your cursor. With an empty cursor, the command accepts a single eligible item in your main or expanded inventory. Specify a slot when you have multiple permanent hires. Change reserve equipment in town or your hideout. |
+
+Type names are `Str`, `Dex`, `Int`, `Str/Dex`, `Str/Int`, `Dex/Int` and `Str/Dex/Int`. Case and slashes are optional. Only the owner can choose an encounter duel.
 
 ## Settings
 
-Editable in Waypoint or `data/mods/mercenaries326.json`:
+Edit these in Waypoint or in `data/mods/mercenaries326.json`. Saving settings or running `/mod_reload mercenaries326` refreshes the mod and preserves an invited permanent follower during a successful reload. Spawn settings apply to newly generated areas.
 
-| Setting | Default | Description |
+| Setting | Default | Effect |
 |---|---|---|
-| `allowUniqueBodyArmour` | `true` | Allow permanent mercenaries to equip Unique Body Armours |
-| `spawnInAllZones` | `false` | Spawn a mercenary in every campaign combat zone, and every map that can have one, after reaching The Mud Flats, scaled to player level |
-| `enableNobleBloodDamagePenalty` | `false` | Apply Luminary Noble Blood's `-30%` less Mercenary & Minion Damage penalty |
-| `enableOathOfFealty` | `true` | Link skills cost 50% less, infinite attachment duration, and you do not die when your linked permanent mercenary dies |
-| `enableGoldenGlory` | `true` | Additive Light Radius modifiers apply to Link Skill buff effect on your permanent mercenary |
-| `enableLoyalBodyguard` | `true` | 20% hit damage taken from nearest permanent mercenary before Life/ES (if higher life); 40% damage taken recouped as Life (if lower life) |
-| `enableBestowedKnighthood` | `true` | +50% permanent mercenary non-curse aura effect and 100% chance to taunt on hit |
-| `enableLegendaryArmsDamageBonus` | `true` | +8% more Mercenary & Minion Damage per equipped unique item |
-| `enableLuminarySmallNodes` | `true` | Grant all 7 Luminary small passives (+30% Mercenary & Minion Life, +45% Mercenary & Minion Damage, +20% Link Cast Speed, +35% Light Radius) |
+| `allowUniqueBodyArmour` | `true` | Allow permanent mercenaries to equip identified unique body armour. Turning this off blocks new placements. Already equipped armour stays equipped and its stats remain active until removed. |
+| `spawnInAllZones` | `false` | Force an encounter in eligible campaign combat zones from The Mud Flats onward and in eligible maps. In the campaign the mercenary scales to your level, bounded by the area level and ten levels above it. |
+| `scaleMapMercenaryLevelToPlayer` | `false` | Maps normally keep their area level. Enable this to raise a natural encounter to your level when higher, independently of all-zone spawning. |
+| `enableNobleBloodDamagePenalty` | `false` | Off removes the 30% less Mercenary and Minion Damage penalty even for a Luminary who allocated Noble Blood. On applies the penalty once to every class. |
+| `enableOathOfFealty` | `true` | Link skills cost 50% less and stay attached indefinitely. A linked permanent mercenary's death does not kill you. |
+| `enableGoldenGlory` | `true` | Light Radius increases and reductions apply to Link buff effect on your permanent mercenary. |
+| `enableLoyalBodyguard` | `true` | The nearest permanent mercenary takes 20% of hit damage before your Life or Energy Shield if their Life is higher. If lower, they recoup 40% of damage taken as Life. |
+| `enableBestowedKnighthood` | `true` | Grant permanent mercenaries 50% increased non-curse aura effect and 100% chance to taunt on hit. |
+| `enableLegendaryArmsDamageBonus` | `true` | Grant 8% more Mercenary and Minion Damage per equipped unique item. |
+| `enableLuminarySmallNodes` | `true` | Grant the five active small passives without duplicating allocated nodes. Together they add 30% Mercenary and Minion Life, 15% Mercenary and Minion Damage, 20% Link Cast Speed and 25% Light Radius. |
 
-Saving a setting, or `/mod_reload mercenaries326`, reloads the mod, which can send your active mercenary to the reserve: invite them again in town.
-Until your next area change, `/merc326 status` then shows LECE as a vanilla client; the plugin itself keeps working.
+All-zone spawning skips The Twilight Strand, non-combat hubs, boss arenas without encounters, Ruthless campaign areas and disabled maps. The Coast and The Tidal Island become eligible on backtracking after reaching The Mud Flats. Guaranteed campaign encounters, Warrants and explicit spawn vetoes retain their existing rules.
 
-## Compatibility
+## Compatibility and optional client plugin
 
-Version 1.1.1 requires a LocalExile build containing [#1968](https://github.com/LocalExile/LocalExile/pull/1968).
-LocalExile 0.7.4-beta and earlier lack the destination area fields. Use a build of main with that change
-for testing. The encounter roll uses the destination even when a player opens a map from a hideout.
+Version **1.2.0** targets LocalExile **0.7.4-beta** with the mercenary encounter, exile and reload hooks in `38c956d966`. Use a build containing those hooks. The optional client plugin targets Path of Exile 3.29.3c and 3.29.3d with **LECE 1.6.11** or later in the 1.x series, including the encounter panel and action slot in `42806391`. The version number alone does not establish that these upstream changes are present.
+
+LECE adds the Exile control and unlocks the native Hire button. The client declares raw access for the two LECE hook chains that handle Hire visibility and unique body armour placement. Both wait for confirmation from the current server session. Native drag and Ctrl+click require an identified unique body armour and a permanent-only roster. With a temporary recruit present, use `/merc326 equip <slot>` for a permanent hire. Temporary equipment remains locked.

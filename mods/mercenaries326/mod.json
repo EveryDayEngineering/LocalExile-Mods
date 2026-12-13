@@ -1,9 +1,9 @@
 {
   "id": "mercenaries326",
   "name": "3.26 Mercenaries",
-  "description": "Brings 3.26 Mercenaries of Trarthus to every class: permanent mercenaries, all unique slots including body armour, optional all-zone spawning from Mud Flats, and Luminary bonuses that are on by default and can each be turned off.",
+  "description": "Hire permanent mercenaries on any class, duel to exile attribute types for ten encounters, and customize unique armour, encounter levels and Luminary bonuses.",
   "author": "mrnamwen",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "compatibleClientVersions": [
     "0.7.4-beta"
   ],
@@ -17,19 +17,74 @@
   "nativeClient": {
     "required": false,
     "depends": [],
-    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "sdkVersionRange": ">=1.6.11 <2.0.0",
     "supportedBuilds": [
       "3.29.3d",
       "3.29.3c"
     ],
     "assembly": "mercenaries326.Client.dll",
     "rawAccess": true,
-    "rawAccessJustification": "Hooks GetPlayerAscendancyRow (0x242d3f0) and CanMercenaryEquipItem (0x2480d70) via HookEngine pre-chains to show the Encounter Hire button for all classes and allow Unique Body Armour on permanent mercenaries when the mercenaries326 server mod is active.",
+    "rawAccessJustification": "After server confirmation, LECE pre-hooks on GetPlayerAscendancyRow and CanMercenaryEquipItem enable Hire for all classes and identified unique body armour for permanent-only rosters when allowed.",
     "serverHalf": {
       "id": "mercenaries326",
-      "minVersion": "1.0.0",
+      "minVersion": "1.2.0",
       "supportsGracefulFallback": true,
       "channelName": "mercenaries326"
-    }
+    },
+    "payloadDir": "client-assets",
+    "overlays": [
+      "Metadata/UI/Mods/Mercenaries326/Exile.ui",
+      "Metadata/UI/Mods/Mercenaries326/ConfirmExile.ui"
+    ],
+    "spritePatches": [
+      {
+        "name": "Art/2DArt/UIImages/InGame/Mercenaries326ExileNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Mercenaries326/Exile.dds",
+        "x1": 0,
+        "y1": 0,
+        "x2": 46,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/Mercenaries326ExileNormal",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Mercenaries326/Exile.dds",
+        "x1": 0,
+        "y1": 64,
+        "x2": 62,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/Mercenaries326ExileHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Mercenaries326/Exile.dds",
+        "x1": 64,
+        "y1": 0,
+        "x2": 110,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/Mercenaries326ExileHover",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Mercenaries326/Exile.dds",
+        "x1": 64,
+        "y1": 64,
+        "x2": 126,
+        "y2": 124
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/Mercenaries326ExileDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Mercenaries326/Exile.dds",
+        "x1": 128,
+        "y1": 0,
+        "x2": 174,
+        "y2": 44
+      },
+      {
+        "name": "Art/2DArt/UIImages/InGame/4K/Mercenaries326ExileDown",
+        "texture": "Art/Textures/Interface/2D/2DArt/UIImages/Mods/Mercenaries326/Exile.dds",
+        "x1": 128,
+        "y1": 64,
+        "x2": 190,
+        "y2": 124
+      }
+    ]
   }
 }
