@@ -36,3 +36,8 @@ Edit through Waypoint or `data/mods/overlay.json`:
 ## Opt-In Loopback Playtest Control
 
 This mod opens **no** sockets. When launching the client with `LECE_CTL_PORT=<port>`, LECE itself hosts an authenticated `127.0.0.1` JSON control server and delegates `results`, `packets`, `drift`, `navigate`, and `cmd` actions to this mod via `IOverlayService.RegisterControlAction`.
+
+- POST `/action/cmd` with `{"command":"/overlay"}`. A queued command returns `{"queued":true,"requestId":1,"command":"/overlay","via":"overlay_bridge"}`. Match the ID in `/results` (latest 40 entries) for the server's `ok` result. A `chat_fallback` entry has `"status":"sent"` and `"ok":null` because chat provides no acknowledgement. A failed send returns `queued: false`. An area transfer can close the connection before a reply arrives.
+- `/action/packets` requests fresh counters and returns the latest cached snapshot with `receivedUtc` and `ageMs`. Poll again for the asynchronous reply. Before the first snapshot, `available` is false and `ageMs` is null.
+- `/action/drift` samples only after both positions stay still for 200 ms. Check `stationary` before interpreting the last sample. The history and peak reset on area changes or when posting `{"reset":true}`.
+- The hidden checklist HUD defaults to off. Enable it in Settings or on the Checklist page.

@@ -33,8 +33,9 @@ public sealed class OverlayMod : IMod, IDisposable
     const int MaxChunkJsonBytes = 48_000;
     const int MaxMinimapCacheEntries = 16;
 
-    sealed class PlayerCooldowns
+    sealed class PlayerState
     {
+        public readonly SemaphoreSlim CommandGate = new(1, 1);
         public long LastMinimapMs;
         public ushort LastMinimapHash;
         public uint LastMinimapSeed;
@@ -45,7 +46,7 @@ public sealed class OverlayMod : IMod, IDisposable
 
     readonly NativeBridgeProtocol _bridge = new();
     readonly List<IDisposable> _subscriptions = [];
-    readonly ConditionalWeakTable<Player, PlayerCooldowns> _cooldowns = new();
+    readonly ConditionalWeakTable<Player, PlayerState> _players = new();
     readonly object _minimapCacheGate = new();
     readonly Dictionary<MinimapCacheKey, string> _minimapCache = [];
     readonly Queue<MinimapCacheKey> _minimapCacheOrder = new();
@@ -84,7 +85,7 @@ public sealed class OverlayMod : IMod, IDisposable
         _subscriptions.Add(GameEvents.PlayerLeaving.Add(id, (player, _) =>
         {
             _bridge.Remove(player);
-            _cooldowns.Remove(player);
+            _players.Remove(player);
             return Task.CompletedTask;
         }));
 
@@ -114,7 +115,7 @@ public sealed class OverlayMod : IMod, IDisposable
         _subscriptions.Clear();
         _bridge.Clear();
         _bridge.SetLogger(null);
-        _cooldowns.Clear();
+        _players.Clear();
         lock (_minimapCacheGate)
         {
             _minimapCache.Clear();
@@ -424,26 +425,8 @@ public sealed class OverlayMod : IMod, IDisposable
         var sw = Stopwatch.StartNew();
         bool ok = false;
 
-        ChatCommands? previous = player.Commands;
-        ChatCommands? captureCmds = null;
         try
         {
-            // Build the full command table (core + modules + gm-commands + other mods) and redirect Reply into our capture buffer.
-            ChatCommands baseCmds = Program.Commands(player);
-            captureCmds = new ChatCommands
-            {
-                Send = baseCmds.Send,
-                Reply = text =>
-                {
-                    if (!string.IsNullOrEmpty(text))
-                    {
-                        foreach (string l in text.Split('\n'))
-                            AddCapturedLine(l.TrimEnd('\r'));
-                    }
-                    return Task.CompletedTask;
-                },
-            };
-
             // Handle /commands directly so output stays in the overlay Results drawer instead of chat.
             string[] parts = line[1..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length > 0 && (parts[0].Equals("commands", StringComparison.OrdinalIgnoreCase) || parts[0].Equals("com", StringComparison.OrdinalIgnoreCase)))
@@ -458,8 +441,7 @@ public sealed class OverlayMod : IMod, IDisposable
             }
             else
             {
-                player.Commands = captureCmds;
-                ok = await baseCmds.RunAsync(line).ConfigureAwait(false);
+                ok = await RunCapturedAsync(player, line, AddCapturedLine).ConfigureAwait(false);
                 if (!ok && captured.Count == 0 && parts.Length > 0)
                     AddCapturedLine($"Unknown command /{parts[0]}. Use Help tab or /commands.");
                 else if (captured.Count == 0 && ok)
@@ -471,14 +453,66 @@ public sealed class OverlayMod : IMod, IDisposable
             ok = false;
             AddCapturedLine($"Error: {ex.Message}");
         }
-        finally
-        {
-            if (captureCmds is not null && ReferenceEquals(player.Commands, captureCmds))
-                player.Commands = previous;
-        }
 
         sw.Stop();
         await SendCmdRespAsync(player, reqId, respLine, ok, Math.Round(sw.Elapsed.TotalMilliseconds, 2), captured).ConfigureAwait(false);
+    }
+
+    async Task<bool> RunCapturedAsync(Player player, string line, Action<string> append)
+    {
+        PlayerState state = _players.GetOrCreateValue(player);
+        await state.CommandGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // Leaving or unloading removes the state. Do not run requests queued behind a departing player.
+            if (!_players.TryGetValue(player, out var current) || current != state)
+                return false;
+
+            ChatCommands commands = Program.Commands(player);
+            // Handlers read player.Commands.Reply, but only replies in this async flow belong to this request.
+            var inCommand = new AsyncLocal<bool>();
+            var gate = new object();
+            bool active = true;
+            ChatCommands? previous = null;
+            var capture = new ChatCommands
+            {
+                Send = commands.Send,
+                Reply = text =>
+                {
+                    lock (gate)
+                    {
+                        if (active && inCommand.Value)
+                        {
+                            if (!string.IsNullOrEmpty(text))
+                                foreach (string part in text.Split('\n')) append(part.TrimEnd('\r'));
+                            return Task.CompletedTask;
+                        }
+                    }
+                    return (previous ?? commands).Reply(text);
+                },
+            };
+
+            previous = Interlocked.Exchange(ref player.Commands, capture);
+            try
+            {
+                inCommand.Value = true;
+                return await commands.RunAsync(line).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (gate) active = false;
+                inCommand.Value = false;
+                // ForgetCommands can replace our table with Emptied() during a reload. It copies Reply,
+                // so detach that copy too, without reattaching unloaded handlers or replacing fresh chat.
+                ChatCommands? installed = Interlocked.CompareExchange(ref player.Commands, previous, capture);
+                if (installed != capture && installed?.Reply == capture.Reply)
+                    Interlocked.CompareExchange(ref player.Commands, commands.Emptied(), installed);
+            }
+        }
+        finally
+        {
+            state.CommandGate.Release();
+        }
     }
 
     static string TruncateSafe(string s, int maxChars)
@@ -557,7 +591,7 @@ public sealed class OverlayMod : IMod, IDisposable
         _ = root;
         AreaLayout layout = player.Layout;
         long nowMs = Environment.TickCount64;
-        PlayerCooldowns cd = _cooldowns.GetOrCreateValue(player);
+        PlayerState cd = _players.GetOrCreateValue(player);
         if (cd.LastMinimapHash == layout.Hash && cd.LastMinimapSeed == player.Seed && nowMs - cd.LastMinimapMs < 1000)
             return;
         cd.LastMinimapMs = nowMs;
@@ -876,7 +910,7 @@ public sealed class OverlayMod : IMod, IDisposable
                         return;
                     }
                     long nowMs = Environment.TickCount64;
-                    PlayerCooldowns cd = _cooldowns.GetOrCreateValue(player);
+                    PlayerState cd = _players.GetOrCreateValue(player);
                     if (nowMs - cd.LastSaveMs < 1000)
                     {
                         await SendAckAsync(player, reqId, action, false, "Save now cooldown active (1 s).").ConfigureAwait(false);
@@ -963,7 +997,8 @@ public sealed class OverlayMod : IMod, IDisposable
         int limit = Math.Clamp(NativeBridgeProtocol.GetInt(root, "limit", 128), 8, 256);
         if (reset && packetsAllowed && _settings.AllowGmActions)
         {
-            Array.Clear(_outgoingCounts);
+            for (int i = 0; i < _outgoingCounts.Length; i++)
+                Interlocked.Exchange(ref _outgoingCounts[i], 0);
             Interlocked.Exchange(ref _totalOutgoing, 0);
             Interlocked.Exchange(ref _rateSampleTotal, 0);
             Volatile.Write(ref _outgoingRate, 0f);
