@@ -68,10 +68,14 @@ static class GmCommands
     // source and gone with the area. One owner per command, so /set_speed and /set_aoe never undo /set_stat's stats.
     static readonly object StatBuff = new(), SpeedBuff = new(), AoeBuff = new();
 
-    /// <summary>Why /item or /gem can't make a type the server doesn't support (BaseType.Supported is false).</summary>
+    // Through 0.7.3-beta Supported allows a Transformed item without its original, which crashes the inventory.
+    internal static bool CanCreateStandalone(ItemCatalog.BaseType type) =>
+        type.Supported && !type.Components.Contains("Transformed");
+
+    /// <summary>Why /item or /gem cannot create this type on its own.</summary>
     internal static string Unsupported(string name, ItemCatalog.BaseType type)
     {
-        // Unwritable components first: they are a reason on every core, Transformed only on one that refuses it.
+        // List unknown components first, even if the item also requires an original.
         var unwritable = type.Components.Where(c => !Item.Supported.Contains(c)).Distinct(StringComparer.Ordinal).ToList();
         if (unwritable.Count > 0)
             return $"{name} has components the server cannot write yet: {string.Join(", ", unwritable)}.";
@@ -247,7 +251,7 @@ static class GmCommands
                 return;
             }
             if (ItemsFor(player).Find(query) is not { } type) { await player.Commands!.Reply($"No item type \"{query}\""); return; }
-            if (!type.Supported)
+            if (!CanCreateStandalone(type))
             {
                 await player.Commands!.Reply(Unsupported($"{type}", type));
                 return;
@@ -700,7 +704,7 @@ static class GmCommands
             if (ItemsFor(player).Error is { } error) { await player.Commands!.Reply(error); return; }
             string query = string.Join(' ', args);
             if (ItemsFor(player).FindGem(query) is not var (type, variant) || ItemsFor(player).Gem(type) is not { } gem) { await player.Commands!.Reply($"No gem \"{query}\""); return; }
-            if (!type.Supported)
+            if (!CanCreateStandalone(type))
             {
                 await player.Commands!.Reply(Unsupported(variant.Name, type));
                 return;
