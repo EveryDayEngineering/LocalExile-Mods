@@ -10,6 +10,7 @@ using GameServer.Modules.PhreciaAscendancies.Classes.Polytheist;
 using GameServer.Modules.PhreciaAscendancies.Classes.Surfcaster;
 using GameServer.Modules.PhreciaAscendancies.Classes.BlindProphet;
 using GameServer.Modules.PhreciaAscendancies.Classes.ArchitectOfChaos;
+using GameServer.Modules.PhreciaAscendancies.Classes.ServantOfArakaali;
 
 namespace GameServer.Modules.PhreciaAscendancies;
 
@@ -32,6 +33,7 @@ internal sealed class PhreciaFamilyPolicy : IAscendancyFamilyPolicy
         SurfcasterClass.Descriptor,
         BlindProphetClass.Descriptor,
         ArchitectOfChaosClass.Descriptor,
+        ServantOfArakaaliClass.Descriptor,
     ];
 
     static readonly IReadOnlyDictionary<uint, int> GraphSelector =
