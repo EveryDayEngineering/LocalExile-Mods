@@ -15,6 +15,7 @@ using GameServer.Modules.PhreciaAscendancies.Classes.Wildspeaker;
 using GameServer.Modules.PhreciaAscendancies.Classes.BogShaman;
 using GameServer.Modules.PhreciaAscendancies.Classes.DaughterOfOshabi;
 using GameServer.Modules.PhreciaAscendancies.Classes.Herald;
+using GameServer.Modules.PhreciaAscendancies.Classes.Puppeteer;
 
 namespace GameServer.Modules.PhreciaAscendancies;
 
@@ -42,6 +43,7 @@ internal sealed class PhreciaFamilyPolicy : IAscendancyFamilyPolicy
         BogShamanClass.Descriptor,
         HeraldClass.Descriptor,
         DaughterOfOshabiClass.Descriptor,
+        PuppeteerClass.Descriptor,
     ];
 
     static readonly IReadOnlyDictionary<uint, int> GraphSelector =
