@@ -8,6 +8,7 @@ using GameServer.Modules.PhreciaAscendancies.Classes.AncestralCommander;
 using GameServer.Modules.PhreciaAscendancies.Classes.Paladin;
 using GameServer.Modules.PhreciaAscendancies.Classes.Polytheist;
 using GameServer.Modules.PhreciaAscendancies.Classes.Surfcaster;
+using GameServer.Modules.PhreciaAscendancies.Classes.BlindProphet;
 
 namespace GameServer.Modules.PhreciaAscendancies;
 
@@ -28,6 +29,7 @@ internal sealed class PhreciaFamilyPolicy : IAscendancyFamilyPolicy
         PaladinClass.Descriptor,
         PolytheistClass.Descriptor,
         SurfcasterClass.Descriptor,
+        BlindProphetClass.Descriptor,
     ];
 
     static readonly IReadOnlyDictionary<uint, int> GraphSelector =
