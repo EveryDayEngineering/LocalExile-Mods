@@ -53,8 +53,18 @@ public sealed class MirageMod : IMod, IDisposable
         // Only the players already in an area now: later arrivals build through AreaGenerated / PlayerEntered.
         var present = new System.Collections.Concurrent.ConcurrentDictionary<Player, byte>(
             global::Program.Instances.Snapshot().SelectMany(i => i.InGamePlayers()).Select(p => KeyValuePair.Create(p, (byte)0)));
+        // In a mirage, each frame also watches for a player near one of Zarokh's anomalies.
         mod.Lifetime.Own(GameEvents.AreaTick.Add(id, player =>
-            present.TryRemove(player, out _) && (MirageSource.NeedsBuild(player) || MirageRealm.NeedsBuild(player)) ? Rebuild() : null));
+        {
+            var rebuild = present.TryRemove(player, out _) && (MirageSource.NeedsBuild(player) || MirageRealm.NeedsBuild(player)) ? Rebuild() : null;
+            var watch = MirageRealm.Watch(player);
+            if (rebuild is null || watch is null) return rebuild ?? watch;
+            return async (p, seconds) =>
+            {
+                await rebuild(p, seconds);
+                await watch(p, seconds);
+            };
+        }));
         mod.Lifetime.Own(new Cleanup(() =>
         {
             MirageSource.Clear();
@@ -66,14 +76,14 @@ public sealed class MirageMod : IMod, IDisposable
 
     public void Dispose() => _log = null;
 
-    /// <summary>Area work that builds the player's encounter once, off the frame.</summary>
+    /// <summary>Area work that builds the player's encounter once, in the area's frame after this tick.</summary>
     static Func<Player, double, Task> Rebuild()
     {
         int started = 0;
         return (player, seconds) =>
         {
             if (Interlocked.Exchange(ref started, 1) == 0)
-                _ = MirageSource.Settle(Task.Run(async () =>
+                _ = MirageSource.Settle(AreaFrames.Start(async () =>
                 {
                     await MirageSource.Entered(player);
                     await MirageRealm.Entered(player);

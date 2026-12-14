@@ -17,15 +17,19 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
   each choice, and the Mirage has every wish chosen.
 - **The Mirage of the map.** After the wish a Djinn portal opens below the captive. It leads to a Mirage of the same
   map: the same layout, the mirage look and loading screen, the minimap revealed, the map's modifiers plus the wish.
-  The party shares one Mirage per map.
-- **The Astral Chain.** The Mirage holds an Astral Chain with three anchors, each guarded by an Astral Warden. Kill
-  the three wardens and the chain breaks ("MIRAGE COMPLETE"); a Silver Djinn's Currency Cache appears where it stood.
-  Back in the map, Varashta tells you the chain is broken ("The Astral Chain is broken.") when you come to her.
-- **Zarokh's anomalies.** Each Mirage holds a few packs of Zarokh's monsters; each may leave a Bronze, Silver or
-  Golden Djinn's Cache (currency, jewellery, weapons, armour or miscellaneous items).
-- **The way back** is the Djinn portal near the Mirage's entrance. The HUD's "Return to Mirage Portal" skill (F7)
-  takes you back to it from anywhere in the Mirage. Portal scrolls do not open in a Mirage. The map stays open while
-  its Mirage does, however long you stay in the Mirage.
+  You arrive where the captive stood in the map. The party shares one Mirage per map.
+- **The Astral Chain.** The Mirage holds an Astral Chain held by beams from three anchors, each guarded by an Astral
+  Warden. Each warden's death lets its beam go; kill the three and the chain breaks ("MIRAGE COMPLETE"); a Silver
+  Djinn's Currency Cache appears where it stood. Back in the map, Varashta tells you the chain is broken ("The Astral
+  Chain is broken.") when you come to her.
+- **Zarokh's anomalies.** Each Mirage holds 14 of Zarokh's anomalies. One wakes when you come near: it bursts into a
+  pack of Zarokh's monsters (Zarokh speaks at the first) and may leave a Bronze, Silver or Golden Djinn's Cache
+  (currency, jewellery, weapons, armour or miscellaneous items).
+- **The way back** is a portal labelled with the map's name, where the Djinn portal stands in the map. The HUD's
+  "Return to Mirage Portal" skill (F7) takes you back to the entrance from anywhere in the Mirage. Portal scrolls do not
+  open in a Mirage. The map stays open while its Mirage does, however long you stay in the Mirage.
+- **Again.** The Djinn portal stays open. A Mirage whose instance closed is made again; once its chain was broken, it
+  has the map's monsters but no chain, anomalies or caches.
 
 ### Wishes
 
@@ -50,9 +54,6 @@ The numbers are the wishes' 3.28 values; wishes whose effect LocalExile cannot a
 - The Mirage clusters of the Atlas passive tree (needs Atlas node support in LocalExile-ClientExtender).
 - The Ruthless and hard-mode wishes, the campaign wishes, and the wishes whose map effects LocalExile does not apply
   yet.
-- The chain's beams and the anomaly spawner objects: the anomalies spawn their packs when the Mirage is made.
-- A completed Mirage cannot be made again once its instance is gone.
-- The way back is labelled "Enter Mirage" (in 3.30 it shows the map's name).
 - The wish window has three places, so more than three cards are not offered.
 
 ## Chat commands
@@ -67,7 +68,7 @@ None.
 | `wish_rounds` | 1 | Wishes Varashta grants, one window each (5 at most) | `map_mirage_additional_wishes` |
 | `wish_choices` | 3 | Cards in each wish window (3 at most) | `map_mirage_additional_wish_choices` |
 | `wish_effect` | 0% | Increased effect of the wishes' percentages | `map_mirage_wish_effect_+%` |
-| `zarokh_anomalies` | 4 | Zarokh's anomalies in each Mirage (Meddling adds 12) | `map_mirage_astral_anomalies_+%` (increased, 40 at most) |
+| `zarokh_anomalies` | 14 | Zarokh's anomalies in each Mirage (Meddling adds 12) | `map_mirage_astral_anomalies_+%` (increased, 40 at most) |
 | `anomaly_rarity` | normal | Least rarity of the anomalies' monsters (normal, magic, rare) | `map_mirage_astral_anomaly_monsters_are_at_least_magic`, `..._at_least_rare` |
 | `cache_chance` | 50% | Chance for each anomaly to leave a Djinn's Cache | `map_mirage_djinn_cache_chance_+%` (increased) |
 | `chain_caches` | 1 | Djinn's Caches for breaking the Astral Chain (5 at most) | `map_mirage_additional_chain_caches` |

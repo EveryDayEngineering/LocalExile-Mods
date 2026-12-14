@@ -5,16 +5,31 @@ using GameServer.Core.Protocol.Instance;
 
 namespace LocalExile.Mods.Mirage;
 
-/// <summary>Where the mirage returns its players: the map instance and a cell beside its Djinn portal.</summary>
+/// <summary>
+/// Where the mirage returns its players: the map instance and a cell beside its Djinn portal. <see cref="Entry"/> is the
+/// mirage's entrance (the captive's cell, where 3.30 puts the players and F7 takes them) and <see cref="Exit"/> the way
+/// out's cell (the map's Djinn portal's, as in 3.30); a link kept before they existed has neither.
+/// </summary>
 sealed record ReturnLink(ushort Area, ulong Instance, int X, int Y)
 {
-    public override string ToString() => $"{Area},{Instance},{X},{Y}";
+    public (int X, int Y)? Entry { get; init; }
+    public (int X, int Y)? Exit { get; init; }
+
+    /// <summary>"area,instance,x,y" then, when either is known, "entryX,entryY,exitX,exitY" (empty for an unknown cell).</summary>
+    public override string ToString() =>
+        Entry is null && Exit is null
+            ? $"{Area},{Instance},{X},{Y}"
+            : $"{Area},{Instance},{X},{Y},{Entry?.X},{Entry?.Y},{Exit?.X},{Exit?.Y}";
 
     public static ReturnLink? Parse(string? text)
     {
         var parts = (text ?? "").Split(',');
-        return parts.Length == 4 && ushort.TryParse(parts[0], out ushort area) && ulong.TryParse(parts[1], out ulong instance)
-            && int.TryParse(parts[2], out int x) && int.TryParse(parts[3], out int y) ? new(area, instance, x, y) : null;
+        if (parts.Length is not (4 or 8) || !ushort.TryParse(parts[0], out ushort area) || !ulong.TryParse(parts[1], out ulong instance)
+            || !int.TryParse(parts[2], out int x) || !int.TryParse(parts[3], out int y))
+            return null;
+        (int X, int Y)? Cell(int at) =>
+            parts.Length > at + 1 && int.TryParse(parts[at], out int cx) && int.TryParse(parts[at + 1], out int cy) ? (cx, cy) : null;
+        return new ReturnLink(area, instance, x, y) { Entry = Cell(4), Exit = Cell(6) };
     }
 }
 
@@ -69,7 +84,8 @@ static class MirageSource
     static int GetInt(InstanceState instance, string key) => int.TryParse(Get(instance, key), out int v) ? v : 0;
     static bool Placed(InstanceState instance) => Get(instance, KeyPlaced) == "1";
     static bool Freed(InstanceState instance) => Get(instance, KeySpawned) == "1" && GetInt(instance, KeyGuards) <= 0;
-    static bool Completed(InstanceState instance) => Get(instance, KeyComplete) == "1";
+    /// <summary>The chain of this map's mirage is broken (a mirage made again is made broken).</summary>
+    public static bool Completed(InstanceState instance) => Get(instance, KeyComplete) == "1";
 
     /// <summary>The wishes chosen so far, in order.</summary>
     static int[] Chosen(InstanceState instance) => Rows(instance, KeyWish);
@@ -585,14 +601,10 @@ static class MirageSource
         {
             if (!await AreaInstances.Gone(player, area, existing))
             {
-                await Join(player, area, existing);
+                await Join(player, area, existing, Entrance(player, instance));
                 return;
             }
-            if (Completed(instance))
-            {
-                await PlayerOf(player).Tell("The Mirage has faded.");
-                return;
-            }
+            // Gone: a new one is made, broken already when its chain was (MirageRealm.Populated).
         }
 
         // One player makes the mirage; the others clicking meanwhile wait for it and join.
@@ -609,9 +621,10 @@ static class MirageSource
                 if (running is null) state.Entering = mine = new(TaskCreationOptions.RunContinuationsAsynchronously);
             }
         }
+        var entry = Entrance(player, instance);
         if (madeMeanwhile != 0)
         {
-            await Join(player, area, madeMeanwhile);
+            await Join(player, area, madeMeanwhile, entry);
             return;
         }
         if (running is not null)
@@ -619,7 +632,7 @@ static class MirageSource
             ulong created;
             try { created = await running.Task.WaitAsync(EnterWait); }
             catch (TimeoutException) { return; }
-            if (created != 0) await Join(player, area, created);
+            if (created != 0) await Join(player, area, created, entry);
             return;
         }
 
@@ -630,8 +643,9 @@ static class MirageSource
         }
 
         var back = MirageObjects.Walkable(player, (portal.X + 8, portal.Y));
-        var link = new ReturnLink(area, player.InstanceNumber, back.X, back.Y);
-        var transfer = new PendingTransfer(area, 0, true, AtSpawn: true)
+        // The mirage has the map's layout: its entrance is the captive's cell and its way out the Djinn portal's (3.30).
+        var link = new ReturnLink(area, player.InstanceNumber, back.X, back.Y) { Entry = entry, Exit = (portal.X, portal.Y) };
+        var transfer = new PendingTransfer(area, 0, true, AtSpawn: entry is null, ArriveAt: entry)
         {
             CopyOf = new InstanceCopy(instance, player.Seed) { ExtraStats = MirageData.MirageStats(wishes, MirageTuning.For(instance.KeptAreaStats)) },
             LoadingScreen = MirageData.MirageLoadingScreen,
@@ -654,7 +668,8 @@ static class MirageSource
         // The answer (Done) comes after the transfer is under way; a refusal may never answer: these end the wait too.
         _ = player.Connection.Ended.Task.ContinueWith(_ => Complete(0), TaskScheduler.Default);
         _ = Task.Delay(EnterWait).ContinueWith(_ => Complete(0), TaskScheduler.Default);
-        MirageMod.Log($"{CharacterName(player)}: enters a new Mirage of {player.Layout.Id} (wishes {string.Join(", ", wishes.Select(w => w.Name))})");
+        MirageMod.Log($"{CharacterName(player)}: enters a new Mirage of {player.Layout.Id} (wishes {string.Join(", ", wishes.Select(w => w.Name))})"
+            + (Completed(instance) ? "; its chain is broken already" : ""));
         try { await ChangeArea(player, transfer, "enters the Mirage"); }
         catch
         {
@@ -663,14 +678,18 @@ static class MirageSource
         }
     }
 
-    static Task Join(Player player, ushort area, ulong instance)
+    static Task Join(Player player, ushort area, ulong instance, (int X, int Y)? entry)
     {
         MirageMod.Log($"{CharacterName(player)}: joins the Mirage {instance}");
-        return ChangeArea(player, new PendingTransfer(area, instance, false, AtSpawn: true)
+        return ChangeArea(player, new PendingTransfer(area, instance, false, AtSpawn: entry is null, ArriveAt: entry)
         {
             LoadingScreen = MirageData.MirageLoadingScreen,
         }, "joins the Mirage");
     }
+
+    /// <summary>The mirage's entrance: the captive's cell (the mirage has the map's layout), walkable.</summary>
+    static (int X, int Y)? Entrance(Player player, InstanceState instance) =>
+        At(instance) is { } at ? MirageObjects.Walkable(player, at) : null;
 
     // ── Unload ─────────────────────────────────────────────────────────────────────────────────────────────────
 

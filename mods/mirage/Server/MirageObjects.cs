@@ -49,7 +49,9 @@ static class MirageObjects
         {
             if (name != t) continue;
             int size = int.TryParse(row.Text("positioned_object_size"), out int s) ? s : 1;
-            return new TypeInfo(ObjectTypes.Components(row), ObjectTypes.StateMachine(row, ObjectTypes.SharedStates()), size,
+            // Brackets reads nothing from the wire (the anomaly's, after its StateMachine: the indices stay).
+            var components = ObjectTypes.Components(row).Where(c => c != "Brackets").ToList();
+            return new TypeInfo(components, ObjectTypes.StateMachine(row, ObjectTypes.SharedStates()), size,
                 ObjectTypes.Flag(row, "positioned_blocking") == true);
         }
         return null;
@@ -89,13 +91,16 @@ static class MirageObjects
             Awake = true,
         };
 
-    /// <summary>Creates the object for the instance through one player (the area replays it to the others).</summary>
-    public static async Task<bool> Create(Player player, SharedObject obj, string log)
+    /// <summary>
+    /// Creates the object for the instance through one player (the area replays it to the others): a quest object of its
+    /// type, or <paramref name="body"/> (a portal, a beam). An id taken already (to list a portal first) is kept.
+    /// </summary>
+    public static async Task<bool> Create(Player player, SharedObject obj, string log, byte[]? body = null)
     {
         if (player.Closed || player.LeavingArea) return false;
-        obj.Id = player.TakeObjectId();
+        if (obj.Id == 0) obj.Id = player.TakeObjectId();
         uint id = obj.Id;
-        byte[] blob = InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(obj.Type), Quest(obj).Blob());
+        byte[] blob = InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(obj.Type), body ?? Quest(obj).Blob());
         bool sent = await SendWorldCreate(player, id, () => blob, log, wake: true, awaitBirth: false);
         if (sent && obj.Blocking)
             foreach (var member in Members(player)) Block(member, obj);

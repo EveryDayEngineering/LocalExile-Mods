@@ -42,12 +42,12 @@
     },
     "zarokh_anomalies": {
       "type": "integer",
-      "default": 4,
+      "default": 14,
       "min": 0,
-      "max": 12,
+      "max": 40,
       "step": 1,
       "label": "Zarokh Anomalies per Mirage",
-      "description": "Anomalies in each Mirage, each with a pack of Zarokh's monsters. The Wish for Meddling adds 12 more; a map's map_mirage_astral_anomalies_+% increases them (40 at most)."
+      "description": "Anomalies in each Mirage. One wakes when a player comes near, with a pack of Zarokh's monsters. The Wish for Meddling adds 12 more; a map's map_mirage_astral_anomalies_+% increases them (40 at most)."
     },
     "anomaly_rarity": {
       "type": "choice",

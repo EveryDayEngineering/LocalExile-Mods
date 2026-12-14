@@ -28,6 +28,20 @@ static class MirageData
     public const string CaptivePack = "FaridunOverworldHumanShieldPack";
     public static readonly string[] ZarokhPacks = ["FaridunWishZarokhMonsters1", "FaridunWishZarokhMonsters2", "FaridunWishZarokhMonsters3"];
 
+    // Zarokh's anomalies (MiscObjects 1684): the client idles them (activated 1) and plays their burst on activated 2.
+    public const string ZarokhSpawner = "Metadata/MiscellaneousObjects/Faridun/ZarokhSpawner";
+    public const ushort ZarokhRow = 800;                // NPCs: Zarokh, The Temporal
+    public const ushort AudioZarokhAnomaly = 25537;     // Zarokh_Mirage_Rescue_Random: "You are nothing but a pawn!" and others
+    public const int AnomalyRadius = 25;                // cells: a player this close wakes an anomaly
+
+    // The chain's beams, anchor to chain (3.30: SleepableServerBeamEffect "astralChain_large" to the chain's bone).
+    public const string ChainBeam = "FaridunAstralChainLarge";   // MiscBeams row 649
+    public const string ChainBone = "phys_tri_astralChain_large_01_jntBnd";
+
+    // The way out of a mirage: a portal labelled with the map's name in 3.30's Sekhema look
+    // (MicrotransactionPortalVariations Index 256: SekhemaPortal.ao).
+    public const ushort ExitPortalVariation = 256;
+
     // The F7 skill "Return to Mirage Portal" (GrantedEffects 768, ActiveSkills 106, ActionTypes 1331): the client shows
     // its HUD button and key in an area with FaridunRules when the player's skill list holds it. The id is 3.30's.
     public const ushort ReturnSkill = 0x8f54;
