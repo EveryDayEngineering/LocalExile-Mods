@@ -13,6 +13,7 @@ using GameServer.Modules.PhreciaAscendancies.Classes.ArchitectOfChaos;
 using GameServer.Modules.PhreciaAscendancies.Classes.ServantOfArakaali;
 using GameServer.Modules.PhreciaAscendancies.Classes.Wildspeaker;
 using GameServer.Modules.PhreciaAscendancies.Classes.BogShaman;
+using GameServer.Modules.PhreciaAscendancies.Classes.DaughterOfOshabi;
 using GameServer.Modules.PhreciaAscendancies.Classes.Herald;
 
 namespace GameServer.Modules.PhreciaAscendancies;
@@ -40,6 +41,7 @@ internal sealed class PhreciaFamilyPolicy : IAscendancyFamilyPolicy
         WildspeakerClass.Descriptor,
         BogShamanClass.Descriptor,
         HeraldClass.Descriptor,
+        DaughterOfOshabiClass.Descriptor,
     ];
 
     static readonly IReadOnlyDictionary<uint, int> GraphSelector =
