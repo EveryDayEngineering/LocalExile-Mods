@@ -29,12 +29,12 @@ static class MirageCaches
         return reached;
     }
 
-    /// <summary>Opens a cache once: its animation, then its items for the instance.</summary>
-    public static async Task Open(Player player, SharedObject cache, string kind, int tier)
+    /// <summary>Opens a cache once: its animation, then its items for the instance. True when this call opened it.</summary>
+    public static async Task<bool> Open(Player player, SharedObject cache, string kind, int tier)
     {
         lock (cache)
         {
-            if (cache.Opened || cache.Removed) return;
+            if (cache.Opened || cache.Removed) return false;
             cache.Opened = true;
         }
         uint id = cache.Id;
@@ -43,11 +43,19 @@ static class MirageCaches
         bool loot = Environment.GetEnvironmentVariable("Game_DROPS") != "0" && GameEvents.AllowsLoot(player);
         if (loot)
         {
+            List<ItemDrops.Drop> drops;
             var rng = AreaRng(player);
-            var accepts = Accepts(kind);
-            int count = kind == "Jewel" ? tier : tier switch { 1 => 2, 2 => 3, _ => 5 };
-            var drops = DropsFor(player).Container(MirageSource.Level(player), count, 50 * (tier - 1), rng, accepts).ToList();
-            GameEvents.RunChestDrops(player, "mirage", cache.Type, drops);
+            try
+            {
+                int count = kind == "Jewel" ? tier : tier switch { 1 => 2, 2 => 3, _ => 5 };
+                drops = [.. DropsFor(player).Container(MirageSource.Level(player), count, 50 * (tier - 1), rng, Accepts(kind))];
+                GameEvents.RunChestDrops(player, "mirage", cache.Type, drops);
+            }
+            catch
+            {
+                lock (cache) cache.Opened = false;   // nothing dropped yet: the cache can be opened again
+                throw;
+            }
             foreach (var drop in ItemDrops.Stacked(drops))
             {
                 var at = player.Layout.Near((x + rng.Next(-2, 3), y + rng.Next(-2, 3)));
@@ -63,6 +71,7 @@ static class MirageCaches
             if (icon >= 0) await SendWorldRecord(player, id, InstanceEntities.HideMinimapIcon(id, (byte)icon), null);
             await ChestAnimations.Open(player, id);
         });
+        return true;
     }
 
     static Func<ItemCatalog.BaseType, bool>? Accepts(string kind) => kind switch

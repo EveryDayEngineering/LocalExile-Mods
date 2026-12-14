@@ -46,6 +46,14 @@ public sealed class MirageMod : IMod, IDisposable
         mod.Lifetime.Own(GameEvents.ObjectUse.Add(id, async (player, use, requestedAt) =>
             await MirageSource.Use(player, use, requestedAt) || await MirageRealm.Use(player, use, requestedAt)));
         mod.Lifetime.Own(GameEvents.PortalBlocked.Add(id, MirageSource.IsMirage));
+
+        // A reload while players are in a map with the encounter (or in a mirage): the objects were removed by the old
+        // load's cleanup, so each such player builds them again from the instance's ContentState on its next frame.
+        // Only the players already in an area now: later arrivals build through AreaGenerated / PlayerEntered.
+        var present = new System.Collections.Concurrent.ConcurrentDictionary<Player, byte>(
+            global::Program.Instances.Snapshot().SelectMany(i => i.InGamePlayers()).Select(p => KeyValuePair.Create(p, (byte)0)));
+        mod.Lifetime.Own(GameEvents.AreaTick.Add(id, player =>
+            present.TryRemove(player, out _) && (MirageSource.NeedsBuild(player) || MirageRealm.NeedsBuild(player)) ? Rebuild() : null));
         mod.Lifetime.Own(new Cleanup(() =>
         {
             MirageSource.Clear();
@@ -56,6 +64,22 @@ public sealed class MirageMod : IMod, IDisposable
     }
 
     public void Dispose() => _log = null;
+
+    /// <summary>Area work that builds the player's encounter once, off the frame.</summary>
+    static Func<Player, double, Task> Rebuild()
+    {
+        int started = 0;
+        return (player, seconds) =>
+        {
+            if (Interlocked.Exchange(ref started, 1) == 0)
+                _ = MirageSource.Settle(Task.Run(async () =>
+                {
+                    await MirageSource.Entered(player);
+                    await MirageRealm.Entered(player);
+                }));
+            return Task.CompletedTask;
+        };
+    }
 
     sealed class Cleanup(Action clean) : IDisposable
     {

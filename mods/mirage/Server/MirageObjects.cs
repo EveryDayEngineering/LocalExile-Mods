@@ -97,7 +97,8 @@ static class MirageObjects
         uint id = obj.Id;
         byte[] blob = InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(obj.Type), Quest(obj).Blob());
         bool sent = await SendWorldCreate(player, id, () => blob, log, wake: true, awaitBirth: false);
-        if (sent && obj.Blocking) Block(player, obj);
+        if (sent && obj.Blocking)
+            foreach (var member in Members(player)) Block(member, obj);
         return sent;
     }
 

@@ -5,8 +5,18 @@ using GameServer.Core.Protocol.Instance;
 
 namespace LocalExile.Mods.Mirage;
 
-/// <summary>Where the mirage returns its players: the map instance and the cell in front of its Djinn portal.</summary>
-sealed record ReturnLink(WeakReference<InstanceState> Source, ushort Area, ulong Instance, int X, int Y);
+/// <summary>Where the mirage returns its players: the map instance and a cell beside its Djinn portal.</summary>
+sealed record ReturnLink(ushort Area, ulong Instance, int X, int Y)
+{
+    public override string ToString() => $"{Area},{Instance},{X},{Y}";
+
+    public static ReturnLink? Parse(string? text)
+    {
+        var parts = (text ?? "").Split(',');
+        return parts.Length == 4 && ushort.TryParse(parts[0], out ushort area) && ulong.TryParse(parts[1], out ulong instance)
+            && int.TryParse(parts[2], out int x) && int.TryParse(parts[3], out int y) ? new(area, instance, x, y) : null;
+    }
+}
 
 /// <summary>The captive djinn in a map: its guards, Varashta, the wish and the portal into the mirage.</summary>
 static class MirageSource
@@ -15,15 +25,19 @@ static class MirageSource
     const int SpotSalt = 0x67650001;
     const int OfferSalt = 0x67650002;
 
-    // ContentState keys of the map instance.
+    /// <summary>How long a click on the portal waits for another player's mirage to be made.</summary>
+    static readonly TimeSpan EnterWait = TimeSpan.FromSeconds(30);
+
+    // ContentState keys of the map instance (they outlive a reload of the mod).
     const string KeyPlaced = "mirage.source";     // "1" placed, "0" rolled against or no spot
     const string KeyAt = "mirage.at";             // the Initiator's "x,y"
     const string KeyGuards = "mirage.guards";     // guards alive
     const string KeySpawned = "mirage.spawned";   // "1" once the guards were spawned
     const string KeyOffer = "mirage.offer";       // the three FaridunWishes rows
     const string KeyWish = "mirage.wish";         // the chosen row
-    const string KeyMirage = "mirage.instance";   // the mirage's instance id
+    public const string KeyMirage = "mirage.instance";   // the mirage's instance id
     public const string KeyComplete = "mirage.complete";
+    const string KeyTold = "mirage.told";         // "1" once the Initiator said "The Astral Chain is broken."
 
     sealed class State
     {
@@ -32,20 +46,24 @@ static class MirageSource
         public SharedObject? Initiator;
         public SharedObject? Portal;
         public readonly HashSet<uint> Guards = [];
-        public string? GuardVariety;
+        public readonly HashSet<uint> Seen = [];        // guard kills counted by variety (after a reload)
+        public readonly HashSet<string> Greeted = [];   // characters Varashta greeted here
         public TaskCompletionSource<ulong>? Entering;
     }
 
     static readonly ConditionalWeakTable<InstanceState, State> States = new();
 
-    /// <summary>Each mirage instance's way back, by the mirage's instance id.</summary>
-    public static readonly ConcurrentDictionary<ulong, ReturnLink> Links = new();
+    /// <summary>A new mirage's way back, from the transfer's answer until the mirage keeps it (<see cref="MirageRealm"/>).</summary>
+    static readonly ConcurrentDictionary<ulong, (ReturnLink Link, DateTime At)> Handover = new();
+
+    public static ReturnLink? TakeLink(ulong mirage) => Handover.TryRemove(mirage, out var entry) ? entry.Link : null;
 
     static string Get(InstanceState instance, string key) => instance.ContentState.GetValueOrDefault(key) ?? "";
     static int GetInt(InstanceState instance, string key) => int.TryParse(Get(instance, key), out int v) ? v : 0;
     static bool Placed(InstanceState instance) => Get(instance, KeyPlaced) == "1";
     static bool Freed(InstanceState instance) => Get(instance, KeySpawned) == "1" && GetInt(instance, KeyGuards) <= 0;
     static int? Wish(InstanceState instance) => int.TryParse(Get(instance, KeyWish), out int v) ? v : null;
+    static bool Completed(InstanceState instance) => Get(instance, KeyComplete) == "1";
 
     static (int X, int Y)? At(InstanceState instance)
     {
@@ -59,6 +77,22 @@ static class MirageSource
 
     public static bool IsMirage(Player player) =>
         player.Instance?.KeptAreaStats is { } stats && stats.GetValueOrDefault(MirageData.StatRecreated) > 0;
+
+    /// <summary>A map instance holding a captive djinn.</summary>
+    public static bool Holds(Player player) => player.Instance is { } instance && !IsMirage(player) && Placed(instance);
+
+    /// <summary>The player's map holds a captive whose objects this load of the mod has not made yet (after a reload).</summary>
+    public static bool NeedsBuild(Player player) =>
+        Holds(player) && (!States.TryGetValue(player.Instance, out var state) || !state.Built);
+
+    /// <summary>The map instance whose mirage this is, while it lives.</summary>
+    public static InstanceState? SourceOf(ulong mirage)
+    {
+        string id = mirage.ToString();
+        foreach (var instance in global::Program.Instances.Snapshot())
+            if (instance.ContentState.GetValueOrDefault(KeyMirage) == id && Placed(instance)) return instance;
+        return null;
+    }
 
     static int MapStat(Player player, string name) =>
         (player.Instance.KeptAreaStats ?? AreaLeagueStats(player)).GetValueOrDefault(global::Stat.Of(name));
@@ -112,23 +146,24 @@ static class MirageSource
             + $"wishes {string.Join(", ", offer.Select(w => $"{w.Name} ({w.Row})"))}");
     }
 
-    // ── Building the shared objects (once per instance) and each player's view ─────────────────────────────────
+    // ── Building the shared objects (once per instance and load of the mod) and each player's view ─────────────
 
     public static async Task Generated(Player player)
     {
-        if (player.Instance is not { } instance || !Placed(instance) || IsMirage(player)) return;
-        await Build(player, instance);
+        if (!Holds(player)) return;
+        await Build(player, player.Instance);
     }
 
     public static async Task Entered(Player player)
     {
-        if (player.Instance is not { } instance || !Placed(instance) || IsMirage(player)) return;
+        if (!Holds(player)) return;
+        var instance = player.Instance;
         var state = await Build(player, instance);
         if (state is null) return;
         if (state.Initiator is { } initiator) MirageObjects.Block(player, initiator);
         if (state.Portal is { } portal) MirageObjects.Block(player, portal);
-        if (Freed(instance)) await ShowVarashta(player, instance, greet: Wish(instance) is null);
-        if (Get(instance, KeyComplete) == "1") _ = Settle(ChainBrokenLine(player, instance, state));
+        if (Freed(instance)) await ShowVarashta(player, instance, state, greet: true);
+        if (Completed(instance) && Get(instance, KeyTold) != "1") _ = Settle(ChainBrokenLine(player, instance, state));
     }
 
     static async Task<State?> Build(Player player, InstanceState instance)
@@ -141,13 +176,8 @@ static class MirageSource
             if (At(instance) is not { } at) return null;
             state.Built = true;
 
-            // After a reload the guards that are still alive cannot be told apart: the captive counts as freed.
-            if (Get(instance, KeySpawned) == "1" && state.Guards.Count == 0 && GetInt(instance, KeyGuards) > 0)
-                instance.ContentState[KeyGuards] = "0";
-
-            int guards = GetInt(instance, KeyGuards);
-            int stage = Get(instance, KeyComplete) == "1" ? 2 : Wish(instance) is null ? 0 : 1;
-            int warlock = Freed(instance) ? 4 : guards;
+            int stage = Completed(instance) ? Get(instance, KeyTold) == "1" ? 3 : 2 : Wish(instance) is null ? 0 : 1;
+            int warlock = Freed(instance) ? 4 : GetInt(instance, KeyGuards);
             if (MirageObjects.Describe(MirageData.Initiator, at.X, at.Y, clickable: true,
                     ("activated", stage), ("warlock", warlock)) is { } initiator
                 && await MirageObjects.Create(player, initiator, $"Mirage: the captive djinn at ({at.X}, {at.Y})"))
@@ -161,6 +191,11 @@ static class MirageSource
             }
             return state;
         }
+        catch (Exception e) when (e is not (IOException or ObjectDisposedException or OperationCanceledException))
+        {
+            MirageMod.Log($"{CharacterName(player)}: the captive djinn could not be built: {e}");
+            return state;
+        }
         finally { state.Gate.Release(); }
     }
 
@@ -168,20 +203,26 @@ static class MirageSource
     {
         byte level = Level(player);
         var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ SpotSalt);
-        if (Monsters.Find(MirageData.CaptiveGuard) is { Supported: true } guard)
+        try
         {
-            state.GuardVariety = guard.Id;
-            for (int i = 0; i < MirageData.CaptiveGuards; i++)
-            {
-                double angle = Math.PI * 2 * i / MirageData.CaptiveGuards + rng.NextDouble() * 0.5;
-                var cell = MirageObjects.Walkable(player, (at.X + (int)Math.Round(Math.Cos(angle) * 9), at.Y + (int)Math.Round(Math.Sin(angle) * 9)));
-                uint id = await SpawnMonster(player, guard, level, MonsterRarity.Rare, cell.X, cell.Y, alone: false,
-                    placement: MonsterPlacement.Established, instanceOwned: true);
-                if (id != 0) lock (state.Guards) state.Guards.Add(id);
-            }
+            if (Monsters.Find(MirageData.CaptiveGuard) is { Supported: true } guard)
+                for (int i = 0; i < MirageData.CaptiveGuards; i++)
+                {
+                    double angle = Math.PI * 2 * i / MirageData.CaptiveGuards + rng.NextDouble() * 0.5;
+                    var cell = MirageObjects.Walkable(player, (at.X + (int)Math.Round(Math.Cos(angle) * 9), at.Y + (int)Math.Round(Math.Sin(angle) * 9)));
+                    uint id = await SpawnMonster(player, guard, level, MonsterRarity.Rare, cell.X, cell.Y, alone: false,
+                        placement: MonsterPlacement.Established, instanceOwned: true);
+                    if (id != 0) lock (state.Guards) state.Guards.Add(id);
+                }
         }
-        lock (state.Guards) instance.ContentState[KeyGuards] = state.Guards.Count.ToString();
+        finally
+        {
+            // The count is what really lives: no guards (or none left after an error) frees the captive at once.
+            lock (state.Guards) instance.ContentState[KeyGuards] = state.Guards.Count.ToString();
+        }
         if (state.Guards.Count == 0) MirageMod.Log($"{CharacterName(player)}: the captive's guards could not be spawned; she is free");
+        else if (state.Initiator is { } initiator && state.Guards.Count != MirageData.CaptiveGuards)
+            await MirageObjects.SetStates(player, initiator, ("warlock", state.Guards.Count));
         await SpawnPack(player, MirageData.CaptivePack, at, level, rng);
     }
 
@@ -216,15 +257,19 @@ static class MirageSource
     public static async Task Killed(MonsterKill kill)
     {
         var player = kill.Player;
-        if (player.Instance is not { } instance || !Placed(instance) || !States.TryGetValue(instance, out var state)) return;
+        if (!Holds(player) || !States.TryGetValue(player.Instance, out var state)) return;
+        var instance = player.Instance;
         int left;
         lock (state.Guards)
         {
-            bool mine = kill.Monster.ObjectId != 0
-                ? state.Guards.Remove(kill.Monster.ObjectId)
-                : state.Guards.Count > 0 && kill.Monster.VarietyId == state.GuardVariety && state.Guards.Remove(state.Guards.First());
+            uint id = kill.Monster.ObjectId;
+            int alive = GetInt(instance, KeyGuards);
+            // Party members each hear the kill: a guard counts once, by its object id. After a reload the ids are gone and
+            // the guards still alive are known by their variety.
+            bool mine = id != 0 && state.Guards.Remove(id)
+                || state.Guards.Count == 0 && alive > 0 && kill.Monster.VarietyId == GuardVariety() && (id == 0 || state.Seen.Add(id));
             if (!mine) return;
-            left = state.Guards.Count;
+            left = Math.Max(0, alive - 1);
             instance.ContentState[KeyGuards] = left.ToString();
         }
         if (state.Initiator is { } initiator)
@@ -232,10 +277,12 @@ static class MirageSource
         if (left > 0) return;
         MirageMod.Log($"{CharacterName(player)}: the captive djinn's guards are dead; Varashta is free");
         foreach (var member in MirageObjects.Members(player).ToList())
-            await ShowVarashta(member, instance, greet: true);
+            await ShowVarashta(member, instance, state, greet: true);
     }
 
-    static async Task ShowVarashta(Player player, InstanceState instance, bool greet)
+    static string? GuardVariety() => Monsters.Find(MirageData.CaptiveGuard)?.Id;
+
+    static async Task ShowVarashta(Player player, InstanceState instance, State state, bool greet)
     {
         if (At(instance) is not { } at || Npcs.Find(MirageData.VarashtaNpc) is not { Supported: true } npc) return;
         uint npcId;
@@ -248,7 +295,9 @@ static class MirageSource
         // "Make a Wish" stays offered until this map's wish is chosen (the flag is a character's).
         await SetQuestFlags(player, [MirageData.WishSelectedFlag], on: Wish(instance) is not null);
         await SendPlayerQuestFlags(player);
-        if (greet && npcId != 0 && Wish(instance) is null)
+        bool first;
+        lock (state.Greeted) first = state.Greeted.Add(CharacterName(player));
+        if (greet && first && npcId != 0 && Wish(instance) is null)
             await Send(player, InstanceNpcs.TextAudio(npcId, MirageData.VarashtaRow, MirageData.AudioIntro), "0x01d4 Varashta: intro");
     }
 
@@ -259,6 +308,8 @@ static class MirageSource
         if (initiator.State("activated") < 2) await MirageObjects.SetStates(player, initiator, ("activated", 2));
         await AreaDelay(player, 2);
         if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+        if (!instance.SetState(KeyTold)) return;
+        instance.ContentState[KeyTold] = "1";
         await MirageObjects.SetStates(player, initiator, ("activated", 3));
     }
 
@@ -268,8 +319,8 @@ static class MirageSource
     public static async Task<bool> RulesetEvent(Player player, uint npcId, SpawnedNpc npc, NpcCatalog.Talk talk, string ev)
     {
         if (!string.Equals(ev, MirageData.WishesEvent, StringComparison.OrdinalIgnoreCase)) return false;
-        if (player.Instance is not { } instance || !Placed(instance)) return false;
-        await SendOffer(player, instance);
+        if (!Holds(player)) return false;
+        await SendOffer(player, player.Instance);
         return true;
     }
 
@@ -341,43 +392,61 @@ static class MirageSource
 
     public static async Task<bool> Use(Player player, InstanceTransfer.UseSkillOnObject use, double requestedAt)
     {
-        if (player.Instance is not { } instance || !Placed(instance) || !States.TryGetValue(instance, out var state)) return false;
+        if (!Holds(player) || !States.TryGetValue(player.Instance, out var state)) return false;
         SharedObject? target = state.Initiator is { } i && i.Id == use.TargetId ? i
             : state.Portal is { } p && p.Id == use.TargetId ? p : null;
         if (target is null) return false;
         if (!await MirageCaches.WalkUp(player, use, requestedAt, target)) return true;
-        if (ReferenceEquals(target, state.Initiator)) await SendOffer(player, instance);
-        else await Enter(player, instance, state);
+        if (ReferenceEquals(target, state.Initiator)) await SendOffer(player, player.Instance);
+        else await Enter(player, player.Instance, state);
         return true;
     }
+
+    static ulong Made(InstanceState instance) => ulong.TryParse(Get(instance, KeyMirage), out ulong id) ? id : 0;
 
     static async Task Enter(Player player, InstanceState instance, State state)
     {
         if (Wish(instance) is not { } row || MirageData.ByRow(row) is not { } wish || state.Portal is not { } portal) return;
         ushort area = player.Layout.Hash;
-        if (ulong.TryParse(Get(instance, KeyMirage), out ulong existing) && existing != 0)
+        ulong existing = Made(instance);
+        if (existing != 0)
         {
             if (!await AreaInstances.Gone(player, area, existing))
             {
                 await Join(player, area, existing);
                 return;
             }
-            if (Get(instance, KeyComplete) == "1")
+            if (Completed(instance))
             {
                 await PlayerOf(player).Tell("The Mirage has faded.");
                 return;
             }
         }
 
-        TaskCompletionSource<ulong>? running, mine = null;
+        // One player makes the mirage; the others clicking meanwhile wait for it and join.
+        TaskCompletionSource<ulong>? running = null, mine = null;
+        ulong madeMeanwhile;
         lock (state)
         {
-            running = state.Entering;
-            if (running is null) state.Entering = mine = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            // The answer writes the id before it clears Entering (under this lock): read it again here.
+            madeMeanwhile = Made(instance);
+            if (madeMeanwhile == existing)
+            {
+                madeMeanwhile = 0;
+                running = state.Entering;
+                if (running is null) state.Entering = mine = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+        if (madeMeanwhile != 0)
+        {
+            await Join(player, area, madeMeanwhile);
+            return;
         }
         if (running is not null)
         {
-            ulong created = await running.Task;
+            ulong created;
+            try { created = await running.Task.WaitAsync(EnterWait); }
+            catch (TimeoutException) { return; }
             if (created != 0) await Join(player, area, created);
             return;
         }
@@ -388,7 +457,8 @@ static class MirageSource
             lock (state) if (ReferenceEquals(state.Entering, mine)) state.Entering = null;
         }
 
-        var link = new ReturnLink(new WeakReference<InstanceState>(instance), area, player.InstanceNumber, portal.X, portal.Y + 4);
+        var back = MirageObjects.Walkable(player, (portal.X + 8, portal.Y));
+        var link = new ReturnLink(area, player.InstanceNumber, back.X, back.Y);
         var transfer = new PendingTransfer(area, 0, true, AtSpawn: true)
         {
             CopyOf = new InstanceCopy(instance, player.Seed) { ExtraStats = MirageData.MirageStats(wish) },
@@ -398,18 +468,25 @@ static class MirageSource
                 ulong id = response.Ok ? response.Instance : 0;
                 if (id != 0)
                 {
-                    foreach (var (old, gone) in Links)
-                        if (!gone.Source.TryGetTarget(out _)) Links.TryRemove(old, out _);
-                    Links[id] = link;
+                    var now = DateTime.UtcNow;
+                    foreach (var (old, entry) in Handover)
+                        if (now - entry.At > TimeSpan.FromMinutes(10)) Handover.TryRemove(old, out _);
+                    Handover[id] = (link, now);
                     instance.ContentState[KeyMirage] = id.ToString();
                 }
                 Complete(id);
             },
         };
+        // The answer (Done) comes after the transfer is under way; a refusal may never answer: these end the wait too.
         _ = player.Connection.Ended.Task.ContinueWith(_ => Complete(0), TaskScheduler.Default);
+        _ = Task.Delay(EnterWait).ContinueWith(_ => Complete(0), TaskScheduler.Default);
         MirageMod.Log($"{CharacterName(player)}: enters a new Mirage of {player.Layout.Id} (wish {wish.Name})");
         try { await ChangeArea(player, transfer, "enters the Mirage"); }
-        finally { Complete(0); }
+        catch
+        {
+            Complete(0);
+            throw;
+        }
     }
 
     static Task Join(Player player, ushort area, ulong instance)
@@ -423,6 +500,7 @@ static class MirageSource
 
     // ── Unload ─────────────────────────────────────────────────────────────────────────────────────────────────
 
+    /// <summary>Removes the objects; the next load makes them again from the instances' ContentState.</summary>
     public static void Clear()
     {
         foreach (var (instance, state) in States)
