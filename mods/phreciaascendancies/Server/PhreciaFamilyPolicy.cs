@@ -11,6 +11,7 @@ using GameServer.Modules.PhreciaAscendancies.Classes.Surfcaster;
 using GameServer.Modules.PhreciaAscendancies.Classes.BlindProphet;
 using GameServer.Modules.PhreciaAscendancies.Classes.ArchitectOfChaos;
 using GameServer.Modules.PhreciaAscendancies.Classes.ServantOfArakaali;
+using GameServer.Modules.PhreciaAscendancies.Classes.Wildspeaker;
 
 namespace GameServer.Modules.PhreciaAscendancies;
 
@@ -34,6 +35,7 @@ internal sealed class PhreciaFamilyPolicy : IAscendancyFamilyPolicy
         BlindProphetClass.Descriptor,
         ArchitectOfChaosClass.Descriptor,
         ServantOfArakaaliClass.Descriptor,
+        WildspeakerClass.Descriptor,
     ];
 
     static readonly IReadOnlyDictionary<uint, int> GraphSelector =
