@@ -48,7 +48,7 @@ static class MirageSource
         public readonly HashSet<uint> Guards = [];
         public readonly HashSet<uint> Seen = [];        // guard kills counted by variety (after a reload)
         public readonly HashSet<string> Greeted = [];   // characters Varashta greeted here
-        public readonly HashSet<string> Telling = [];   // characters awaited near Varashta for the chain's line
+        public readonly Dictionary<string, object> Telling = [];   // each character's newest wait near Varashta for the chain's line
         public TaskCompletionSource<ulong>? Entering;
     }
 
@@ -332,8 +332,9 @@ static class MirageSource
         global::Program.ViewOf.Value = player;
         try
         {
-            await SendWorldRecord(player, npcId, InstanceEntities.StateMachineUpdate(npcId, (byte)index, machine.Set("emerge", value)),
-                $"0x02bc Varashta 0x{npcId:x} emerge={value}");
+            // Only her look: a member leaving meanwhile must not stop the wish or the other members.
+            await Quietly(() => SendWorldRecord(player, npcId, InstanceEntities.StateMachineUpdate(npcId, (byte)index, machine.Set("emerge", value)),
+                $"0x02bc Varashta 0x{npcId:x} emerge={value}"));
         }
         finally { global::Program.ViewOf.Value = previous; }
     }
@@ -351,34 +352,62 @@ static class MirageSource
         // to Varashta, who then says one of her DjinnFreed lines ("The Astral Chain is broken."). The Initiator's own
         // script plays that line through a client global the 3.29 client never says it from (live: no line in
         // Client.txt at stage 3 with the player 6 cells from her), so the server sends it, as her other lines.
-        if (state.Initiator is not { } initiator || initiator.State("activated") >= 3) return;
+        // Told is the instance's mark, not the object's state: a send that failed midway leaves the object at 3 untold.
+        if (state.Initiator is not { } initiator || Get(instance, KeyTold) == "1") return;
         if (initiator.State("activated") < 2) await MirageObjects.SetStates(player, initiator, ("activated", 2));
-        lock (state.Telling) if (!state.Telling.Add(CharacterName(player))) return;
+        // One wait per character: a newer entry takes over from an older wait, which stops at its next look.
+        string name = CharacterName(player);
+        var wait = new object();
+        lock (state.Telling) state.Telling[name] = wait;
+        bool Current() { lock (state.Telling) return state.Telling.TryGetValue(name, out var w) && ReferenceEquals(w, wait); }
         try
         {
-            uint npcId = 0;
-            for (double waited = 0; waited < TellWaitSeconds; waited += 0.5)
+            bool near = false;
+            for (double waited = 0; waited < TellWaitSeconds && !near; waited += 0.5)
             {
-                if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance) || Get(instance, KeyTold) == "1") return;
-                KeyValuePair<uint, SpawnedNpc> varashta;
-                lock (player.Npcs) varashta = player.Npcs.FirstOrDefault(n => n.Value.Npc.Id == MirageData.VarashtaNpc);
-                if (varashta.Value is { } npc
-                    && MirageObjects.Distance(player.Walk.Position(AreaTime(player)), (npc.X, npc.Y)) <= TellRange)
-                {
-                    npcId = varashta.Key;
-                    break;
-                }
-                await AreaDelay(player, 0.5);
+                if (!Current() || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)
+                    || Get(instance, KeyTold) == "1") return;
+                near = VarashtaOf(player) is { } varashta
+                    && MirageObjects.Distance(player.Walk.Position(AreaTime(player)), (varashta.Npc.X, varashta.Npc.Y)) <= TellRange;
+                // Real time, not the area's: an area's timer is dropped with the area, and this wait would never end.
+                if (!near) await Task.Delay(500);
             }
-            if (npcId == 0 || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+            if (!near || !Current() || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
             if (!instance.SetState(KeyTold)) return;
-            instance.ContentState[KeyTold] = "1";
-            MirageMod.Log($"{CharacterName(player)}: the Astral Chain is broken; the djinn in {player.Layout.Id} is free");
-            await MirageObjects.SetStates(player, initiator, ("activated", 3));
-            await Send(player, InstanceNpcs.TextAudio(npcId, MirageData.VarashtaRow, MirageData.AudioDjinnFreed),
-                "0x01d4 Varashta: the djinn is freed");
+            try
+            {
+                MirageMod.Log($"{name}: the Astral Chain is broken; the djinn in {player.Layout.Id} is free");
+                await MirageObjects.SetStates(player, initiator, ("activated", 3));
+                instance.ContentState[KeyTold] = "1";
+            }
+            catch
+            {
+                instance.ClearState(KeyTold);   // a later entry tells it again
+                throw;
+            }
+            // Each member hears it from their own Varashta (her NPC is private to its player).
+            foreach (var member in MirageObjects.Members(player).ToList())
+                if (VarashtaOf(member) is { } own)
+                    await Quietly(() => Send(member, InstanceNpcs.TextAudio(own.Id, MirageData.VarashtaRow, MirageData.AudioDjinnFreed),
+                        "0x01d4 Varashta: the djinn is freed"));
         }
-        finally { lock (state.Telling) state.Telling.Remove(CharacterName(player)); }
+        finally { lock (state.Telling) if (state.Telling.TryGetValue(name, out var w) && ReferenceEquals(w, wait)) state.Telling.Remove(name); }
+    }
+
+    /// <summary>The player's own Varashta (an NPC is private to its player), or null.</summary>
+    static (uint Id, SpawnedNpc Npc)? VarashtaOf(Player player)
+    {
+        lock (player.Npcs)
+            foreach (var (id, npc) in player.Npcs)
+                if (npc.Npc.Id == MirageData.VarashtaNpc) return (id, npc);
+        return null;
+    }
+
+    /// <summary>A send to one member that must not stop the others or the caller (a member may be leaving).</summary>
+    public static async Task Quietly(Func<Task> send)
+    {
+        try { await send(); }
+        catch (Exception ex) { MirageMod.Log($"a send failed: {ex.GetType().Name}: {ex.Message}"); }
     }
 
     // ── The wish window ────────────────────────────────────────────────────────────────────────────────────────

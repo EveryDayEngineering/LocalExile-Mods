@@ -145,10 +145,6 @@ static class MirageObjects
         return player.Closed || player.LeavingArea ? [] : [player];
     }
 
-    /// <summary>Sends one message to every member, each its own copy (the writer encrypts in place).</summary>
-    public static Task Broadcast(Player player, byte[] message, string log) =>
-        Task.WhenAll(Members(player).Select(m => Send(m, [.. message], log)));
-
     public static double Distance((int X, int Y) a, (int X, int Y) b)
     {
         double dx = a.X - b.X, dy = a.Y - b.Y;

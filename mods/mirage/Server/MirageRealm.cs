@@ -317,9 +317,6 @@ static class MirageRealm
         instance.ContentState[KeyDone] = "1";
         if (MirageSource.SourceOf(player.InstanceNumber) is { } source) source.ContentState[MirageSource.KeyComplete] = "1";
         MirageMod.Log($"{CharacterName(player)}: MIRAGE COMPLETE in {player.Layout.Id}");
-        await MirageObjects.Broadcast(player, InstanceRulesets.Data(MirageData.RulesetRow, [MirageData.OpComplete]),
-            "0x2c9 FaridunRules op 2: mirage complete");
-
         // R15: the reward cache appears at the chain a moment later, and the chain goes ~2 s after that. The cache is kept
         // first, so whoever enters next gets it if nobody is here to see it made.
         var at = state.Chain is { } chain ? (chain.X, chain.Y) : Cell(Get(instance, KeyChain)) ?? (player.Layout.SpawnX, player.Layout.SpawnY);
@@ -329,6 +326,10 @@ static class MirageRealm
             state.Caches.Add(cache);
             Save(instance, state);
         }
+        foreach (var member in MirageObjects.Members(player).ToList())
+            await MirageSource.Quietly(() => Send(member, InstanceRulesets.Data(MirageData.RulesetRow, [MirageData.OpComplete]),
+                "0x2c9 FaridunRules op 2: mirage complete"));
+
         if (await Present(player, instance, 0.3) is not { } maker) return;
         await MakeCaches(maker, instance, state);
         if (await Present(maker, instance, 1.7) is null) return;
