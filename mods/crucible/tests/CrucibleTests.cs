@@ -426,6 +426,29 @@ public sealed class CrucibleTests : IDisposable
     }
 
     [Fact]
+    public void Predictive_popup_waits_for_the_matching_mouse_up_across_skill_gaps()
+    {
+        var input = new CrucibleEncounter.ChannelInput(14, popup: true, now: 0);
+        Assert.False(input.Released(14, held: true));
+        Assert.False(input.TimedOut(1289)); // observed gap before the second use
+        input.Repeat(1289);
+        Assert.False(input.TimedOut(2543));
+        Assert.False(input.Released(13, held: false));
+        Assert.True(input.Released(14, held: false));
+
+        var tap = new CrucibleEncounter.ChannelInput(15, popup: true, now: 0);
+        Assert.True(tap.Released(15, held: false));
+        var legacy = new CrucibleEncounter.ChannelInput(16, popup: true, now: 0);
+        Assert.False(legacy.Released(15, held: true));
+        legacy.Repeat(500);
+        Assert.False(legacy.TimedOut(750));
+        Assert.True(legacy.TimedOut(1250));
+        var native = new CrucibleEncounter.ChannelInput(17, popup: false, now: 0);
+        native.Repeat(500);
+        Assert.False(native.TimedOut(2000));
+    }
+
+    [Fact]
     public async Task Crucible_native_bridge_protocol_and_completion_vfx_tables()
     {
         var previousLogic = Program.GameLogicOrNull;
@@ -495,6 +518,18 @@ public sealed class CrucibleTests : IDisposable
                     (_, _, _) => Task.CompletedTask,
                     (_, col, row) => { pickedNode = (col, row); return Task.CompletedTask; }));
                 Assert.Equal((2, 1), pickedNode);
+
+                var buttons = new List<(ushort, bool)>();
+                foreach (string payload in new[] { """{"sequence":14,"held":true}""", """{"sequence":14}""", """{"sequence":14,"held":false}""" })
+                {
+                    byte[] packet = RulesetAction(CrucibleNativeBridge.HostRulesetId,
+                        CrucibleNativeBridge.EncodeEnvelope("crucible", "CruciblePopupButton", payload, 4));
+                    Assert.True(await CrucibleNativeBridge.TryHandleRulesetActionAsync(
+                        player, packet, _ => Task.CompletedTask, (_, _, _) => Task.CompletedTask,
+                        (_, _, _) => Task.CompletedTask,
+                        (_, sequence, held) => { buttons.Add((sequence, held)); return Task.CompletedTask; }));
+                }
+                Assert.Equal(new (ushort, bool)[] { (14, true), (14, false) }, buttons);
 
                 // Messages for other mods on HostRuleset 0xA0 are left unhandled (return false).
                 byte[] otherModPkt = RulesetAction(
