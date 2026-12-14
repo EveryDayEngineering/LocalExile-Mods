@@ -4,15 +4,17 @@ The Mirage league of Path of Exile 3.28 (Faridun), with the encounter flow of 3.
 Standard. Later, the Mirage clusters of the 3.30 Atlas passive tree, once LocalExile-ClientExtender lets mods add Atlas
 nodes.
 
-**Status:** first playable version. Needs LocalExile with the instance copy and loading screen hand-over
-(`PendingTransfer.CopyOf` and `PendingTransfer.LoadingScreen`).
+**Status:** first playable version. Needs LocalExile with the instance copy, loading screen and instance hold
+hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `PendingTransfer.HoldsPrevious`).
 
 ## The encounter
 
 - **A captive djinn in maps.** Each map rolls a captive djinn (50% by default; maps only, not the campaign, not maps
   with "no extra content"). She is held by two Rotheld Wardens with a pack of Faridun soldiers around them.
 - **Varashta and her Wishes.** Kill the wardens and Varashta, the Winter Sekhema, emerges next to the captive. Her
-  dialogue opens the client's own wish window with three wishes. The choice belongs to the map: one wish per map.
+  dialogue opens the client's own wish window with three wishes. The choice belongs to the map: one wish per map by
+  default. With more wishes (the `wish_rounds` setting, or a map stat below) a new window of other wishes opens after
+  each choice, and the Mirage has every wish chosen.
 - **The Mirage of the map.** After the wish a Djinn portal opens below the captive. It leads to a Mirage of the same
   map: the same layout, the mirage look and loading screen, the minimap revealed, the map's modifiers plus the wish.
   The party shares one Mirage per map.
@@ -21,7 +23,9 @@ nodes.
   Back in the map, Varashta tells you the chain is broken ("The Astral Chain is broken.") when you come to her.
 - **Zarokh's anomalies.** Each Mirage holds a few packs of Zarokh's monsters; each may leave a Bronze, Silver or
   Golden Djinn's Cache (currency, jewellery, weapons, armour or miscellaneous items).
-- **The way back** is the Djinn portal near the Mirage's entrance. Portal scrolls do not open in a Mirage.
+- **The way back** is the Djinn portal near the Mirage's entrance. The HUD's "Return to Mirage Portal" skill (F7)
+  takes you back to it from anywhere in the Mirage. Portal scrolls do not open in a Mirage. The map stays open while
+  its Mirage does, however long you stay in the Mirage.
 
 ### Wishes
 
@@ -44,12 +48,12 @@ The numbers are the wishes' 3.28 values; wishes whose effect LocalExile cannot a
 ## Not yet
 
 - The Mirage clusters of the Atlas passive tree (needs Atlas node support in LocalExile-ClientExtender).
-- The HUD "return to the entrance" skill of a Mirage, the Ruthless and hard-mode wishes, the campaign wishes, and
-  the wishes whose map effects LocalExile does not apply yet.
+- The Ruthless and hard-mode wishes, the campaign wishes, and the wishes whose map effects LocalExile does not apply
+  yet.
 - The chain's beams and the anomaly spawner objects: the anomalies spawn their packs when the Mirage is made.
 - A completed Mirage cannot be made again once its instance is gone.
-- The way back is labelled "Enter Mirage" (in 3.30 it shows the map's name). A map instance closes 6 minutes after its
-  last player leaves; if it closed during a long Mirage, the way back leads to your hideout (or the last town).
+- The way back is labelled "Enter Mirage" (in 3.30 it shows the map's name).
+- The wish window has three places, so more than three cards are not offered.
 
 ## Chat commands
 
@@ -57,13 +61,23 @@ None.
 
 ## Settings
 
-| Setting | Default | Effect |
-|---|---|---|
-| `mirage_chance` | 50% | Chance for a map to hold a captive djinn |
-| `zarokh_anomalies` | 4 | Zarokh's anomalies in each Mirage (Meddling adds 12) |
-| `cache_chance` | 50% | Chance for each anomaly to leave a Djinn's Cache |
+| Setting | Default | Effect | Map stat that adds to it |
+|---|---|---|---|
+| `mirage_chance` | 50% | Chance for a map to hold a captive djinn | `map_mirage_chance_+%` (increased) |
+| `wish_rounds` | 1 | Wishes Varashta grants, one window each (5 at most) | `map_mirage_additional_wishes` |
+| `wish_choices` | 3 | Cards in each wish window (3 at most) | `map_mirage_additional_wish_choices` |
+| `wish_effect` | 0% | Increased effect of the wishes' percentages | `map_mirage_wish_effect_+%` |
+| `zarokh_anomalies` | 4 | Zarokh's anomalies in each Mirage (Meddling adds 12) | `map_mirage_astral_anomalies_+%` (increased, 40 at most) |
+| `anomaly_rarity` | normal | Least rarity of the anomalies' monsters (normal, magic, rare) | `map_mirage_astral_anomaly_monsters_are_at_least_magic`, `..._at_least_rare` |
+| `cache_chance` | 50% | Chance for each anomaly to leave a Djinn's Cache | `map_mirage_djinn_cache_chance_+%` (increased) |
+| `chain_caches` | 1 | Djinn's Caches for breaking the Astral Chain (5 at most) | `map_mirage_additional_chain_caches` |
+
+The map stats are read from the map's own stats, so an Atlas passive tree, a map modifier or another mod that puts them
+on a map changes the Mirage there with nothing to change in this mod. `map_mirage_chance_+%` is 3.30's Atlas stat; the
+others are this mod's names. The 3.29 client has none of them: they are server-only stats until a client table adds
+them.
 
 ## Works with
 
-LocalExile 0.8.0-beta with the instance copy hand-over, Path of Exile 3.29.3c and 3.29.3d. No client mod is needed:
+LocalExile 0.8.0-beta with the instance copy and hold hand-overs, Path of Exile 3.29.3c and 3.29.3d. No client mod is needed:
 the 3.29 client already has Faridun's objects, monsters, chests and wish window.

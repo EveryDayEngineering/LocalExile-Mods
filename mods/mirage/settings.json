@@ -8,9 +8,37 @@
       "min": 0,
       "max": 100,
       "step": 5,
-      "format": "percent",
+      "unit": "%",
       "label": "Captive Djinn Chance",
-      "description": "Chance for a map to hold a captive djinn guarded by Rotheld Wardens (Varashta's Wishes and a Mirage of the map)."
+      "description": "Chance for a map to hold a captive djinn guarded by Rotheld Wardens (Varashta's Wishes and a Mirage of the map). A map's map_mirage_chance_+% increases it."
+    },
+    "wish_rounds": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 5,
+      "step": 1,
+      "label": "Wishes per Captive Djinn",
+      "description": "How many wishes Varashta grants: after each one a new window opens without the wishes already chosen, and the Mirage has all of them. A map's map_mirage_additional_wishes adds more."
+    },
+    "wish_choices": {
+      "type": "integer",
+      "default": 3,
+      "min": 1,
+      "max": 3,
+      "step": 1,
+      "label": "Cards per Wish",
+      "description": "Wishes to choose from in each window. A map's map_mirage_additional_wish_choices adds more, up to the window's three places."
+    },
+    "wish_effect": {
+      "type": "integer",
+      "default": 0,
+      "min": 0,
+      "max": 500,
+      "step": 10,
+      "unit": "%",
+      "label": "Increased Effect of Wishes",
+      "description": "Increases the percentages of the wishes (Wealth, Foreknowledge, Scarabs, Hordes, Gold, Knowledge). A map's map_mirage_wish_effect_+% adds to it."
     },
     "zarokh_anomalies": {
       "type": "integer",
@@ -19,7 +47,18 @@
       "max": 12,
       "step": 1,
       "label": "Zarokh Anomalies per Mirage",
-      "description": "Anomalies in each Mirage, each with a pack of Zarokh's monsters. The Wish for Meddling adds 12 more."
+      "description": "Anomalies in each Mirage, each with a pack of Zarokh's monsters. The Wish for Meddling adds 12 more; a map's map_mirage_astral_anomalies_+% increases them (40 at most)."
+    },
+    "anomaly_rarity": {
+      "type": "choice",
+      "default": "normal",
+      "options": [
+        { "value": "normal", "label": "As the pack has them" },
+        { "value": "magic", "label": "At least Magic" },
+        { "value": "rare", "label": "At least Rare" }
+      ],
+      "label": "Anomaly Monsters",
+      "description": "The least rarity of the anomalies' monsters. A map's map_mirage_astral_anomaly_monsters_are_at_least_magic (or _rare) raises it."
     },
     "cache_chance": {
       "type": "integer",
@@ -27,9 +66,18 @@
       "min": 0,
       "max": 100,
       "step": 5,
-      "format": "percent",
+      "unit": "%",
       "label": "Djinn's Cache Chance",
-      "description": "Chance for each anomaly to leave a Bronze, Silver or Golden Djinn's Cache."
+      "description": "Chance for each anomaly to leave a Bronze, Silver or Golden Djinn's Cache. A map's map_mirage_djinn_cache_chance_+% increases it."
+    },
+    "chain_caches": {
+      "type": "integer",
+      "default": 1,
+      "min": 0,
+      "max": 5,
+      "step": 1,
+      "label": "Caches for Breaking the Chain",
+      "description": "Djinn's Caches beside the Astral Chain once its wardens are dead. A map's map_mirage_additional_chain_caches adds more."
     }
   }
 }

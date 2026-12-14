@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 
@@ -18,6 +19,7 @@ static class MirageRealm
     const string KeyBroken = "mirage.broken";         // the anchors whose warden died: "0,2"
     const string KeyCaches = "mirage.caches";         // "chest|kind|tier|x|y|opened;…"
     const string KeyDone = "mirage.done";
+    const string KeyRewards = "mirage.rewards";       // chain caches, counted when the Mirage was made (a reload keeps it)
 
     // The anchors around the chain (R15: (0,-20), (17,10), (-17,10)) and their wardens a few cells further out.
     static readonly (int X, int Y)[] AnchorOffsets = [(0, -20), (17, 10), (-17, 10)];
@@ -94,14 +96,16 @@ static class MirageRealm
             return spot;
         }
         instance.ContentState[KeyChain] = Spot() is { } chain ? Text(chain) : "";
-        int anomalies = MirageMod.Settings.zarokh_anomalies + Stat(instance, MirageData.StatZarokhPacks);
+        var tuning = MirageTuning.For(instance.KeptAreaStats);
+        int anomalies = tuning.Anomalies(MirageMod.Settings.zarokh_anomalies + Stat(instance, MirageData.StatZarokhPacks));
         var spots = new List<string>();
         for (int i = 0; i < anomalies; i++)
             if (Spot() is { } s) spots.Add(Text(s));
         instance.ContentState[KeyAnomalies] = string.Join(';', spots);
         if (JewelTier(instance) > 0 && Spot() is { } jewel) instance.ContentState[KeyJewel] = Text(jewel);
+        instance.ContentState[KeyRewards] = tuning.ChainCaches.ToString(CultureInfo.InvariantCulture);
         MirageMod.Log($"{CharacterName(player)}: a Mirage of {player.Layout.Id}: chain at "
-            + $"{(Get(instance, KeyChain) is { Length: > 0 } c ? c : "nowhere")}, {spots.Count} anomalies, wish row {WishRow(instance)}");
+            + $"{(Get(instance, KeyChain) is { Length: > 0 } c ? c : "nowhere")}, {spots.Count} anomalies, wish row {WishRow(instance)}; {tuning}");
     }
 
     static int JewelTier(InstanceState instance) =>
@@ -162,12 +166,14 @@ static class MirageRealm
 
             if (first)
             {
+                var tuning = MirageTuning.For(instance.KeptAreaStats);
                 var caches = new List<Cache>();
                 foreach (var text in Get(instance, KeyAnomalies).Split(';', StringSplitOptions.RemoveEmptyEntries))
                 {
                     if (Cell(text) is not { } at) continue;
-                    await MirageSource.SpawnPack(player, MirageData.ZarokhPacks[rng.Next(MirageData.ZarokhPacks.Length)], at, level, rng);
-                    if (rng.Next(100) < MirageMod.Settings.cache_chance)
+                    await MirageSource.SpawnPack(player, MirageData.ZarokhPacks[rng.Next(MirageData.ZarokhPacks.Length)], at, level, rng,
+                        tuning.AnomalyRarity);
+                    if (rng.Next(100) < tuning.CacheChance)
                     {
                         var (chest, kind, tier) = MirageCaches.Minor(rng);
                         caches.Add(new(chest, kind, tier, MirageObjects.Walkable(player, (at.X + 4, at.Y + 4)), false));
@@ -320,10 +326,20 @@ static class MirageRealm
         // R15: the reward cache appears at the chain a moment later, and the chain goes ~2 s after that. The cache is kept
         // first, so whoever enters next gets it if nobody is here to see it made.
         var at = state.Chain is { } chain ? (chain.X, chain.Y) : Cell(Get(instance, KeyChain)) ?? (player.Layout.SpawnX, player.Layout.SpawnY);
-        var cache = new Cache(MirageData.ChainCache, "Currency", 2, MirageObjects.Walkable(player, (at.Item1 + 8, at.Item2 + 8)), false);
+        // The first beside the chain as in 3.30; more (the setting, a map's stat) in a ring around it.
+        int count = int.TryParse(Get(instance, KeyRewards), NumberStyles.Integer, CultureInfo.InvariantCulture, out var kept)
+            ? Math.Clamp(kept, 0, MirageTuning.MaxChainCaches)
+            : MirageTuning.For(instance.KeptAreaStats).ChainCaches;
+        var rewards = new List<Cache>();
+        for (int i = 0; i < count; i++)
+        {
+            double angle = Math.PI / 4 + Math.PI * 2 * i / Math.Max(1, count);
+            var cell = MirageObjects.Walkable(player, (at.Item1 + (int)Math.Round(Math.Cos(angle) * 11), at.Item2 + (int)Math.Round(Math.Sin(angle) * 11)));
+            rewards.Add(new Cache(MirageData.ChainCache, "Currency", 2, cell, false));
+        }
         lock (state.Caches)
         {
-            state.Caches.Add(cache);
+            state.Caches.AddRange(rewards);
             Save(instance, state);
         }
         foreach (var member in MirageObjects.Members(player).ToList())
@@ -348,6 +364,11 @@ static class MirageRealm
 
     public static async Task<bool> Use(Player player, InstanceTransfer.UseSkillOnObject use, double requestedAt)
     {
+        if (use.SkillId == MirageData.ReturnSkill)
+        {
+            if (use.TargetId == player.Id && MirageSource.IsMirage(player)) await ReturnToEntrance(player, use, requestedAt);
+            return true;
+        }
         if (player.Instance is not { } instance || !States.TryGetValue(instance, out var state)) return false;
         if (state.Exit is { } exit && exit.Id == use.TargetId)
         {
@@ -371,11 +392,54 @@ static class MirageRealm
     {
         var instance = player.Instance;
         var link = ReturnLink.Parse(instance?.ContentState.GetValueOrDefault(KeyReturn)) ?? MirageSource.TakeLink(player.InstanceNumber);
-        PendingTransfer transfer = link is not null && !await AreaInstances.Gone(player, link.Area, link.Instance)
-            ? new PendingTransfer(link.Area, link.Instance, false, ArriveAt: (link.X, link.Y))
+        bool back = link is not null && !await AreaInstances.Gone(player, link.Area, link.Instance);
+        PendingTransfer transfer = back
+            ? new PendingTransfer(link!.Area, link.Instance, false, ArriveAt: (link.X, link.Y))
             : ExpiredMapFallbackTransfer(player);
-        MirageMod.Log($"{CharacterName(player)}: leaves the Mirage");
+        MirageMod.Log($"{CharacterName(player)}: leaves the Mirage{(back ? " for its map" : "; its map is gone")}");
         await ChangeArea(player, transfer, "leaves the Mirage");
+    }
+
+    // ── F7: Return to Mirage Portal ────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The skill in every mirage (GameEvents.GrantedSkills: the skill list is built once per area).</summary>
+    /// The handler runs on every skill list and stat refresh: the skill is made once per catalog.
+    public static IReadOnlyList<GrantedSkill> Skills(Player player) =>
+        MirageSource.IsMirage(player)
+            ? ReturnSkills.GetValue(SkillsFor(player), c => c.Find(MirageData.ReturnSkill, MirageData.ReturnEffect, 1) is { } s ? [s] : [])
+            : [];
+
+    static readonly ConditionalWeakTable<SkillCatalog, GrantedSkill[]> ReturnSkills = new();
+
+    /// <summary>
+    /// F7: a one-second cast on the spot (a move or a hit cancels it), then a fade to the entrance, beside the way back
+    /// (3.30: the server's 0xcb fade to the arrival point half a second after the cast).
+    /// </summary>
+    static async Task ReturnToEntrance(Player player, InstanceTransfer.UseSkillOnObject use, double requestedAt)
+    {
+        var instance = player.Instance;
+        var here = player.Walk.Position(AreaTime(player));
+        if (!TryBeginObjectWalk(player, requestedAt, here.X, here.Y, 1000, out var walk))
+        {
+            // Refused (dead, frozen, leaving): end a cast the client already shows.
+            if (use.Started) await SendWorldRecord(player, player.Id, InstanceProtocol.ActionEnded(player.Id), null);
+            return;
+        }
+        var (action, _, from, _, _) = walk;
+        if (!use.Started)
+            await SendWorldRecord(player, player.Id, InstanceProtocol.ActionStarted(player.Id, from.X, from.Y, from.X, from.Y,
+                use.SkillId, use.Sequence, use.Flags, targetObjectId: player.Id), "0x01ab Return to Mirage Portal",
+                still: () => PlayerActionCurrent(player, action));
+        await AreaDelay(player, MirageData.ReturnCastSeconds);
+        if (!PlayerActionCurrent(player, action) || !ReferenceEquals(player.Instance, instance)) return;
+        await SendWorldRecord(player, player.Id, InstanceProtocol.ActionEnded(player.Id), null);
+        (int X, int Y) to = States.TryGetValue(instance, out var state) && state.Exit is { } exit
+            ? MirageObjects.Walkable(player, (exit.X - 6, exit.Y - 6))
+            : (player.Layout.SpawnX, player.Layout.SpawnY);
+        // A newer cast (F7 again during the fade) takes over: this one does not move the player again.
+        if (await FadeTeleportPlayer(player, to, "Return to Mirage Portal",
+                still: () => ReferenceEquals(player.Instance, instance) && player.ActionCount == action))
+            MirageMod.Log($"{CharacterName(player)}: returns to the Mirage's entrance ({to.X}, {to.Y})");
     }
 
     // ── Unload ─────────────────────────────────────────────────────────────────────────────────────────────────
