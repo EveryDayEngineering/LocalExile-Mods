@@ -158,6 +158,8 @@ public sealed class SiphonClientMod : IClientMod
         SiphonAffixOption option = _activePicker.Affixes[dataIndex];
         if (!option.Selectable)
         {
+            _selectedAffixIndex = -1;
+            RefreshRowStates();
             UpdateStatusText(option.DisabledReason ?? "That modifier cannot be selected.", ColorErrorRgba);
             return false;
         }
