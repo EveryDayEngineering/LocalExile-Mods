@@ -303,7 +303,8 @@ static class MirageRealm
             await MirageObjects.SetStates(player, broke, ("connect_chain", 1), ("anomaly_broken", 2));
         if (state.Chain is { States.Names: { Count: > 0 } names } chain)
             await MirageObjects.SetStates(player, chain, (names[0], left));
-        if (left == 0) await Complete(player, instance, state);
+        // In the background: the reward waits on the area clock, and the kill path must not.
+        if (left == 0) _ = MirageSource.Settle(Complete(player, instance, state));
     }
 
     static async Task Complete(Player player, InstanceState instance, State state)

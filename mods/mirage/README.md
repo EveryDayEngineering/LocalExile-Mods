@@ -11,15 +11,14 @@ nodes.
 
 - **A captive djinn in maps.** Each map rolls a captive djinn (50% by default; maps only, not the campaign, not maps
   with "no extra content"). She is held by two Rotheld Wardens with a pack of Faridun soldiers around them.
-- **Varashta and her Wishes.** Kill the wardens and Varashta, the Winter Sekhema, appears next to the captive. Her
-  dialogue (or a click on the freed captive) opens the client's own wish window with three wishes. The choice belongs
-  to the map: one wish per map.
+- **Varashta and her Wishes.** Kill the wardens and Varashta, the Winter Sekhema, emerges next to the captive. Her
+  dialogue opens the client's own wish window with three wishes. The choice belongs to the map: one wish per map.
 - **The Mirage of the map.** After the wish a Djinn portal opens below the captive. It leads to a Mirage of the same
   map: the same layout, the mirage look and loading screen, the minimap revealed, the map's modifiers plus the wish.
   The party shares one Mirage per map.
 - **The Astral Chain.** The Mirage holds an Astral Chain with three anchors, each guarded by an Astral Warden. Kill
   the three wardens and the chain breaks ("MIRAGE COMPLETE"); a Silver Djinn's Currency Cache appears where it stood.
-  Back in the map, the captive tells you "The Astral Chain is broken."
+  Back in the map, Varashta tells you the chain is broken ("The Astral Chain is broken.") when you come to her.
 - **Zarokh's anomalies.** Each Mirage holds a few packs of Zarokh's monsters; each may leave a Bronze, Silver or
   Golden Djinn's Cache (currency, jewellery, weapons, armour or miscellaneous items).
 - **The way back** is the Djinn portal near the Mirage's entrance. Portal scrolls do not open in a Mirage.
@@ -49,6 +48,8 @@ The numbers are the wishes' 3.28 values; wishes whose effect LocalExile cannot a
   the wishes whose map effects LocalExile does not apply yet.
 - The chain's beams and the anomaly spawner objects: the anomalies spawn their packs when the Mirage is made.
 - A completed Mirage cannot be made again once its instance is gone.
+- The way back is labelled "Enter Mirage" (in 3.30 it shows the map's name). A map instance closes 6 minutes after its
+  last player leaves; if it closed during a long Mirage, the way back leads to your hideout (or the last town).
 
 ## Chat commands
 

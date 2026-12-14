@@ -11,7 +11,8 @@ static class MirageData
     public const string VarashtaNpc = "Metadata/NPC/League/Faridun/Kubera/Varashta";
     public const ushort VarashtaRow = 788;
     public const ushort AudioIntro = 25342;          // "You there! Can you see me?"
-    public const ushort AudioWishGranted = 25389;    // "Your wish has been granted."
+    public const ushort AudioWishGranted = 25389;    // "Your wish has been granted." (a _Random row: the client picks a take)
+    public const ushort AudioDjinnFreed = 25458;     // Varashta_DjinnFreed_Random: "The Astral Chain is broken." and others
     public const string WishesEvent = "wishes";      // NPCTalk 3864/3865 DispatchRulesetEvent( wishes )
     public const string WishSelectedFlag = "WishSelectedThisInstance";  // QuestFlags 3546 (character flag, reset per map)
 

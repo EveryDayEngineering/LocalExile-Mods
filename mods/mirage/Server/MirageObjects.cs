@@ -115,7 +115,9 @@ static class MirageObjects
         obj.States = machine;
         int index = obj.Component("StateMachine");
         if (index < 0) return Task.CompletedTask;
-        return SendWorldRecord(player, obj.Id, InstanceEntities.StateMachineUpdate(obj.Id, (byte)index, machine), null);
+        string log = $"0x02bc Mirage: {obj.Type[(obj.Type.LastIndexOf('/') + 1)..]} 0x{obj.Id:x} "
+            + string.Join(", ", states.Select(s => $"{s.Name}={s.Value}"));
+        return SendWorldRecord(player, obj.Id, InstanceEntities.StateMachineUpdate(obj.Id, (byte)index, machine), log);
     }
 
     /// <summary>Removes the object for everyone in the instance on its area frame.</summary>
