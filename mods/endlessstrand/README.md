@@ -25,7 +25,14 @@ It brings its own league, **Endless Strand** (own characters and stash). Make a 
 
 ## Commands
 `/strand` (status), `/strand next`, `/strand reroll`, `/strand endless`, `/strand endless stop`, `/forge`, `/pact`,
-`/rogue`. Developer commands are disabled. Developer builds also require a loopback connection for these commands.
+`/rogue`, `/strand lang en|zh|ru`. Developer commands are disabled. Developer builds also require a loopback connection for these commands.
+
+## Language
+The `language` setting (Waypoint) picks English, Simplified Chinese or Russian for the client plugin's windows, HUD and
+messages; `/strand lang en|zh|ru` switches it until the next reload. Chinese uses the game's own DFPYuan GB font,
+Russian its FrizQuadrata (Fontin has neither). Game names the mod shows (currency, divination cards, maps, uniques,
+bosses) use the client's own Russian and Traditional Chinese wording (Chinese converted to Simplified). Item tooltips,
+character names and chat replies without the client plugin stay in English.
 
 ## Focus and rewards
 A Focus costs 40 Fuel and adds 50% increased card chance for five normal Strands. Rerolling the three offers costs

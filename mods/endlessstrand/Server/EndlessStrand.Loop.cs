@@ -391,7 +391,7 @@ public sealed partial class EndlessStrandMod
                 if (place) { _ = PlaceBoss(player); _ = PlaceChampion(player); }
                 return;
             }
-            if (InPinnacle(player)) return;   // pinnacle arenas (Pinnacles.cs) stay in the league
+            if (InPinnacle(player) || InMonastery(player)) return;   // pinnacle arenas (Pinnacles.cs) and the Monastery (Monastery.cs) stay in the league
             if (HideoutCatalog.ByArea(player.Layout.Hash) is null)
             {
                 _mod.Log($"endlessstrand {Name(player)}: {player.Layout.Id} is not part of the league, sending to the hideout");

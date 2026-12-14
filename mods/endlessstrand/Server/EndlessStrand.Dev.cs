@@ -9,6 +9,7 @@ public sealed partial class EndlessStrandMod
     {
         GameEvents.Command(id, "strand", "/strand [reroll | next | endless [stop]] (Endless Strand status and travel)", async (Player player, string[] args) =>
         {
+            if (await LangCommand(player, args)) return;   // any player: the HUD language (Lang)
             if (await DevOnly(player, "strand", args)) return;   // beta: dev commands off
             if (args.Length == 0)
             {

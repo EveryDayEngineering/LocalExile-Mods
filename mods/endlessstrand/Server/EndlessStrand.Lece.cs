@@ -67,7 +67,7 @@ public sealed partial class EndlessStrandMod
         int lilly = WaitingRewards(player).Count + (AscendancyPending(player) ? 1 : 0);
         _mod.Log($"endlessstrand {Name(player)}: state depth {p.Depth + 1} best {p.Best} portals {portals} reroll {reroll} lilly {lilly}");
         return Lece(player, "StrandState",
-            $"{{\"focus\":{FocusHudJson(player)},\"depth\":{p.Depth + 1},\"best\":{p.Best},\"next\":{J(NextMilestone(player))},\"portals\":{portals},\"canReroll\":{(reroll ? "true" : "false")},\"lilly\":{lilly},\"pickWait\":{PickWaiting(player)},\"cleared\":{(cleared ? "true" : "false")},\"wait\":{RogueWaiting(player)},\"picks\":{EndlessPicks(player, RoguePicksJson(player))},\"prestige\":{TreePrestigeJson(CharacterKey(player))},\"tree\":{TreeStateJson(CharacterKey(player), player)},\"forge\":{ForgeStateJson(player)},\"endless\":{EndlessStateJson(player)},\"maps\":{MapPickJson(player)}}}");
+            $"{{\"lang\":{J(_lang)},\"mon\":{MonasteryHud(player)},\"focus\":{FocusHudJson(player)},\"depth\":{p.Depth + 1},\"best\":{p.Best},\"next\":{J(NextMilestone(player))},\"portals\":{portals},\"canReroll\":{(reroll ? "true" : "false")},\"lilly\":{lilly},\"pickWait\":{PickWaiting(player)},\"cleared\":{(cleared ? "true" : "false")},\"wait\":{RogueWaiting(player)},\"picks\":{EndlessPicks(player, RoguePicksJson(player))},\"prestige\":{TreePrestigeJson(CharacterKey(player))},\"tree\":{TreeStateJson(CharacterKey(player), player)},\"forge\":{ForgeStateJson(player)},\"endless\":{EndlessStateJson(player)},\"maps\":{MapPickJson(player)}}}");
     }
 
     static string NextMilestone(Player player)
@@ -205,7 +205,7 @@ public sealed partial class EndlessStrandMod
                 button = new("", id, later, reroll);
                 return id == 0 ? later != reroll : !later && !reroll;
             }
-            if (type is "ClientReady" or "PortalNextRequest" or "PortalHomeRequest" or "RerollRequest" or "EndlessStartRequest" or "PickOpenRequest")
+            if (type is "ClientReady" or "PortalNextRequest" or "PortalHomeRequest" or "RerollRequest" or "EndlessStartRequest" or "PickOpenRequest" or "MonasteryRequest")
                 return !root.EnumerateObject().Any();
             string field = type switch { "EndlessClaimRequest" => "n", "MapPickRequest" or "TreeBuyRequest" => "id", _ => "a" };
             if (root.EnumerateObject().Count() != 1 || !root.TryGetProperty(field, out var value)
@@ -273,7 +273,7 @@ public sealed partial class EndlessStrandMod
             }
             if (!_leceReady.TryGetValue(player, out _) || player.PlayerLife == 0 || player.PendingTransfer is not null || player.BuildImport.HasPending) return true;
             lock (_prestigeSaves) if (_prestigeSaves.GetValueOrDefault(CharacterKey(player)) is { Pending.Length: > 0 }) return true;
-            if (type is not ("PortalNextRequest" or "PortalHomeRequest" or "PickRequest" or "PickOpenRequest")
+            if (type is not ("PortalNextRequest" or "PortalHomeRequest" or "PickRequest" or "PickOpenRequest" or "MonasteryRequest")
                 && (!Game.OwnHideout(player) || InEndless(player))) return true;
             // Finish each request on the player's packet queue before accepting another spend or pick.
             switch (type)
@@ -289,6 +289,7 @@ public sealed partial class EndlessStrandMod
                 case "ForgeRequest": await ForgeFromTracker(player, button.Arg); break;
                 case "PickRequest": await CardFromTracker(player, button); break;
                 case "PickOpenRequest": await CardOpenFromTracker(player); break;
+                case "MonasteryRequest": await MonasteryFromTracker(player); break;   // the HUD square checks hideout / Monastery itself
             }
             return true;
         });
