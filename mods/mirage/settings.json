@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "renamed": {},
+  "settings": {
+    "mirage_chance": {
+      "type": "integer",
+      "default": 50,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "format": "percent",
+      "label": "Captive Djinn Chance",
+      "description": "Chance for a map to hold a captive djinn guarded by Rotheld Wardens (Varashta's Wishes and a Mirage of the map)."
+    },
+    "zarokh_anomalies": {
+      "type": "integer",
+      "default": 4,
+      "min": 0,
+      "max": 12,
+      "step": 1,
+      "label": "Zarokh Anomalies per Mirage",
+      "description": "Anomalies in each Mirage, each with a pack of Zarokh's monsters. The Wish for Meddling adds 12 more."
+    },
+    "cache_chance": {
+      "type": "integer",
+      "default": 50,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "format": "percent",
+      "label": "Djinn's Cache Chance",
+      "description": "Chance for each anomaly to leave a Bronze, Silver or Golden Djinn's Cache."
+    }
+  }
+}

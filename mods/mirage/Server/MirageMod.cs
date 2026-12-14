@@ -3,12 +3,62 @@ using GameServer.Modding;
 namespace LocalExile.Mods.Mirage;
 
 /// <summary>
-/// The Mirage league (3.28) as content for every league: the captive djinn in maps, Varashta's Wishes, the mirage
-/// areas and their rewards. Nothing is hooked yet; the encounter comes in the next versions.
+/// The Mirage league (3.28) as content for every league: a captive djinn in maps, Varashta's Wishes, the Mirage
+/// of the map with its Astral Chain, Zarokh's anomalies and the Djinn's caches.
 /// </summary>
-public sealed class MirageMod : IMod
+public sealed class MirageMod : IMod, IDisposable
 {
+    internal static MirageSettings Settings { get; private set; } = new();
+    static Action<string>? _log;
+
+    internal static void Log(string message) => _log?.Invoke(message);
+
     public void Load(IModContext mod)
     {
+        string id = mod.Manifest.Id;
+        Settings = MirageSettings.Clamp(mod.Settings<MirageSettings>());
+        _log = mod.Log;
+
+        mod.Lifetime.Own(GameEvents.AreaRuleset.Add(id, MirageSource.Ruleset));
+        mod.Lifetime.Own(GameEvents.AreaPopulated.Add(id, area =>
+        {
+            MirageSource.Populated(area);
+            MirageRealm.Populated(area);
+            return Task.CompletedTask;
+        }));
+        mod.Lifetime.Own(GameEvents.AreaGenerated.Add(id, async player =>
+        {
+            await MirageSource.Generated(player);
+            await MirageRealm.Generated(player);
+        }));
+        mod.Lifetime.Own(GameEvents.PlayerEntered.Add(id, async player =>
+        {
+            await MirageSource.Entered(player);
+            await MirageRealm.Entered(player);
+        }));
+        mod.Lifetime.Own(GameEvents.MonsterKilled.Add(id, async kill =>
+        {
+            await MirageSource.Killed(kill);
+            await MirageRealm.Killed(kill);
+        }));
+        mod.Lifetime.Own(GameEvents.RulesetEvent.Add(id, MirageSource.RulesetEvent));
+        mod.Lifetime.Own(GameEvents.RulesetAction(MirageData.RulesetRow).Add(id, MirageSource.Action));
+        mod.Lifetime.Own(GameEvents.ObjectUse.Add(id, async (player, use, requestedAt) =>
+            await MirageSource.Use(player, use, requestedAt) || await MirageRealm.Use(player, use, requestedAt)));
+        mod.Lifetime.Own(GameEvents.PortalBlocked.Add(id, MirageSource.IsMirage));
+        mod.Lifetime.Own(new Cleanup(() =>
+        {
+            MirageSource.Clear();
+            MirageRealm.Clear();
+        }));
+
+        mod.Log($"Mirage: a captive djinn in {Settings.mirage_chance}% of maps, {Settings.zarokh_anomalies} anomalies per mirage");
+    }
+
+    public void Dispose() => _log = null;
+
+    sealed class Cleanup(Action clean) : IDisposable
+    {
+        public void Dispose() => clean();
     }
 }
