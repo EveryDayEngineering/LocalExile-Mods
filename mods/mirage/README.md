@@ -18,10 +18,14 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
 - **The Mirage of the map.** After the wish a Djinn portal opens below the captive. It leads to a Mirage of the same
   map: the same layout, the mirage look and loading screen, the minimap revealed, the map's modifiers plus the wish.
   You arrive where the captive stood in the map. The party shares one Mirage per map.
+- **The Mirage's border.** As in 3.30, only part of the map is the Mirage: a golden border closes off the rest, around
+  the way from where you arrive to the chain, the anomalies, and the strongboxes and essences on the way. The map's
+  league encounters are copied with the map. The Mirage holds no way into another area (Vaal side areas, trials and
+  other doors refuse); the way back, towns, hideouts and resurrecting still work.
 - **The Astral Chain.** The Mirage holds an Astral Chain held by beams from three anchors, each guarded by an Astral
-  Warden. Each warden's death lets its beam go; kill the three and the chain breaks ("MIRAGE COMPLETE"); a Silver
-  Djinn's Currency Cache appears where it stood. Back in the map, Varashta tells you the chain is broken ("The Astral
-  Chain is broken.") when you come to her.
+  Warden. Each warden's death lets its beam go; kill the three and the chain breaks ("MIRAGE COMPLETE"); a Bronze,
+  Silver or Golden Djinn's Cache of random items appears where it stood. Back in the map, Varashta tells you the chain
+  is broken ("The Astral Chain is broken.") when you come to her.
 - **Zarokh's anomalies.** Each Mirage holds 14 of Zarokh's anomalies. One wakes when you come near: it bursts into a
   pack of Zarokh's monsters (Zarokh speaks at the first) and may leave a Bronze, Silver or Golden Djinn's Cache
   (currency, jewellery, weapons, armour or miscellaneous items).
@@ -36,7 +40,7 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
 | Wish | Effect in the Mirage |
 |---|---|
 | Foes | Rare monsters have 2 additional modifiers |
-| Troves | Contains a unique strongbox |
+| Troves | Contains a unique strongbox (and one strongbox more, so a map that rolled none has it) |
 | Wealth | 100% more currency drop chance |
 | Foreknowledge | 100% more divination card drop chance |
 | Scarabs | 80% more scarab drop chance |
@@ -45,13 +49,18 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
 | Meddling | 12 more of Zarokh's anomalies |
 | Knowledge | 50% increased experience gain |
 | Souls | Players consume the souls of nearby monsters |
-| Jewels | A Bronze, Silver or Golden Jewel Cache |
+| Jewels | A Bronze, Silver or Golden Jewel Cache where the chain stood, once it breaks (instead of its Djinn's Cache) |
 
-The numbers are the wishes' 3.28 values; wishes whose effect LocalExile cannot apply yet are not offered.
+The numbers are the wishes' 3.28 values; wishes whose effect LocalExile cannot apply yet are not offered. The wishes
+act through the map's modifiers, so they need a map opened in the Map Device (a map entered by a dev teleport has no
+map run, and its Mirage no wish effects). Wealth, Foreknowledge, Scarabs and Gold apply to monster drops.
 
 ## Not yet
 
 - The Mirage clusters of the Atlas passive tree (needs Atlas node support in LocalExile-ClientExtender).
+- Afarud's monsters and the Mirage's own versions of other leagues' encounters (Afarud strongbox guards, Opalescent
+  strongboxes and the like); league encounters outside the border stay where the map put them, closed off.
+- The chain's break has no animation of its own yet: its beams and the chain go, and the client shows "Mirage Complete".
 - The Ruthless and hard-mode wishes, the campaign wishes, and the wishes whose map effects LocalExile does not apply
   yet.
 - The wish window has three places, so more than three cards are not offered.

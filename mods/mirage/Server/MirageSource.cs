@@ -183,7 +183,10 @@ static class MirageSource
         instance.ContentState[KeyOffer] = instance.ContentState[KeyShown] = string.Join(',', offer.Select(w => w.Row));
         instance.ContentState[KeyPlaced] = "1";
         MirageMod.Log($"{CharacterName(player)}: a captive djinn in {player.Layout.Id} at ({at.X}, {at.Y}); "
-            + $"wishes {string.Join(", ", offer.Select(w => $"{w.Name} ({w.Row})"))}; {tuning}");
+            + $"wishes {string.Join(", ", offer.Select(w => $"{w.Name} ({w.Row})"))}; {tuning}"
+            // The map's mods (and so the wishes' effects) come with a map run: a map entered without the Map Device
+            // (a dev teleport) has none, and its Mirage has no wish effects.
+            + (MapRunOf(player) is null ? "; no map run (not opened with the Map Device): the wishes will have no effect" : ""));
     }
 
     // ── Building the shared objects (once per instance and load of the mod) and each player's view ─────────────
@@ -194,7 +197,9 @@ static class MirageSource
         await Build(player, player.Instance);
     }
 
-    public static async Task Entered(Player player)
+    /// <param name="arrival">False when the mod builds again for a player already in the area (after a reload): the
+    /// client keeps the region it was sent on arrival.</param>
+    public static async Task Entered(Player player, bool arrival = true)
     {
         if (!Holds(player)) return;
         var instance = player.Instance;
@@ -202,6 +207,21 @@ static class MirageSource
         if (state is null) return;
         if (state.Initiator is { } initiator) MirageObjects.Block(player, initiator);
         if (state.Portal is { } portal) MirageObjects.Block(player, portal);
+        // The region (op 0): the djinn at the captive's point; the same mask its Mirage gets.
+        if (arrival && Entrance(player, instance) is { } point
+            && MirageRegion.Message(player, instance, point, state.Portal is { } door ? [(door.X, door.Y)] : []) is { } region)
+            await Quietly(() => Send(player, region, "0x02c9 FaridunRules: the Mirage's region"));
+        // A guard whose death the mod did not hear (it died while the mod was reloading) must not keep her bound.
+        if (!Freed(instance) && Get(instance, KeySpawned) == "1")
+        {
+            int before = GetInt(instance, KeyGuards);
+            int left = Recount(player, instance, state);
+            if (left != before)
+            {
+                await GuardsLeft(player, instance, state, left);
+                if (left == 0) return;
+            }
+        }
         if (Freed(instance)) await ShowVarashta(player, instance, state, greet: true);
         if (Completed(instance) && Get(instance, KeyTold) != "1") _ = Settle(ChainBrokenLine(player, instance, state));
     }
@@ -222,7 +242,8 @@ static class MirageSource
                     ("activated", stage), ("warlock", warlock)) is { } initiator
                 && await MirageObjects.Create(player, initiator, $"Mirage: the captive djinn at ({at.X}, {at.Y})"))
                 state.Initiator = initiator;
-            if (Granted(instance)) await CreatePortal(player, state, at);
+            // 3.30 makes the portal with the captive, closed (not targetable); the wish opens it.
+            await CreatePortal(player, state, at, Granted(instance));
 
             if (Get(instance, KeySpawned) != "1")
             {
@@ -313,6 +334,12 @@ static class MirageSource
             left = Math.Max(0, alive - 1);
             instance.ContentState[KeyGuards] = left.ToString();
         }
+        await GuardsLeft(player, instance, state, left);
+    }
+
+    /// <summary>The Initiator shows the guards left; with none left Varashta is free for every member.</summary>
+    static async Task GuardsLeft(Player player, InstanceState instance, State state, int left)
+    {
         if (state.Initiator is { } initiator)
             await MirageObjects.SetStates(player, initiator, ("warlock", left > 0 ? left : 4));
         if (left > 0) return;
@@ -321,7 +348,64 @@ static class MirageSource
             await ShowVarashta(member, instance, state, greet: true);
     }
 
+    /// <summary>
+    /// The guards still alive in the area, kept in the state and ContentState. Known guards count by their object id; after
+    /// a reload (no ids) the area's living monsters of the guard's variety count.
+    /// </summary>
+    static int Recount(Player player, InstanceState instance, State state)
+    {
+        string? variety = GuardVariety();
+        var area = player.Area;
+        try
+        {
+            lock (area.Monsters)
+            lock (state.Guards)
+            {
+                bool Living(uint id) => (area.Monsters.TryGetValue(id, out var m) || area.DormantMonsters.TryGetValue(id, out m))
+                    && MonsterLiving(m);
+                int left;
+                if (state.Guards.Count > 0)
+                {
+                    state.Guards.RemoveWhere(id => !Living(id));
+                    left = state.Guards.Count;
+                }
+                else
+                {
+                    if (variety is null) return GetInt(instance, KeyGuards);
+                    foreach (var (id, m) in area.Monsters.Concat(area.DormantMonsters))
+                        if (m.Variety?.Id == variety && MonsterLiving(m)) state.Guards.Add(id);
+                    left = state.Guards.Count;
+                }
+                left = Math.Min(left, GetInt(instance, KeyGuards));
+                instance.ContentState[KeyGuards] = left.ToString();
+                return left;
+            }
+        }
+        catch (Exception)
+        {
+            // The table changed under the walk (an arrival is not in the area's frame): the count stays as it was.
+            return GetInt(instance, KeyGuards);
+        }
+    }
+
     static string? GuardVariety() => Monsters.Find(MirageData.CaptiveGuard)?.Id;
+
+    static string[]? guardIds;
+
+    /// <summary>The varieties whose deaths the mod counts (the captive's and the chain's guards); cheap, for every kill.</summary>
+    public static bool IsGuard(string? variety)
+    {
+        if (variety is null) return false;
+        var ids = guardIds;
+        if (ids is null)
+        {
+            ids = [.. new[] { GuardVariety(), Monsters.Find(MirageData.ChainGuard)?.Id }.OfType<string>()];
+            if (ids.Length == 2) guardIds = ids;   // kept once both are known (the catalogue may not be loaded yet)
+        }
+        foreach (var id in ids)
+            if (string.Equals(id, variety, StringComparison.Ordinal)) return true;
+        return false;
+    }
 
     static async Task ShowVarashta(Player player, InstanceState instance, State state, bool greet)
     {
@@ -344,18 +428,61 @@ static class MirageSource
         await SetQuestFlags(player, [MirageData.WishSelectedFlag], on: Granted(instance));
         await SendPlayerQuestFlags(player);
         if (npcId == 0) return;
+        bool intro = greet && first && Chosen(instance).Length == 0;
         if (emerge)
         {
+            // Her rig plays nothing until told: the 3.30 server starts emerge_01 right after her create, then emerge 1
+            // (capture 2026-12-13 part4 seq 329764). Without it she stays unseen.
+            await Animate(player, npcId, (0, MirageData.VarashtaEmergeClip));
             await SetEmerge(player, 1);
-            // In the background: the caller may be the kill or message path, which must not wait.
+            // In the background: the caller may be the kill or message path, which must not wait. Her first line waits
+            // a moment too: SpawnNpc hands back her id before her create is sent, and a line for an object the client
+            // does not have yet is lost.
             _ = Settle(Task.Run(async () =>
             {
-                await AreaDelay(player, 1.5);
+                await AreaDelay(player, 0.3);
+                if (intro && !player.Closed && !player.LeavingArea)
+                    await Quietly(() => Send(player, InstanceNpcs.TextAudio(npcId, MirageData.VarashtaRow, MirageData.AudioIntro),
+                        "0x01d4 Varashta: intro"));
+                await AreaDelay(player, 1.2);
+                await Animate(player, npcId, (0, MirageData.VarashtaIdleClip));
                 await SetEmerge(player, 2);
             }));
         }
-        if (greet && first && Chosen(instance).Length == 0)
-            await Send(player, InstanceNpcs.TextAudio(npcId, MirageData.VarashtaRow, MirageData.AudioIntro), "0x01d4 Varashta: intro");
+        else
+        {
+            if (intro)
+                await Send(player, InstanceNpcs.TextAudio(npcId, MirageData.VarashtaRow, MirageData.AudioIntro), "0x01d4 Varashta: intro");
+            // Made again already emerged: her rig's clip 0 is emerge_01 (rig.amd), which leaves her unseen; the 3.30 server
+            // creates her with Animated's clip 1, idle_01 (capture 2026-12-14 seq 123962). After her create, like the line.
+            _ = Settle(Task.Run(async () =>
+            {
+                await AreaDelay(player, 0.3);
+                await Animate(player, npcId, (0, MirageData.VarashtaIdleClip));
+            }));
+        }
+    }
+
+    /// <summary>Plays clips on Varashta's rig for the player's own view of her: each pair is (kind, rig.amd clip), kind 0
+    /// playing at once and kind 1 queued after it, as the 3.30 server sends them.</summary>
+    static async Task Animate(Player player, uint npcId, params (byte Kind, uint Clip)[] clips)
+    {
+        if (npcId == 0 || player.Closed || player.LeavingArea) return;
+        var previous = global::Program.ViewOf.Value;
+        global::Program.ViewOf.Value = player;
+        try
+        {
+            foreach (var (kind, clip) in clips)
+                await Quietly(() => SendWorldRecord(player, npcId, InstanceProtocol.AnimationUpdate(npcId, kind, clip, 1f),
+                    $"0x01b2 Varashta 0x{npcId:x} clip {kind}/{clip}"));
+        }
+        finally { global::Program.ViewOf.Value = previous; }
+    }
+
+    static uint VarashtaId(Player player)
+    {
+        if (Npcs.Find(MirageData.VarashtaNpc) is not { } npc) return 0;
+        lock (player.Npcs) return player.Npcs.FirstOrDefault(n => n.Value.Npc.Id == npc.Id).Key;
     }
 
     /// <summary>Varashta's <c>emerge</c> state, for the player's own view of her (an NPC is private to its player).</summary>
@@ -461,6 +588,36 @@ static class MirageSource
         return true;
     }
 
+    const string KeyThanked = "mirage.thanked";   // characters Varashta told "You have done well." here
+    const int BrokenChainTalk = 3867;             // NPCTalk "The Broken Chain" (NPCTextAudio 25345, MirageBeatenFirst)
+
+    /// <summary>
+    /// A click on Varashta once the chain is broken: as in 3.30 she first says "You have done well. Zarokh's link to this
+    /// place has been broken…" (once per character and captive), then her topics show as usual.
+    /// </summary>
+    public static async Task<bool?> Conversation(Player player, uint id, SpawnedNpc npc)
+    {
+        if (npc.Npc.Id != MirageData.VarashtaNpc || !Holds(player)) return null;
+        var instance = player.Instance;
+        if (!Completed(instance)) return null;
+        string name = CharacterName(player);
+        lock (instance.ContentState)
+            if (Get(instance, KeyThanked).Split(',', StringSplitOptions.RemoveEmptyEntries).Contains(name)) return null;
+        NpcCatalog.Talk? talk = null;
+        for (int index = 0; index < 64 && talk is null; index++)
+            if (Npcs.TalkOf(npc.Npc, index) is { } row && row.Row == BrokenChainTalk) talk = row;
+        if (talk is null) return null;
+        await ExecuteQuestConversation(player, id, npc, talk);
+        if (!player.InNpcTalk) return null;
+        // Heard: only now is the character marked, so a talk that did not open is offered again.
+        lock (instance.ContentState)
+        {
+            var heard = Get(instance, KeyThanked).Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (!heard.Contains(name)) instance.ContentState[KeyThanked] = string.Join(',', heard.Append(name));
+        }
+        return true;
+    }
+
     static async Task SendOffer(Player player, InstanceState instance)
     {
         if (!Freed(instance) || !States.TryGetValue(instance, out var state)) return;
@@ -530,8 +687,12 @@ static class MirageSource
 
         uint npcId;
         lock (player.Npcs) npcId = player.Npcs.FirstOrDefault(n => n.Value.Npc.Id == MirageData.VarashtaNpc).Key;
+        // A character's first wish: how to free the djinn (3.30 plays "Breaking the Chain"); later ones: the wish's own line.
+        bool first = !player.Character.HasQuestFlag(MirageData.FirstWishFlag);
+        if (first) await SetQuestFlags(player, [MirageData.FirstWishFlag]);
         if (npcId != 0)
-            await Send(player, InstanceNpcs.TextAudio(npcId, MirageData.VarashtaRow, MirageData.AudioWishGranted), "0x01d4 Varashta: wish granted");
+            await Quietly(() => Send(player, InstanceNpcs.TextAudio(npcId, MirageData.VarashtaRow, first ? MirageData.AudioBreakTheChain : wish.Line),
+                $"0x01d4 Varashta: {(first ? "break the Astral Chain" : $"the wish for {wish.Name}")}"));
         if (chosen.Length < rounds)
         {
             // The client closes the window on a pick; the next one opens for the player who chose.
@@ -551,27 +712,41 @@ static class MirageSource
         if (state.Initiator is { } initiator) await MirageObjects.SetStates(player, initiator, ("activated", 1));
         // She opens the portal (emerge 5), then idles again (3).
         var members = MirageObjects.Members(player).ToList();
-        foreach (var member in members) await SetEmerge(member, 5);
+        foreach (var member in members)
+        {
+            // 3.30: her portal opening (clip 5, then 3 queued) with emerge 5; closing (4, then idle 1) with emerge 3.
+            await Animate(member, VarashtaId(member), (0, MirageData.VarashtaPortalStartClip), (1, MirageData.VarashtaPortalClip));
+            await SetEmerge(member, 5);
+        }
         if (At(instance) is { } at)
         {
             await state.Gate.WaitAsync();
-            try { await CreatePortal(player, state, at); }
+            try
+            {
+                // Opens with its animation (ready 0 → 1); made open at once if it was not there yet.
+                if (state.Portal is { } closed) await MirageObjects.SetStates(player, closed, ("ready", 1));
+                else await CreatePortal(player, state, at, ready: true);
+            }
             finally { state.Gate.Release(); }
         }
         _ = Settle(Task.Run(async () =>
         {
             await AreaDelay(player, 2);
-            foreach (var member in members) await SetEmerge(member, 3);
+            foreach (var member in members)
+            {
+                await Animate(member, VarashtaId(member), (0, MirageData.VarashtaPortalEndClip), (1, MirageData.VarashtaIdleClip));
+                await SetEmerge(member, 3);
+            }
         }));
         return true;
     }
 
-    static async Task CreatePortal(Player player, State state, (int X, int Y) at)
+    static async Task CreatePortal(Player player, State state, (int X, int Y) at, bool ready)
     {
         if (state.Portal is not null) return;
         var cell = MirageObjects.Walkable(player, (at.X, at.Y + 30));
-        if (MirageObjects.Describe(MirageData.Portal, cell.X, cell.Y, clickable: true, ("ready", 1)) is { } portal
-            && await MirageObjects.Create(player, portal, $"Mirage: the Djinn portal at ({cell.X}, {cell.Y})"))
+        if (MirageObjects.Describe(MirageData.Portal, cell.X, cell.Y, clickable: true, ("ready", ready ? 1 : 0)) is { } portal
+            && await MirageObjects.Create(player, portal, $"Mirage: the Djinn portal at ({cell.X}, {cell.Y}){(ready ? "" : ", closed")}"))
             state.Portal = portal;
     }
 

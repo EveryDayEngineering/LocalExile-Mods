@@ -36,16 +36,22 @@ public sealed class MirageMod : IMod, IDisposable
             await MirageSource.Entered(player);
             await MirageRealm.Entered(player);
         }));
-        mod.Lifetime.Own(GameEvents.MonsterKilled.Add(id, async kill =>
+        mod.Lifetime.Own(GameEvents.MonsterKilled.Add(id, Killed));
+        // Minion, totem, damage over time and party kills raise only Kill. A guard counts once by its object id, so a
+        // kill heard on both events counts once. The handler runs inside the kill's commit: the work goes in Later.
+        mod.Lifetime.Own(GameEvents.Kill.Add(id, kill =>
         {
-            await MirageSource.Killed(kill);
-            await MirageRealm.Killed(kill);
+            if (!MirageSource.IsGuard(kill.VarietyId)) return;
+            var monster = ModMonster(kill.Monster, kill.At);
+            kill.Later(() => Killed(new MonsterKill(kill.Player, monster)));
         }));
         mod.Lifetime.Own(GameEvents.RulesetEvent.Add(id, MirageSource.RulesetEvent));
+        mod.Lifetime.Own(GameEvents.NpcQuestConversation.Add(id, MirageSource.Conversation));
         mod.Lifetime.Own(GameEvents.RulesetAction(MirageData.RulesetRow).Add(id, MirageSource.Action));
         mod.Lifetime.Own(GameEvents.ObjectUse.Add(id, async (player, use, requestedAt) =>
             await MirageSource.Use(player, use, requestedAt) || await MirageRealm.Use(player, use, requestedAt)));
         mod.Lifetime.Own(GameEvents.PortalBlocked.Add(id, MirageSource.IsMirage));
+        mod.Lifetime.Own(GameEvents.TravelRefusal.Add(id, MirageRealm.Refusal));
         mod.Lifetime.Own(GameEvents.GrantedSkills.Add(id, MirageRealm.Skills));
 
         // A reload while players are in a map with the encounter (or in a mirage): the objects were removed by the old
@@ -76,6 +82,12 @@ public sealed class MirageMod : IMod, IDisposable
 
     public void Dispose() => _log = null;
 
+    static async Task Killed(MonsterKill kill)
+    {
+        await MirageSource.Killed(kill);
+        await MirageRealm.Killed(kill);
+    }
+
     /// <summary>Area work that builds the player's encounter once, in the area's frame after this tick.</summary>
     static Func<Player, double, Task> Rebuild()
     {
@@ -85,8 +97,8 @@ public sealed class MirageMod : IMod, IDisposable
             if (Interlocked.Exchange(ref started, 1) == 0)
                 _ = MirageSource.Settle(AreaFrames.Start(async () =>
                 {
-                    await MirageSource.Entered(player);
-                    await MirageRealm.Entered(player);
+                    await MirageSource.Entered(player, arrival: false);
+                    await MirageRealm.Entered(player, arrival: false);
                 }));
             return Task.CompletedTask;
         };

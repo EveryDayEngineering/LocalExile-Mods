@@ -5,13 +5,20 @@ static class MirageData
 {
     // FaridunRules (Rulesets row 168): S→C op 1 opens the wish window, op 2 is "MIRAGE COMPLETE"; C→S `00 <index>` is a choice.
     public const byte RulesetRow = 168;
-    public const byte OpOffer = 1, OpComplete = 2;
+    public const byte OpRegion = 0, OpOffer = 1, OpComplete = 2;
 
     // Varashta, the Winter Sekhema (NPCs row 788) and her TextAudio lines.
     public const string VarashtaNpc = "Metadata/NPC/League/Faridun/Kubera/Varashta";
     public const ushort VarashtaRow = 788;
+    public const uint VarashtaEmergeClip = 0;         // Kubera rig.amd: 0 emerge_01, 1 idle_01
+    public const uint VarashtaIdleClip = 1;
+    public const uint VarashtaPortalClip = 3;         // the clips the 3.30 server plays around a wish (portal loop,
+    public const uint VarashtaPortalEndClip = 4;      // its end, its start)
+    public const uint VarashtaPortalStartClip = 5;
     public const ushort AudioIntro = 25342;          // "You there! Can you see me?"
-    public const ushort AudioWishGranted = 25389;    // "Your wish has been granted." (a _Random row: the client picks a take)
+    public const ushort AudioWishGranted = 25389;    // Varashta_Wish_Generic_Random: "Your wish has been granted." and others
+    public const ushort AudioBreakTheChain = 25344;  // Varashta_Tutorial_02 (NPCTalk 3866 "Breaking the Chain"): after a first wish
+    public const string FirstWishFlag = "VarashtaFirstInteractionComplete";  // QuestFlags 3540
     public const ushort AudioDjinnFreed = 25458;     // Varashta_DjinnFreed_Random: "The Astral Chain is broken." and others
     public const string WishesEvent = "wishes";      // NPCTalk 3864/3865 DispatchRulesetEvent( wishes )
     public const string WishSelectedFlag = "WishSelectedThisInstance";  // QuestFlags 3546 (character flag, reset per map)
@@ -46,7 +53,8 @@ static class MirageData
     // its HUD button and key in an area with FaridunRules when the player's skill list holds it. The id is 3.30's.
     public const ushort ReturnSkill = 0x8f54;
     public const string ReturnEffect = "MiragePortalReturn";
-    public const double ReturnCastSeconds = 1.0;    // GrantedEffects CastTime 1000
+    // GrantedEffects CastTime is 1000, but the 3.30 server teleports 0.56 s after the press (R15: 317.416 → 317.975).
+    public const double ReturnCastSeconds = 0.5;
 
     public const ushort MirageEnvironment = 1382;   // Environments: the mirage's look
     public const ushort MirageLoadingScreen = 1;    // LoadingScreenOverrides row 0: "Mirage of {0}"
@@ -61,33 +69,36 @@ static class MirageData
     public const string JewelCacheBronze = "Metadata/Chests/Faridun/DjinnJewelCacheBronze";
     public const string JewelCacheSilver = "Metadata/Chests/Faridun/DjinnJewelCacheSilver";
     public const string JewelCacheGold = "Metadata/Chests/Faridun/DjinnJewelCacheGold";
-    public const string ChainCache = "Metadata/Chests/Faridun/MinorCacheSilverCurrency";
     public static readonly string[] CacheKinds = ["Currency", "Jewellery", "Misc", "Weapons", "Armour"];
 
     /// <summary>A FaridunWishes row and the map stats it adds to the mirage; <paramref name="Scales"/>: its values are
     /// percentages that the wishes' increased effect scales (not a flag or a count).</summary>
-    public sealed record Wish(int Row, string Name, IReadOnlyDictionary<uint, int> Stats, bool Scales = false);
+    /// <param name="Line">Varashta's NPCTextAudio line for it (Varashta_Wish_&lt;wish&gt;; the generic ones when it has none).</param>
+    public sealed record Wish(int Row, string Name, IReadOnlyDictionary<uint, int> Stats, bool Scales = false,
+        ushort Line = AudioWishGranted);
 
     // FaridunWishes rows (0-based) whose stats the server already applies, or this mod does (the caches and packs).
     static readonly Wish[] Pool =
     [
-        new(1, "Foes", new Dictionary<uint, int> { [16279] = 2 }),       // map_rare_monster_num_additional_modifiers
-        new(4, "Troves", new Dictionary<uint, int> { [5779] = 1 }),      // map_area_contains_unique_strongbox
-        new(7, "Wealth", new Dictionary<uint, int> { [22378] = 100 }, Scales: true),   // map_currency_drop_chance_+%_final_from_faridun_wish
-        new(9, "Foreknowledge", new Dictionary<uint, int> { [22379] = 100 }, Scales: true), // map_divination_card_drop_chance_+%_final_from_faridun_wish
-        new(10, "Scarabs", new Dictionary<uint, int> { [22380] = 80 }, Scales: true),  // map_scarab_drop_chance_+%_final_from_faridun_wish
-        new(14, "Hordes", new Dictionary<uint, int> { [1026] = 20 }, Scales: true),    // map_pack_size_+%
-        new(15, "Gold", new Dictionary<uint, int> { [20961] = 80 }, Scales: true),     // map_gold_found_+%
-        new(24, "Meddling", new Dictionary<uint, int> { [StatZarokhPacks] = 12 }),
-        new(40, "Knowledge", new Dictionary<uint, int> { [1370] = 50 }, Scales: true), // map_experience_gain_+%
-        new(46, "Souls", new Dictionary<uint, int> { [22397] = 1 }),     // map_player_consume_nearby_souls
+        new(1, "Foes", new Dictionary<uint, int> { [16279] = 2 }, Line: 25422),       // map_rare_monster_num_additional_modifiers
+        // map_area_contains_unique_strongbox only makes the map's first random strongbox unique; map_num_extra_strongboxes
+        // (MapStrongboxes.Count: never fewer boxes than it) makes sure there is one, also in a map that rolled none.
+        new(4, "Troves", new Dictionary<uint, int> { [5779] = 1, [2506] = 1 }, Line: 25424),
+        new(7, "Wealth", new Dictionary<uint, int> { [22378] = 100 }, Scales: true, Line: 25425),   // map_currency_drop_chance_+%_final_from_faridun_wish
+        new(9, "Foreknowledge", new Dictionary<uint, int> { [22379] = 100 }, Scales: true, Line: 25426), // map_divination_card_drop_chance_+%_final_from_faridun_wish
+        new(10, "Scarabs", new Dictionary<uint, int> { [22380] = 80 }, Scales: true, Line: 25427),  // map_scarab_drop_chance_+%_final_from_faridun_wish
+        new(14, "Hordes", new Dictionary<uint, int> { [1026] = 20 }, Scales: true),    // map_pack_size_+% (no line of its own)
+        new(15, "Gold", new Dictionary<uint, int> { [20961] = 80 }, Scales: true, Line: 25430),     // map_gold_found_+%
+        new(24, "Meddling", new Dictionary<uint, int> { [StatZarokhPacks] = 12 }, Line: 25437),
+        new(40, "Knowledge", new Dictionary<uint, int> { [1370] = 50 }, Scales: true, Line: 25449), // map_experience_gain_+%
+        new(46, "Souls", new Dictionary<uint, int> { [22397] = 1 }, Line: 25452),     // map_player_consume_nearby_souls
     ];
 
     static readonly Wish[] Jewels =
     [
-        new(19, "Jewels", new Dictionary<uint, int> { [StatJewelBronze] = 1 }),
-        new(21, "Jewels", new Dictionary<uint, int> { [StatJewelSilver] = 1 }),
-        new(23, "Jewels", new Dictionary<uint, int> { [StatJewelGold] = 1 }),
+        new(19, "Jewels", new Dictionary<uint, int> { [StatJewelBronze] = 1 }, Line: 25432),
+        new(21, "Jewels", new Dictionary<uint, int> { [StatJewelSilver] = 1 }, Line: 25433),
+        new(23, "Jewels", new Dictionary<uint, int> { [StatJewelGold] = 1 }, Line: 25434),
     ];
 
     public static Wish? ByRow(int row) =>
