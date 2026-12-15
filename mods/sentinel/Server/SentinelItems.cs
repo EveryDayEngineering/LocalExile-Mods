@@ -204,7 +204,8 @@ internal static class SentinelItems
         double draw = rng.NextDouble();
         if (draw >= Math.Min(1, chance * MostQuantity)) return;
         if (!AllowsRandomLeagueEncounters(player, (monster.X, monster.Y))) return;
-        player.Area.Monsters.TryGetValue(monster.ObjectId, out var body);
+        SpawnedMonster? body;
+        lock (player.Area.Monsters) player.Area.Monsters.TryGetValue(monster.ObjectId, out body);
         double quantity = LootModifiersOf(player, body, monster.Level, (monster.X, monster.Y)).MonsterQuantityWithPartyFactor;
         if (draw >= Math.Min(1, chance * Math.Min(quantity, MostQuantity))) return;
         if (PickBase(ItemsFor(player), monster.Level, rng) is { } baseId && Create(player, baseId, PickRarity(rng), monster.Level, rng) is { } item)

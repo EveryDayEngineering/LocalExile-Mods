@@ -372,9 +372,9 @@ internal static class SentinelDeploy
             return false;
         }
 
-        await Hud(player, new BlobWriter().U8(1).U8((byte)type).U32(active.Id).ToArray());
         deploys.Active[type] = active;
         deploys.Slots[type] = Deployed;
+        await Hud(player, new BlobWriter().U8(1).U8((byte)type).U32(active.Id).ToArray());
         return true;
     }
 
