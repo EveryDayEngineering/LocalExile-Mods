@@ -43,6 +43,9 @@ static class MirageData
 
     // The chain's beams, anchor to chain (3.30: SleepableServerBeamEffect "astralChain_large" to the chain's bone).
     public const string ChainBeam = "FaridunAstralChainLarge";   // MiscBeams row 649
+    // astralChain_large/rig.amd: "break" (once, 1 s) is clip 0, "idle_01" clip 1. FaridunAstralChain.ot adds the
+    // chain_dissolve effect pack on broken 0.
+    public const uint ChainBreakClip = 0;
     public const string ChainBone = "phys_tri_astralChain_large_01_jntBnd";
 
     // The way out of a mirage: a portal labelled with the map's name in 3.30's Sekhema look
@@ -119,6 +122,8 @@ static class MirageData
         new(31, "Pursuit", Ruzhan, new Dictionary<uint, int> { [22468] = 4 }, Scales: true, Line: 25443), // golden volatile on death %
         new(33, "Oases", Navira, new Dictionary<uint, int> { [22469] = 10 }, Line: 25444),   // map_ground_oasis_base_magnitude
         new(35, "Rust", Kelari, new Dictionary<uint, int> { [22391] = 1 }, Line: 25445, MinLevel: HighLevel), // Ridan at the chain
+        new(36, "Providence", Navira, new Dictionary<uint, int> { [MirageProvidence.Stat] = 1 }, Line: 25446), // the Nameless Seer at the chain
+        new(37, "Reflection", Navira, new Dictionary<uint, int> { [MirageReflection.Stat] = 1 }, Line: 25447), // the Reflecting Mist at the chain
         new(38, "Godhood", Navira, new Dictionary<uint, int> { [22731] = 1, [22730] = 1 }, Line: 25448), // echoing + divine shrine
         new(42, "Power", Ruzhan, new Dictionary<uint, int> { [22394] = 100 }, Line: 25450),  // explode on kill %
         new(44, "Momentum", Ruzhan, new Dictionary<uint, int> { [22395] = 1, [22396] = 1 }, Line: 25451), // adrenaline, onslaught
@@ -216,14 +221,26 @@ static class MirageData
         var jewel = Jewels[tier < 60 ? 0 : tier < 90 ? 1 : 2];
         // A wish is chosen once (by name: one Jewels card of any tier).
         var taken = chosen.Select(ByRow).OfType<Wish>().Select(w => w.Name).ToHashSet();
-        List<Wish> candidates = [.. Pool.Append(jewel).Where(w => !taken.Contains(w.Name) && level >= w.MinLevel)];
+        // Testing (wish_offer): the listed wishes not chosen yet come first, in the list's order, at any level. The window
+        // always gets its full count: the client keeps its places and shows a stale card in one left empty.
+        List<Wish> listed = [.. Listed(MirageMod.Settings.wish_offer, jewel).Where(w => !taken.Contains(w.Name)).DistinctBy(w => w.Name)];
+        var names = listed.Select(w => w.Name).ToHashSet();
+        List<Wish> candidates = [.. Pool.Append(jewel).Where(w => !taken.Contains(w.Name) && !names.Contains(w.Name) && level >= w.MinLevel)];
         for (int i = candidates.Count - 1; i > 0; i--)
         {
             int j = rng.Next(i + 1);
             (candidates[i], candidates[j]) = (candidates[j], candidates[i]);
         }
         var seen = shown.Select(ByRow).OfType<Wish>().Select(w => w.Name).ToHashSet();
-        return [.. candidates.OrderBy(w => seen.Contains(w.Name) ? 1 : 0).Take(Math.Clamp(count, 1, MirageTuning.MaxChoices))];
+        return [.. listed.Concat(candidates.OrderBy(w => seen.Contains(w.Name) ? 1 : 0)).Take(Math.Clamp(count, 1, MirageTuning.MaxChoices))];
+    }
+
+    static IEnumerable<Wish> Listed(string? list, Wish jewel)
+    {
+        if (string.IsNullOrWhiteSpace(list)) yield break;
+        foreach (string name in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            if (Pool.Append(jewel).FirstOrDefault(w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase)) is { } wish)
+                yield return wish;
     }
 
     /// <summary>The stats the mirage copy adds to its source's: the mirage's own (<see cref="Fixed"/>) and the chosen

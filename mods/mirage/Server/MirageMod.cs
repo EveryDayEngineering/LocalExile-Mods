@@ -1,3 +1,4 @@
+using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
 
 namespace LocalExile.Mods.Mirage;
@@ -51,7 +52,7 @@ public sealed class MirageMod : IMod, IDisposable
         mod.Lifetime.Own(GameEvents.RulesetAction(MirageData.RulesetRow).Add(id, MirageSource.Action));
         mod.Lifetime.Own(GameEvents.ObjectUse.Add(id, async (player, use, requestedAt) =>
             await MirageSource.Use(player, use, requestedAt) || await MirageRealm.Use(player, use, requestedAt)
-            || await MirageWishes.Use(player, use, requestedAt)));
+            || await MirageWishes.Use(player, use, requestedAt) || await MirageReflection.Use(player, use, requestedAt)));
         mod.Lifetime.Own(GameEvents.PortalBlocked.Add(id, MirageSource.IsMirage));
         mod.Lifetime.Own(GameEvents.TravelRefusal.Add(id, MirageRealm.Refusal));
         mod.Lifetime.Own(GameEvents.GrantedSkills.Add(id, MirageRealm.Skills));
@@ -60,6 +61,21 @@ public sealed class MirageMod : IMod, IDisposable
         mod.Lifetime.Own(MirageWishes.Overlay(id));
         mod.Lifetime.Own(GameEvents.Drops.Add(id, MirageWishes.Drops));
         mod.Lifetime.Own(GameEvents.ChestDrops.Add(id, MirageWishes.ChestDrops));
+        // The Wish for Providence: the Nameless Seer's gift window (MirageProvidence).
+        mod.Lifetime.Own(GameEvents.NpcOption.Add(id, MirageProvidence.Option));
+        mod.Lifetime.Own(GameEvents.NpcDialogueClosing.Add(id, MirageProvidence.Close));
+        mod.Lifetime.Own(GameEvents.PlayerDied.Add(id, (player, _) => MirageProvidence.Close(player)));
+        mod.Lifetime.Own(GameEvents.PlayerLeaving.Add(id, (player, _) => MirageProvidence.Close(player)));
+        mod.Lifetime.Own(GameEvents.Packet(InstanceNpcs.BuyId).Add(id, MirageProvidence.Buy));
+        mod.Lifetime.Own(GameEvents.Packet(InstanceNpcs.CtrlBuyId).Add(id, MirageProvidence.CtrlBuy));
+        // The Wish for Reflection: the Reflecting Mist's window, in LakeRules (MirageReflection).
+        mod.Lifetime.Own(GameEvents.AreaRuleset.Add(id, MirageReflection.Ruleset));
+        mod.Lifetime.Own(GameEvents.RulesetAction(MirageReflection.LakeRules).Add(id, MirageReflection.Reflect));
+        mod.Lifetime.Own(GameEvents.InventoryPick.Add(id, MirageReflection.Pick));
+        mod.Lifetime.Own(GameEvents.Packet(0xfe).Add(id, MirageReflection.QuickPick));
+        mod.Lifetime.Own(GameEvents.Packet(InstanceBench.CloseId).Add(id, MirageReflection.ClosePacket));
+        mod.Lifetime.Own(GameEvents.PlayerDied.Add(id, async (player, _) => await MirageReflection.CloseWindow(player)));
+        mod.Lifetime.Own(GameEvents.PlayerLeaving.Add(id, async (player, _) => await MirageReflection.CloseWindow(player, leaving: true)));
 
         // A reload while players are in a map with the encounter (or in a mirage): the objects were removed by the old
         // load's cleanup, so each such player builds them again from the instance's ContentState on its next frame.
@@ -84,6 +100,9 @@ public sealed class MirageMod : IMod, IDisposable
             MirageRealm.Clear();
             MirageRegion.Clear();
             MirageWishes.Clear();
+            MirageShockwave.Clear();
+            MirageProvidence.Clear();
+            MirageReflection.Clear();
         }));
 
         mod.Log($"Mirage: a captive djinn in {Settings.mirage_chance}% of maps; {MirageTuning.For(null)}; "

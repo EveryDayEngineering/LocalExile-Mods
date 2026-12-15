@@ -185,9 +185,12 @@ static class MirageSource
         instance.ContentState[KeyPlaced] = "1";
         MirageMod.Log($"{CharacterName(player)}: a captive djinn in {player.Layout.Id} at ({at.X}, {at.Y}); "
             + $"wishes {string.Join(", ", offer.Select(w => $"{w.Name} ({w.Row})"))}; {tuning}"
-            // The map's mods (and so the wishes' effects) come with a map run: a map entered without the Map Device
-            // (a dev teleport) has none, and its Mirage has no wish effects.
-            + (MapRunOf(player) is null ? "; no map run (not opened with the Map Device): the wishes will have no effect" : ""));
+            // The map's mods come with a map run: a map entered without the Map Device (a dev teleport) has none, so the
+            // wishes that act through them (monster drops, monster and player modifiers) do nothing there; the mod's own
+            // (spawns, caches, buffs) still work.
+            + (MapRunOf(player) is null
+                ? "; no map run (not opened with the Map Device): the wishes that act through the map's modifiers will have no effect"
+                : ""));
     }
 
     // ── Building the shared objects (once per instance and load of the mod) and each player's view ─────────────
@@ -469,7 +472,11 @@ static class MirageSource
 
     /// <summary>Plays clips on Varashta's rig for the player's own view of her: each pair is (kind, rig.amd clip), kind 0
     /// playing at once and kind 1 queued after it, as the 3.30 server sends them.</summary>
-    static async Task Animate(Player player, uint npcId, params (byte Kind, uint Clip)[] clips)
+    static Task Animate(Player player, uint npcId, params (byte Kind, uint Clip)[] clips) =>
+        Animate(player, npcId, "Varashta", clips);
+
+    /// <summary>Plays clips on an object's rig (Varashta's, the Astral Chain's) for the player's own view.</summary>
+    internal static async Task Animate(Player player, uint npcId, string what, params (byte Kind, uint Clip)[] clips)
     {
         if (npcId == 0 || player.Closed || player.LeavingArea) return;
         var previous = global::Program.ViewOf.Value;
@@ -478,7 +485,7 @@ static class MirageSource
         {
             foreach (var (kind, clip) in clips)
                 await Quietly(() => SendWorldRecord(player, npcId, InstanceProtocol.AnimationUpdate(npcId, kind, clip, 1f),
-                    $"0x01b2 Varashta 0x{npcId:x} clip {kind}/{clip}"));
+                    $"0x01b2 {what} 0x{npcId:x} clip {kind}/{clip}"));
         }
         finally { global::Program.ViewOf.Value = previous; }
     }

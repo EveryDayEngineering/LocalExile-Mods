@@ -114,6 +114,8 @@ static class MirageWishes
     {
         instance.ContentState[KeyRustBoss] = "1";
         instance.ContentState[KeyTerrorBoss] = "1";
+        MirageProvidence.Spent(instance);
+        MirageReflection.Spent(instance);
     }
 
     static int Stat(InstanceState instance, uint stat) => instance.KeptAreaStats?.GetValueOrDefault(stat) ?? 0;
@@ -150,7 +152,8 @@ static class MirageWishes
         + (Stat(instance, Titans) > 0 ? 1 : 0)
         + Math.Clamp(Stat(instance, Risk), 0, MaxRisk)
         + Math.Clamp(Stat(instance, Croaks), 0, MaxCroaks)
-        + (Stat(instance, Fountain) > 0 ? 1 : 0);
+        + (Stat(instance, Fountain) > 0 ? 1 : 0)
+        + MirageMod.Settings.afarud_packs;
 
     /// <summary>Keeps where each addition goes, in the order <see cref="SpotsWanted"/> counts them.</summary>
     public static void Plan(Player player, InstanceState instance, IReadOnlyList<(int X, int Y)> spots)
@@ -166,6 +169,8 @@ static class MirageWishes
         Take("risk", Math.Clamp(Stat(instance, Risk), 0, MaxRisk));
         Take("croaks", Math.Clamp(Stat(instance, Croaks), 0, MaxCroaks));
         Take("fountain", Stat(instance, Fountain) > 0 ? 1 : 0);
+        // Not a wish: every Mirage has its Afarud packs.
+        Take("afarud", MirageMod.Settings.afarud_packs);
         instance.ContentState[KeySpawns] = string.Join(';', plan);
         if (plan.Count > 0) MirageMod.Log($"{CharacterName(player)}: the wishes add {string.Join(", ", plan)}");
     }
@@ -233,7 +238,7 @@ static class MirageWishes
         if (start >= plan.Count) return;
         byte level = MirageSource.Level(player);
         int seed = AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ Salt;
-        int risk = 0, croaks = 0, titans = 0;
+        int risk = 0, croaks = 0, titans = 0, afarud = 0;
         for (int index = start; index < plan.Count; index++)
         {
             if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) break;
@@ -247,6 +252,9 @@ static class MirageWishes
                     break;
                 case "croaks":
                     croaks += await MirageSource.SpawnPack(player, FrogPack, at, level, rng);
+                    break;
+                case "afarud":
+                    afarud += await MirageSource.SpawnPack(player, MirageAfarud.Packs[rng.Next(MirageAfarud.Packs.Length)], at, level, rng);
                     break;
                 case "titans":
                     // Wish for Titans: an additional pack of Atlas bosses.
@@ -268,6 +276,7 @@ static class MirageWishes
         }
         if (risk + croaks + titans > 0)
             MirageMod.Log($"{CharacterName(player)}: the wishes' monsters: {risk} of risk, {croaks} toads, {titans} Atlas bosses");
+        if (afarud > 0) MirageMod.Log($"{CharacterName(player)}: the Mirage's Afarud: {afarud} monster(s)");
     }
 
     // ── Each arrival and the area's clock: the players' ground and buffs ───────────────────────────────────────
@@ -410,12 +419,17 @@ static class MirageWishes
     public static void Drops(DropRoll roll)
     {
         var player = roll.Player;
-        if (!In(player, out var instance)) return;
+        if (!In(player, out var instance))
+        {
+            MirageAfarud.Drops(roll, mirage: false, astral: false);
+            return;
+        }
         int horizons = Stat(instance, Horizons);
         if (horizons != 0) roll.MapRelated *= Math.Max(0, 1 + horizons / 100.0);
         var state = StateOf(instance);
         bool anomalous;
         lock (state.Anomalous) anomalous = roll.Monster.ObjectId != 0 && state.Anomalous.Contains(roll.Monster.ObjectId);
+        MirageAfarud.Drops(roll, mirage: true, astral: anomalous);
         if (anomalous && MirageTuning.For(instance.KeptAreaStats).AnomalyGoldIncreased is var gold and not 0)
             roll.Gold *= Math.Max(0, 1 + gold / 100.0);
         volatileId ??= Monsters.Find(Volatile)?.Id;
@@ -428,7 +442,9 @@ static class MirageWishes
     /// <summary>A mirage's chests (its caches and the map's own copied ones): the same changes as its kills.</summary>
     public static void ChestDrops(Player player, string kind, string id, List<ItemDrops.Drop> drops)
     {
-        if (In(player, out var instance) && Change(player, instance) is { } change) Apply(change, AreaRng(player), drops);
+        if (!In(player, out var instance)) return;
+        MirageAfarud.Strongbox(player, kind);
+        if (Change(player, instance) is { } change) Apply(change, AreaRng(player), drops);
     }
 
     static void Apply(Func<ItemDrops.Drop, Random, IEnumerable<ItemDrops.Drop>> change, Random rng, List<ItemDrops.Drop> drops)
@@ -455,7 +471,8 @@ static class MirageWishes
                 return [drop with { Item = drop.Item with { Quality = (byte)rng.Next(1, 21) } }];
             if (wisdom && type.Id == WisdomScroll || portals && type.Id == PortalScroll)
                 return DropsFor(player).CurrencyDrop(MirageSource.Level(player), rng, excludeScrolls: true) is { } currency ? [currency] : [drop];
-            if (trinkets && type.Class is "Ring" or "Amulet" or "Belt")
+            // Not uniques: the Mirage's own Afarud and Restored uniques are amulets and belts too.
+            if (trinkets && type.Class is "Ring" or "Amulet" or "Belt" && drop.Item.Rarity != ItemRarity.Unique)
                 return DropsFor(player).Container(MirageSource.Level(player), 1, 0, rng, t => t.Class is "Jewel" or "AbyssJewel") is { Count: > 0 } jewels
                     ? jewels : [drop];
             return [drop];
@@ -495,6 +512,16 @@ static class MirageWishes
     public static async Task ChainBroken(Player player, InstanceState instance, (int X, int Y) at)
     {
         if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+        try { await MirageProvidence.Show(player, instance, at); }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException)
+        {
+            Once("seer", $"Mirage: the Nameless Seer could not come: {e.Message}");
+        }
+        try { await MirageReflection.Show(player, instance, at); }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException)
+        {
+            Once("mist", $"Mirage: the Reflecting Mist could not come: {e.Message}");
+        }
         bool rust = Stat(instance, Rust) > 0 && instance.ContentState.GetValueOrDefault(KeyRustBoss) != "1";
         bool terror = Stat(instance, Terror) > 0 && instance.ContentState.GetValueOrDefault(KeyTerrorBoss) != "1";
         if (!rust && !terror) return;

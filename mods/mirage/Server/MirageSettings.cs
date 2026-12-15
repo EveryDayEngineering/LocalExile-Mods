@@ -10,7 +10,9 @@ public sealed record MirageSettings(
     string anomaly_rarity = "normal",
     int cache_chance = 50,
     int chain_caches = 1,
-    int empowered_chance = 2)
+    int empowered_chance = 2,
+    int afarud_packs = 4,
+    string wish_offer = "")
 {
     public static MirageSettings Clamp(MirageSettings s) => s with
     {
@@ -23,5 +25,7 @@ public sealed record MirageSettings(
         cache_chance = Math.Clamp(s.cache_chance, 0, 100),
         chain_caches = Math.Clamp(s.chain_caches, 0, MirageTuning.MaxChainCaches),
         empowered_chance = Math.Clamp(s.empowered_chance, 0, 100),
+        afarud_packs = Math.Clamp(s.afarud_packs, 0, MirageAfarud.MaxPacks),
+        wish_offer = s.wish_offer ?? "",
     };
 }

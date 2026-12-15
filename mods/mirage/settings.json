@@ -88,6 +88,21 @@
       "unit": "%",
       "label": "Empowered Mirage Map Chance",
       "description": "Chance for a dropped map without an implicit or an enchantment to carry \"Area contains an Empowered Mirage which covers the entire Map\". Such a map always holds a captive djinn, and its Mirage has no border: the whole map."
+    },
+    "afarud_packs": {
+      "type": "integer",
+      "default": 4,
+      "min": 0,
+      "max": 12,
+      "step": 1,
+      "label": "Afarud Packs per Mirage",
+      "description": "Packs of Afarud Shieldbearers and Bladedancers in each Mirage. Afarud monsters can drop the Afarud uniques; the Mirage's Astral monsters, its Astral Wardens and Ridan can drop the Restored Maraketh uniques."
+    },
+    "wish_offer": {
+      "type": "text",
+      "default": "",
+      "label": "Offered Wishes (testing)",
+      "description": "For testing: wish names separated by commas (for example \"Prosperity, Rust, Fortune\"). Each window offers the first ones of the list not chosen yet, whatever the area's level. Empty: random wishes."
     }
   }
 }

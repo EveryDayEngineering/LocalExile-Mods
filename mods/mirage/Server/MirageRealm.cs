@@ -209,7 +209,11 @@ static class MirageRealm
         // A wished boss that never came to the broken chain (everyone left as it broke, a restart): it comes now.
         if (state.Complete && Cell(Get(instance, KeyChain)) is { } brokenAt)
             _ = MirageSource.Settle(AreaFrames.Start(() => MirageWishes.ChainBroken(player, instance, brokenAt)));
-        if (arrival) MirageWishes.Arrived(player, instance);
+        if (arrival)
+        {
+            MirageWishes.Arrived(player, instance);
+            MirageShockwave.Arm(player, instance);
+        }
     }
 
     /// <summary>
@@ -491,9 +495,10 @@ static class MirageRealm
         {
             if ((wait -= seconds) > 0) return Task.CompletedTask;
             wait = WatchSeconds;
-            if (p.Closed || p.LeavingArea || p.Instance is not { } instance || !States.TryGetValue(instance, out var state))
-                return Task.CompletedTask;
+            if (p.Closed || p.LeavingArea || p.Instance is not { } instance) return Task.CompletedTask;
             var here = p.Walk.Position(AreaTime(p));
+            MirageShockwave.Check(p, here);
+            if (!States.TryGetValue(instance, out var state)) return Task.CompletedTask;
             Anomaly? woke = null;
             lock (state.Anomalies)
                 foreach (var anomaly in state.Anomalies)
@@ -542,8 +547,9 @@ static class MirageRealm
         var tuning = MirageTuning.For(instance.KeptAreaStats);
         var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ RealmSalt ^ (0x100 + anomaly.Index));
         int spawned = await MirageSource.SpawnPack(player, MirageData.ZarokhPacks[rng.Next(MirageData.ZarokhPacks.Length)], anomaly.At,
-            MirageSource.Level(player), rng, tuning.AnomalyRarity, tuning.AnomalyGoldIncreased != 0 ? MirageWishes.AnomalyIds(instance) : null);
-        if (tuning.AnomalyGoldIncreased != 0 && spawned > 0) MirageWishes.KeepAnomalies(instance);
+            MirageSource.Level(player), rng, tuning.AnomalyRarity, MirageWishes.AnomalyIds(instance));
+        // Kept: a Kelari sigil's gold and the Restored Maraketh uniques know the Astral monsters by their ids.
+        if (spawned > 0) MirageWishes.KeepAnomalies(instance);
         string? chest = null;
         if (rng.Next(100) < tuning.CacheChance)
         {
@@ -700,6 +706,10 @@ static class MirageRealm
             await MirageSource.Quietly(() => Send(member, InstanceRulesets.Data(MirageData.RulesetRow, [MirageData.OpComplete]),
                 "0x2c9 FaridunRules op 2: mirage complete"));
         for (int i = 0; i < state.Beams.Length; i++) RemoveBeam(instance, state, i);
+        // The chain shatters (its rig's "break") while its dissolve effect plays, before it goes.
+        if (state.Chain is { } breaking)
+            foreach (var member in MirageObjects.Members(player).ToList())
+                await MirageSource.Animate(member, breaking.Id, "Astral Chain", (0, MirageData.ChainBreakClip));
 
         if (await Present(player, instance, 0.3) is not { } maker) return;
         await MakeCaches(maker, instance, state);
