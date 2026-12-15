@@ -200,6 +200,11 @@ left click a magic or rare item: the modifier becomes one of its explicits, afte
 Icons (see `docs/PROVENANCE.md`): since 0.5.15 every orb, Orbs of Siphoning and of Implicit Siphoning included, has its
 own icon, and since 0.5.17 the mod has its own image in Waypoint (`icon.png`), each generated with ChatGPT on Gerden's account and free to use; the mod holds no art of the game or of another mod.
 
+## Localization
+
+- **Picker UI**: automatically switches to Chinese when the client uses a Chinese locale or a community Chinese patch (detected from `BaseItemTypes` via LECE); English clients remain unchanged.
+- **Picker modifier text (optional)**: by default, modifier lines in the siphoning picker use the server's English `stat_descriptions`. If your client uses a translation patch that replaces the default block of `Metadata/StatDescriptions/stat_descriptions.txt`, extract that file from `Client/Content.ggpk` (for example with VisualGGPK3) and place it at `Client/Metadata/StatDescriptions/stat_descriptions.txt`. Restart the server and the picker will automatically load and cache the localized modifier lines.
+
 ## License
 
 Apache License 2.0 (`LICENSE`). Built on two official LocalExile mods, both Apache-2.0: Orb of Siphoning by mrnamwen
