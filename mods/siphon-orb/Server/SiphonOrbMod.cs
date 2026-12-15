@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
 
@@ -31,8 +30,12 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         SiphonPickerMode Mode,
         ItemLocation CurrencyFingerprint,
         ItemLocation TargetFingerprint,
+        string TargetName,
         StoredAffix? StoredAffix,
-        IReadOnlyList<SiphonAffixOption> Options);
+        IReadOnlyList<SiphonAffixOption> Options)
+    {
+        public int ChatPromptSent;
+    }
 
     private sealed record PendingPurge(
         DateTimeOffset ExpiresAtUtc,
@@ -448,6 +451,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             Mode: SiphonPickerMode.Steal,
             CurrencyFingerprint: currencyLoc,
             TargetFingerprint: targetLoc,
+            TargetName: view.ItemName,
             StoredAffix: null,
             Options: options);
         SetPending(player, session);
@@ -567,6 +571,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             Mode: SiphonPickerMode.Imbue,
             CurrencyFingerprint: currencyLoc,
             TargetFingerprint: targetLoc,
+            TargetName: view.ItemName,
             StoredAffix: stored,
             Options: options);
         SetPending(player, session);
@@ -574,8 +579,16 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         await DispatchPickerAsync(player, session, view).ConfigureAwait(false);
     }
 
-    private Task HandleBridgeSelectAffixAsync(Player player, string sessionToken, int affixIndex) =>
-        HandleAffixSelectionAsync(player, sessionToken, affixIndex);
+    private Task HandleBridgeSelectAffixAsync(Player player, string sessionToken, int affixIndex)
+    {
+        if (affixIndex != SiphonProtocol.PickerUnavailable)
+            return HandleAffixSelectionAsync(player, sessionToken, affixIndex);
+
+        PendingSession? pending = GetPending(player);
+        return pending is not null && pending.SessionToken == sessionToken
+            ? ShowChatPickerAsync(player, pending)
+            : Task.CompletedTask;
+    }
 
     private Task HandleBridgeCancelPickerAsync(Player player, string sessionToken) =>
         HandleCancelPickerAsync(player, sessionToken);
@@ -851,28 +864,27 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             return;
         }
 
-        var sb = new StringBuilder();
-        if (pending.Mode == SiphonPickerMode.Steal)
+        await ShowChatPickerAsync(player, pending).ConfigureAwait(false);
+    }
+
+    private async Task ShowChatPickerAsync(Player player, PendingSession pending)
+    {
+        if (Interlocked.Exchange(ref pending.ChatPromptSent, 1) != 0)
+            return;
+
+        string header = pending.Mode == SiphonPickerMode.Steal
+            ? $"[Orb of Siphoning] Select a modifier to steal from {pending.TargetName}:"
+            : $"[Charged Orb of Siphoning] Stored: [{pending.StoredAffix?.SlotTag}] {pending.StoredAffix?.DisplayText}. Replace on {pending.TargetName}:";
+        await TellPlayerAsync(player, header).ConfigureAwait(false);
+        foreach (SiphonAffixOption opt in pending.Options)
         {
-            sb.Append(CultureInfo.InvariantCulture, $"[Orb of Siphoning] Select a modifier to steal from {view.ItemName}: ");
-        }
-        else
-        {
-            sb.Append(CultureInfo.InvariantCulture, $"[Charged Orb of Siphoning] Stored: [{pending.StoredAffix?.SlotTag}] {pending.StoredAffix?.DisplayText}. Replace on {view.ItemName}: ");
+            if (!ReferenceEquals(GetPending(player), pending)) return;
+            string tag = opt.Selectable ? opt.SlotTag : "LOCKED";
+            await TellPlayerAsync(player, $"({opt.Index + 1}) [{tag}] {opt.StatText}").ConfigureAwait(false);
         }
 
-        for (int i = 0; i < pending.Options.Count; i++)
-        {
-            SiphonAffixOption opt = pending.Options[i];
-            if (i > 0) sb.Append(" | ");
-            if (opt.Selectable)
-                sb.Append(CultureInfo.InvariantCulture, $"({i + 1}) [{opt.SlotTag}] {opt.StatText}");
-            else
-                sb.Append(CultureInfo.InvariantCulture, $"({i + 1}) [LOCKED] {opt.StatText}");
-        }
-
-        sb.Append(" - Type '/siphon pick <number>' or '/siphon cancel'.");
-        await TellPlayerAsync(player, sb.ToString()).ConfigureAwait(false);
+        if (ReferenceEquals(GetPending(player), pending))
+            await TellPlayerAsync(player, "Type '/siphon pick <number>' or '/siphon cancel'.").ConfigureAwait(false);
     }
 
     private async Task NotifyResultAsync(

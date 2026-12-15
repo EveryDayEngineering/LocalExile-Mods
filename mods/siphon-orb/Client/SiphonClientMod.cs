@@ -454,7 +454,10 @@ public sealed class SiphonClientMod : IClientMod
 
         if (!EnsureWindowLoaded() || _window is not { IsOpen: true })
         {
-            CancelPicker();
+            // Keep this offer available to /siphon pick. The next offer tries the HUD again.
+            CloseSessionLocally();
+            try { _context.Net.Send(new SelectSiphonAffixRequest(picker.SessionToken, SiphonProtocol.PickerUnavailable)); }
+            catch (Exception) { } // The transport may already be gone during teardown.
             return;
         }
 
