@@ -53,7 +53,7 @@
       "max": 6,
       "step": 1,
       "label": "Orb of Empowerment: empowered modifiers per item",
-      "description": "An item with this many empowered modifiers (Exciting Items' count too) takes no more.",
+      "description": "Maximum empowered modifiers, including those from Exciting Items. At the limit, rerolling is optional.",
       "when": {
         "enableEmpowerment": true
       }
@@ -65,6 +65,16 @@
       "description": "At the limit the orb rerolls the percent of one modifier it empowered, from its values before (never stacking).",
       "when": {
         "enableEmpowerment": true
+      }
+    },
+    "empowermentReselect": {
+      "type": "bool",
+      "default": false,
+      "label": "Orb of Empowerment: reroll the modifier too",
+      "description": "Restore the old values and randomly empower an eligible modifier. The same modifier can be picked again. Each successful reroll costs one new orb.",
+      "when": {
+        "enableEmpowerment": true,
+        "empowermentReroll": true
       }
     },
     "empowermentRarities": {

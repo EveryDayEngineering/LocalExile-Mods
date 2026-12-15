@@ -54,8 +54,11 @@ Supported by Level X") is never chosen: the game takes the level from the skill'
   it (kept in the item's data) or when a value is past what the modifier can roll (Exciting Items' drops).
 - No modifier is ever empowered twice. With `empowermentReroll` on, an item at the limit has one of this orb's
   modifiers rerolled from its values before, never stacking.
-- Nothing is spent when the item cannot take it (no modifier to empower, at the limit, corrupted, unidentified, a
-  rarity that is off); the chat says why.
+- With both `empowermentReroll` and `empowermentReselect` on, the orb restores one previous empowerment and
+  rolls a fresh percentage on a random eligible modifier. The same modifier and even the same result can recur.
+  At a limit of one, a bow with empowered critical chance can regain its original critical chance and gain
+  empowered fire damage instead. Other modifiers keep their values. Each successful use costs one orb.
+- A refusal costs nothing. The chat explains why, for example when no matching original roll is available.
 
 ## Orb of Awakening (0.3.0)
 
@@ -168,6 +171,7 @@ left click a magic or rare item: the modifier becomes one of its explicits, afte
 | `empowermentPercent` | `200`-`1000` | how much stronger, picked in this range per use |
 | `empowermentMaxPerItem` | `1` | empowered modifiers an item can have |
 | `empowermentReroll` | `false` | at the limit, reroll one of the orb's modifiers instead of refusing |
+| `empowermentReselect` | `false` | with rerolls enabled, pick the modifier again as well as the percentage |
 | `empowermentRarities` | magic, rare, unique | the items it works on |
 | `empowermentScourge` | `true` | the orb may also empower a Scourge modifier |
 | `awakeningMode` | `wild` | which unique modifiers fit an item (Exciting Items' modes) |
