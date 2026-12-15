@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Sentinel (3.18) league mod (README.md): Sentinel items, the league HUD's deploy buttons, the drones that empower
+       monsters, and their rewards. Brings the Sentinel league (Leagues/). -->
+
+  <ItemGroup>
+    <Using Include="Program" Static="true" />
+    <Using Include="Game" Static="true" />
+  </ItemGroup>
+
+</Project>
