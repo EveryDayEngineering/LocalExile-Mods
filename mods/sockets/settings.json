@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "settings": {
+    "mode": {
+      "type": "choice",
+      "default": "replace",
+      "options": [
+        { "value": "replace", "label": "Replace (roll in range)" },
+        { "value": "raise", "label": "Minimum only (raise below lower bound)" },
+        { "value": "cap", "label": "Cap only (lower above upper bound)" },
+        { "value": "links", "label": "Links only (keep socket count and colours)" }
+      ],
+      "label": "Socket mode",
+      "description": "Replace rolls every dropped item within the socket range. Minimum only raises items below the lower bound while keeping higher rolls. Cap only lowers items above the upper bound. Links only keeps socket counts and colours untouched and rerolls links."
+    },
+    "sockets": {
+      "type": "range",
+      "of": "integer",
+      "default": [1, 6],
+      "min": 1,
+      "max": 6,
+      "label": "Dropped sockets",
+      "description": "Socket count range for dropped items. Set both ends equal for a fixed count (e.g. 6 and 6 for always 6 sockets). Respects item class and grid size limits (1-wide staves, one-handed weapons and shields hold at most 3)."
+    },
+    "linkMode": {
+      "type": "choice",
+      "default": "range",
+      "options": [
+        { "value": "range", "label": "Roll largest link group in range" },
+        { "value": "retail", "label": "Game's own link odds" },
+        { "value": "full", "label": "Fully linked" },
+        { "value": "none", "label": "Unlinked" }
+      ],
+      "label": "Link mode",
+      "description": "Roll largest link group uses the Links range below. Game's own link odds uses standard link rolling. Fully linked connects all sockets into one group. Unlinked leaves every socket separate."
+    },
+    "links": {
+      "type": "range",
+      "of": "integer",
+      "default": [1, 6],
+      "min": 1,
+      "max": 6,
+      "label": "Largest link group",
+      "when": { "linkMode": "range" },
+      "description": "Size range for the largest linked group (e.g. 4 and 4 guarantees a 4-link, 6 and 6 guarantees a 6-link). Clamped to the item's actual socket count."
+    },
+    "rarities": {
+      "type": "choices",
+      "default": ["normal", "magic", "rare", "unique"],
+      "options": [
+        { "value": "normal", "label": "Normal" },
+        { "value": "magic", "label": "Magic" },
+        { "value": "rare", "label": "Rare" },
+        { "value": "unique", "label": "Unique" }
+      ],
+      "label": "Rarities",
+      "description": "Which item rarities are modified. All four are checked by default; leaving none selected applies to all rarities."
+    },
+    "colours": {
+      "type": "choice",
+      "default": "attribute",
+      "options": [
+        { "value": "white", "label": "All white" },
+        { "value": "attribute", "label": "By attributes (red/green/blue)" }
+      ],
+      "label": "Socket colours",
+      "description": "All white makes every socket white so any gem colour fits. By attributes rolls red, green and blue weighted by the base item's Strength, Dexterity and Intelligence requirements."
+    }
+  }
+}
