@@ -58,6 +58,9 @@ public sealed class SiphonClientMod : IClientMod
     private bool _submissionInFlight;
     private bool _needsLayoutSettle;
     private nint _mountedHud;
+    // A failed native mount can fault inside the client before the chat fallback runs.
+    // Do not keep entering that path for every orb used on the same HUD.
+    private nint _failedHud;
     private static readonly GamePanel[] StashPanels = Enum.GetValues<GamePanel>()
         .Where(panel => panel == GamePanel.Stash || panel.ToString() is "GuildStash" or "TradeStash").ToArray();
     private bool _unloading;
@@ -356,7 +359,11 @@ public sealed class SiphonClientMod : IClientMod
         }
     }
 
-    private void OnDisconnected(string? _) => DispatchOnGameThread(EndArea);
+    private void OnDisconnected(string? _) => DispatchOnGameThread(() =>
+    {
+        _failedHud = 0;
+        EndArea();
+    });
     private void OnAreaLeft(string _) => DispatchOnGameThread(EndArea);
 
     private void EndArea()
@@ -454,7 +461,7 @@ public sealed class SiphonClientMod : IClientMod
 
         if (!EnsureWindowLoaded() || _window is not { IsOpen: true })
         {
-            // Keep this offer available to /siphon pick. The next offer tries the HUD again.
+            // Keep this offer available to /siphon pick.
             CloseSessionLocally();
             try { _context.Net.Send(new SelectSiphonAffixRequest(picker.SessionToken, SiphonProtocol.PickerUnavailable)); }
             catch (Exception) { } // The transport may already be gone during teardown.
@@ -597,8 +604,14 @@ public sealed class SiphonClientMod : IClientMod
             // Use only the live HUD. A root captured in a previous area is unsafe.
             if (_context.Game.Screens.GetPanelControl(GamePanel.Hud) is not { Visible: true, NativeHandle: not 0 } hud)
                 return false;
+            if (_failedHud == hud.NativeHandle)
+                return false;
+            _failedHud = hud.NativeHandle;
             loaded = _context.Game.Ui.CreateWindowInto(hud, SiphonProtocol.PickerUiPath, SiphonProtocol.PickerWindowId);
-            _mountedHud = hud.NativeHandle;
+            // Never hide or close the parent, or touch a tree whose HUD has been replaced.
+            if (loaded.NativeHandle == hud.NativeHandle ||
+                _context.Game.Screens.GetPanelControl(GamePanel.Hud)?.NativeHandle != hud.NativeHandle)
+                return false;
         }
         catch
         {
@@ -614,6 +627,8 @@ public sealed class SiphonClientMod : IClientMod
             return false;
         }
 
+        _mountedHud = _failedHud;
+        _failedHud = 0;
         _window = loaded;
         _window.Closed += OnWindowClosed;
 

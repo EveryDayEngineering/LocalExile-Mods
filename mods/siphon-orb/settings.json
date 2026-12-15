@@ -1,6 +1,13 @@
 {
   "version": 1,
   "settings": {
+    "chatCharacters": {
+      "type": "list",
+      "item": { "type": "text" },
+      "default": [],
+      "label": "Chat picker characters",
+      "description": "Use numbered chat choices for these characters without opening a native picker. The client plugin is still required."
+    },
     "defaultGrantCount": {
       "type": "integer",
       "default": 5,

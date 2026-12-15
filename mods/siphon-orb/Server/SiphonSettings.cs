@@ -32,6 +32,7 @@ internal sealed record SiphonSettings
 
     public static SiphonSettings Default => new();
 
+    public IReadOnlyList<string> ChatCharacters { get; init; } = [];
     public int DefaultGrantCount { get; init; } = DefaultGrant;
     public bool AllowCrossSlotReplacement { get; init; } = true;
     public bool AllowCrossClassImbue { get; init; } = false;
