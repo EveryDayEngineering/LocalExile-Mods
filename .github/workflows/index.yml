@@ -39,7 +39,7 @@ jobs:
               }
           }
           if ($outside.Count -gt 0 -and -not $maint) {
-              Write-Host 'error: mod pull requests may only touch files inside mods/<id>/ (README.md and mods.json are generated automatically after merge):'
+              Write-Host 'error: mod pull requests may only touch files inside mods/<id>/ (README.md, mods.json, and releases.json are generated automatically):'
               $outside | ForEach-Object { Write-Host "  - $_" }
               exit 1
           }
@@ -53,3 +53,6 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: ./.github/scripts/build-index.ps1 -Validate
+      - name: Test release index builder (offline)
+        shell: pwsh
+        run: ./.github/scripts/test-build-releases.ps1

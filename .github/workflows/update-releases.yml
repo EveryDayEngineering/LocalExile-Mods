@@ -1,0 +1,62 @@
+# Keeps static releases.json up to date on main so Waypoint can browse official mods over CDN
+# with zero GitHub REST API calls. Pushes via INDEX_DEPLOY_KEY (same deploy-key ruleset bypass
+# as update-index.yml) and skips committing whenever nothing other than generatedUtc changed.
+name: Update release index
+
+on:
+  release:
+    types: [published, edited, deleted, unpublished, prereleased, released]
+  push:
+    branches: [main]
+    paths:
+      - "mods/*/icon.png"
+      - ".github/scripts/build-releases.ps1"
+  schedule:
+    # Daily refresh for download counts and drift protection.
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mod-releases-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'LocalExile/LocalExile-Mods'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          ssh-key: ${{ secrets.INDEX_DEPLOY_KEY }}
+      - name: Regenerate, commit, and push if changed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            pwsh -NoProfile -File ./.github/scripts/build-releases.ps1
+            if ! git status --porcelain -- releases.json | grep -q .; then
+              echo "releases.json is already up to date."
+              exit 0
+            fi
+            git add releases.json
+            git commit -m "chore(releases): regenerate releases.json"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Push raced with another main update (attempt $attempt); resetting to FETCH_HEAD and regenerating..."
+              git fetch origin main
+              git reset --hard FETCH_HEAD
+            fi
+          done
+          echo "error: failed to push releases.json after 3 attempts"
+          exit 1

@@ -105,9 +105,9 @@ mods/<id>/
   memory hooks.**
 - A mod lists in its README the chat commands it adds; a command name is not taken by another mod here.
 - **Mod pull requests may ONLY touch files under `mods/<id>/`:** Do **not** edit root `README.md`, `mods.json`,
-  `.github/`, `AGENTS.md`, or `mods/Directory.Build.props` in a mod PR. GitHub Actions automatically
-  regenerates `mods.json` and the root `README.md` mod table after a PR merges to `main`, and CI rejects mod PRs that
-  touch files outside `mods/<id>/`.
+  `releases.json`, `.github/`, `AGENTS.md`, or `mods/Directory.Build.props` in a mod PR. GitHub Actions automatically
+  regenerates `mods.json` and the root `README.md` mod table after a PR merges to `main` (and `releases.json` on
+  release events, `icon.png` changes, or daily refresh), and CI rejects mod PRs that touch files outside `mods/<id>/`.
 
 ## A league's mod
 
@@ -146,6 +146,11 @@ without one, from its source. It also installs a mod folder from disk.
 - A maintainer pushes the tag; the `Mod release` workflow builds the zip with `.github/scripts/build-release.ps1` against
   LocalExile's `main` (or the ref in the repository variable `LOCALEXILE_REF`) and makes a draft release, which the
   maintainer publishes after trying it in game. `.github/scripts/build-release.ps1 <id>` builds the same zip into `out/`.
+- When a release is published, edited, or deleted (or a mod's `icon.png` changes on `main`), the `Update release index`
+  workflow runs `.github/scripts/build-releases.ps1` to regenerate `releases.json` on `main` (it also refreshes daily
+  at `04:00 UTC` and supports manual `workflow_dispatch`; for releases tagged before this workflow existed, trigger a
+  manual run to refresh immediately after editing or deleting them). Waypoint reads `mods.json` and `releases.json` from
+  CDN so browsing official mods consumes zero GitHub REST API calls.
 - The maintainers publish the releases of this repository. Never create a tag or a release here yourself.
 
 ## Testing
