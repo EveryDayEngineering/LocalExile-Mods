@@ -22,6 +22,10 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
   the way from where you arrive to the chain, the anomalies, and the strongboxes and essences on the way. The map's
   league encounters are copied with the map. The Mirage holds no way into another area (Vaal side areas, trials and
   other doors refuse); the way back, towns, hideouts and resurrecting still work.
+- **Empowered Mirage maps.** A dropped map (2% by default) can carry the 3.28 enchantment "Area contains an Empowered
+  Mirage which covers the entire Map". Such a map always holds the captive djinn, and its Mirage has no border: the whole
+  map is the Mirage, with the chain and the anomalies anywhere in it. Unique maps and maps with an implicit or an
+  enchantment of their own (guardian, Vaal Temple, blighted and the like) do not get it.
 - **The Astral Chain.** The Mirage holds an Astral Chain held by beams from three anchors, each guarded by an Astral
   Warden. Each warden's death lets its beam go; kill the three and the chain breaks ("MIRAGE COMPLETE"); a Bronze,
   Silver or Golden Djinn's Cache of random items appears where it stood. Back in the map, Varashta tells you the chain
@@ -81,6 +85,7 @@ None.
 | `anomaly_rarity` | normal | Least rarity of the anomalies' monsters (normal, magic, rare) | `map_mirage_astral_anomaly_monsters_are_at_least_magic`, `..._at_least_rare` |
 | `cache_chance` | 50% | Chance for each anomaly to leave a Djinn's Cache | `map_mirage_djinn_cache_chance_+%` (increased) |
 | `chain_caches` | 1 | Djinn's Caches for breaking the Astral Chain (5 at most) | `map_mirage_additional_chain_caches` |
+| `empowered_chance` | 2% | Chance for a dropped map to be an Empowered Mirage map | — (the map then has `map_is_overrun_by_faridun`, which makes `mirage_chance` 100%) |
 
 The map stats are read from the map's own stats, so an Atlas passive tree, a map modifier or another mod that puts them
 on a map changes the Mirage there with nothing to change in this mod. `map_mirage_chance_+%` is 3.30's Atlas stat; the
@@ -89,5 +94,5 @@ them.
 
 ## Works with
 
-LocalExile 0.8.0-beta with the instance copy and hold hand-overs, Path of Exile 3.29.3c and 3.29.3d. No client mod is needed:
+LocalExile 0.9.0-beta (the instance copy and hold hand-overs), Path of Exile 3.29.3c and 3.29.3d. No client mod is needed:
 the 3.29 client already has Faridun's objects, monsters, chests and wish window.

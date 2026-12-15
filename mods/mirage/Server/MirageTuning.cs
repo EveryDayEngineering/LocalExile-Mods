@@ -17,7 +17,8 @@ sealed record MirageTuning(
     int AnomaliesIncreased,
     MonsterRarity AnomalyRarity,
     int CacheChance,
-    int ChainCaches)
+    int ChainCaches,
+    bool Empowered = false)
 {
     /// <summary>Wish windows at most, one after another.</summary>
     public const int MaxRounds = 5;
@@ -60,15 +61,18 @@ sealed record MirageTuning(
         var rarity = settings.anomaly_rarity switch { "rare" => MonsterRarity.Rare, "magic" => MonsterRarity.Magic, _ => MonsterRarity.Normal };
         if (Get(i => i.Magic) > 0 && rarity < MonsterRarity.Magic) rarity = MonsterRarity.Magic;
         if (Get(i => i.Rare) > 0) rarity = MonsterRarity.Rare;
+        // An Empowered Mirage map (map_is_overrun_by_faridun) always holds the captive djinn.
+        bool empowered = MirageMaps.Empowered(stats);
         return new(
-            Chance: Math.Clamp(Increased(settings.mirage_chance, Get(i => i.Chance)), 0, 100),
+            Chance: empowered ? 100 : Math.Clamp(Increased(settings.mirage_chance, Get(i => i.Chance)), 0, 100),
             WishRounds: Math.Clamp(settings.wish_rounds + Get(i => i.Rounds), 1, MaxRounds),
             WishChoices: Math.Clamp(settings.wish_choices + Get(i => i.Choices), 1, MaxChoices),
             WishEffect: Math.Clamp(settings.wish_effect + Get(i => i.Effect), -100, StatBound),
             AnomaliesIncreased: Math.Clamp(Get(i => i.Anomalies), -100, StatBound),
             AnomalyRarity: rarity,
             CacheChance: Math.Clamp(Increased(settings.cache_chance, Get(i => i.CacheChance)), 0, 100),
-            ChainCaches: Math.Clamp(settings.chain_caches + Get(i => i.ChainCaches), 0, MaxChainCaches));
+            ChainCaches: Math.Clamp(settings.chain_caches + Get(i => i.ChainCaches), 0, MaxChainCaches),
+            Empowered: empowered);
     }
 
     const int StatBound = 10_000;
@@ -83,5 +87,6 @@ sealed record MirageTuning(
 
     public override string ToString() =>
         $"chance {Chance}%, {WishRounds} wish(es) of {WishChoices}, wish effect +{WishEffect}%, anomalies +{AnomaliesIncreased}% "
-        + $"({AnomalyRarity} or better), cache chance {CacheChance}%, {ChainCaches} chain cache(s)";
+        + $"({AnomalyRarity} or better), cache chance {CacheChance}%, {ChainCaches} chain cache(s)"
+        + (Empowered ? ", empowered (the whole map)" : "");
 }

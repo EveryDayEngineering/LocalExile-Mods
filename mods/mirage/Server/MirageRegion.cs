@@ -31,6 +31,8 @@ static class MirageRegion
         public required bool[] Open;
         /// <summary>Walking distance from the captive's point (ortho 2, diagonal 3), or -1 out of reach.</summary>
         public required int[] Dist;
+        /// <summary>An Empowered Mirage: every point the captive's point reaches, and no ground closed.</summary>
+        public bool Whole;
         public bool Joined;
         public byte[]? Payload;
         /// <summary>The grid cells the client closes in a Mirage (<see cref="Closing"/>), once joined; by rows.</summary>
@@ -54,13 +56,14 @@ static class MirageRegion
         {
             if (Regions.TryGetValue(instance, out var made)) return made;
             var layout = player.Layout.Walkable?.Target is Confinement confined ? confined.Raw : player.Layout;
-            if (Build(layout, point) is not { } region) return null;
+            bool whole = MirageMaps.Empowered(instance.KeptAreaStats ?? (player.Instance == instance ? AreaLeagueStats(player) : null));
+            if (Build(layout, point, whole) is not { } region) return null;
             Regions.Add(instance, region);
             return region;
         }
     }
 
-    static Region? Build(AreaLayout layout, (int X, int Y) point)
+    static Region? Build(AreaLayout layout, (int X, int Y) point, bool whole)
     {
         if (layout.Walkable is not { } walkable || layout.GridW <= 0 || layout.GridH <= 0
             || layout.GridW % Tile != 0 || layout.GridH % Tile != 0) return null;
@@ -115,7 +118,7 @@ static class MirageRegion
                 }
         }
 
-        int budget = Math.Min(order.Count, Math.Max(Least, (int)(order.Count * Share)));
+        int budget = whole ? order.Count : Math.Min(order.Count, Math.Max(Least, (int)(order.Count * Share)));
         var inside = new bool[w * h];
         int last = -1;
         for (int k = 0; k < order.Count; k++)
@@ -125,7 +128,7 @@ static class MirageRegion
             inside[c] = true;
             last = dist[c];
         }
-        var region = new Region { W = w, H = h, Point = point, In = Grow(inside, w, h), Open = open, Dist = dist };
+        var region = new Region { W = w, H = h, Point = point, In = Grow(inside, w, h), Open = open, Dist = dist, Whole = whole };
         Fill(region.In, w, h);
         return region;
     }
@@ -331,7 +334,7 @@ static class MirageRegion
                 region.Joined = true;
                 int count = region.In.Count(b => b);
                 string kinds = string.Join(", ", encounters.GroupBy(e => e.Key).Select(g => $"{g.Key} {g.Count()}"));
-                MirageMod.Log($"{CharacterName(player)}: the Mirage's region in {player.Layout.Id} around ({point.X}, {point.Y}): "
+                MirageMod.Log($"{CharacterName(player)}: the {(region.Whole ? "Empowered " : "")}Mirage's region in {player.Layout.Id} around ({point.X}, {point.Y}): "
                     + $"{count} of {region.W}×{region.H} points ({count * 100 / region.In.Length}%), {points.Count} point(s) joined"
                     + (kinds.Length > 0 ? $" ({kinds})" : ""));
             }
@@ -465,7 +468,8 @@ static class MirageRegion
         if (layout.Walkable is null || layout.Walkable.Target is Confinement) return;
         Region? region;
         lock (Regions) Regions.TryGetValue(instance, out region);
-        if (region is null) return;
+        // An Empowered Mirage: the client closes nothing (map_is_overrun_by_faridun), so neither does the walk.
+        if (region is null || region.Whole) return;
         bool[]? closed;
         lock (region)
         {

@@ -78,6 +78,16 @@
       "step": 1,
       "label": "Caches for Breaking the Chain",
       "description": "Djinn's Caches beside the Astral Chain once its wardens are dead. A map's map_mirage_additional_chain_caches adds more."
+    },
+    "empowered_chance": {
+      "type": "integer",
+      "default": 2,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "label": "Empowered Mirage Map Chance",
+      "description": "Chance for a dropped map without an implicit or an enchantment to carry \"Area contains an Empowered Mirage which covers the entire Map\". Such a map always holds a captive djinn, and its Mirage has no border: the whole map."
     }
   }
 }

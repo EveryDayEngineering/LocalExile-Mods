@@ -53,6 +53,7 @@ public sealed class MirageMod : IMod, IDisposable
         mod.Lifetime.Own(GameEvents.PortalBlocked.Add(id, MirageSource.IsMirage));
         mod.Lifetime.Own(GameEvents.TravelRefusal.Add(id, MirageRealm.Refusal));
         mod.Lifetime.Own(GameEvents.GrantedSkills.Add(id, MirageRealm.Skills));
+        mod.Lifetime.Own(GameEvents.GroundItemPreparing.Add(id, MirageMaps.Prepare));
 
         // A reload while players are in a map with the encounter (or in a mirage): the objects were removed by the old
         // load's cleanup, so each such player builds them again from the instance's ContentState on its next frame.
@@ -78,7 +79,8 @@ public sealed class MirageMod : IMod, IDisposable
             MirageRegion.Clear();
         }));
 
-        mod.Log($"Mirage: a captive djinn in {Settings.mirage_chance}% of maps; {MirageTuning.For(null)}");
+        mod.Log($"Mirage: a captive djinn in {Settings.mirage_chance}% of maps; {MirageTuning.For(null)}; "
+            + $"{Settings.empowered_chance}% of dropped maps are Empowered Mirage maps");
     }
 
     public void Dispose() => _log = null;

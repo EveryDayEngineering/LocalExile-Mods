@@ -9,7 +9,8 @@ public sealed record MirageSettings(
     int zarokh_anomalies = 14,
     string anomaly_rarity = "normal",
     int cache_chance = 50,
-    int chain_caches = 1)
+    int chain_caches = 1,
+    int empowered_chance = 2)
 {
     public static MirageSettings Clamp(MirageSettings s) => s with
     {
@@ -21,5 +22,6 @@ public sealed record MirageSettings(
         anomaly_rarity = s.anomaly_rarity is "magic" or "rare" ? s.anomaly_rarity : "normal",
         cache_chance = Math.Clamp(s.cache_chance, 0, 100),
         chain_caches = Math.Clamp(s.chain_caches, 0, MirageTuning.MaxChainCaches),
+        empowered_chance = Math.Clamp(s.empowered_chance, 0, 100),
     };
 }

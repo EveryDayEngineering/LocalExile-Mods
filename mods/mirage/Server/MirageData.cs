@@ -65,6 +65,9 @@ static class MirageData
     public const uint StatWishIndex = 22814;        // map_mirage_chosen_wish_index+1_for_logging
     public const uint StatJewelBronze = 22383, StatJewelSilver = 22384, StatJewelGold = 22385;  // map_contains_djinn_cache_*
     public const uint StatZarokhPacks = 22386;      // map_contains_X_additional_zarokh_packs
+    public const uint StatOverrun = 22400;          // map_is_overrun_by_faridun (an Empowered Mirage map)
+    /// <summary>The map enchantment of an Empowered Mirage map (Mods row 39517, stat map_is_overrun_by_faridun 1).</summary>
+    public const string EmpoweredEnchant = "MapEnchantmentFaridunOverrun";
 
     public const string JewelCacheBronze = "Metadata/Chests/Faridun/DjinnJewelCacheBronze";
     public const string JewelCacheSilver = "Metadata/Chests/Faridun/DjinnJewelCacheSilver";
