@@ -65,14 +65,17 @@ internal static class SentinelItems
     internal static DroneBase? DroneOf(ItemCatalog catalog, Item item) =>
         catalog.ByHash(item.TypeHash) is { } type && Drones.TryGetValue(type.Id, out var drone) ? drone : null;
 
-    /// <summary>The sum of a stat over the item's mods (implicit and explicit).</summary>
+    /// <summary>The sum of a stat over the item's active mods (implicits always; explicits only when identified).</summary>
     internal static int StatSum(Item item, ModCatalog mods, uint stat)
     {
         int sum = 0;
         foreach (var itemMod in item.Mods)
+        {
+            if (!item.Identified && itemMod.Section == ModSection.Explicit) continue;
             if (mods.ByHash(itemMod.Hash) is { } mod)
                 for (int i = 0; i < mod.Stats.Count && i < itemMod.Values.Count; i++)
                     if (mod.Stats[i].Id == stat) sum += itemMod.Values[i];
+        }
         return sum;
     }
 

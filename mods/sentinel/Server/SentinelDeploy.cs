@@ -123,6 +123,7 @@ internal static class SentinelDeploy
     internal static void Clear()
     {
         ushort[] glows = [.. visuals.Where(row => row != 0)];
+        byte currentRules = rules;
         foreach (var (instance, all) in instances)
         {
             List<Deploys> characters;
@@ -130,7 +131,10 @@ internal static class SentinelDeploy
             foreach (var deploys in characters)
                 for (int type = 0; type < 3; type++)
                     if (Interlocked.Exchange(ref deploys.Active[type], null) is { } drone)
-                        _ = RemoveDrone(drone.Owner, instance, drone.Id, "Sentinel removed as its mod unloads");
+                    {
+                        deploys.Slots[type] = Spent;
+                        _ = RemoveOnUnload(drone.Owner, instance, drone.Id, (byte)type, currentRules);
+                    }
             if (all.Area is { } area)
             {
                 if (area.Driven && !area.Owned) area.Defer(a => Unempower(a, glows));
@@ -139,6 +143,20 @@ internal static class SentinelDeploy
         }
         instances.Clear();
         varieties = new MonsterCatalog.Variety?[3];
+        Array.Clear(visuals);
+        rules = 0;
+        host = null;
+    }
+
+    static async Task RemoveOnUnload(Player owner, InstanceState instance, uint id, byte type, byte rulesetRow)
+    {
+        try
+        {
+            if (rulesetRow != 0 && !owner.Closed && !owner.Connection.WorldOutput.Closed)
+                await Send(owner, InstanceRulesets.Data(rulesetRow, [2, type]), "Sentinel HUD 2 (unload)");
+        }
+        catch (Exception) { }
+        await RemoveDrone(owner, instance, id, "Sentinel removed as its mod unloads");
     }
 
     static void Unempower(GameArea area, ushort[] glows)
@@ -307,7 +325,9 @@ internal static class SentinelDeploy
         var mods = catalog.Mods;
         var item = equipped.Slot.Item;
         var drone = equipped.Drone;
-        int max = SentinelItems.MaxCharges(item, mods, drone);
+        int requiredLevel = item.RequiredLevel ?? (Item.LevelRequirementOf is { } req ? req(item)
+            : ItemModStats.LevelRequirement(item, catalog.ByHash(item.TypeHash)?.DropLevel ?? 0, mods));
+        if (player.Pools.Level < requiredLevel) return false;
         int left = SentinelItems.ChargesLeft(item, mods, drone);
         if (left <= 0 || Sum(Stat.LocalSentinelCannotTagAnything) != 0) return false;
 
@@ -343,14 +363,18 @@ internal static class SentinelDeploy
         };
         var create = InstanceEntities.CreateObject(active.Id,
             InstanceEntities.ObjectTypeHash(MonsterObject.TypePath(variety.Id, level)), body.Blob());
+        if (!await TrySpendCharge(player, equipped.Slot.Id, drone, mods))
+            return false;
         if (!await SendWorldCreate(player, active.Id, () => create, $"{variety.Name} deployed",
                 still: () => CanAct(player), wake: true))
+        {
+            await RefundCharge(player, equipped.Slot.Id, drone, mods);
             return false;
+        }
 
         await Hud(player, new BlobWriter().U8(1).U8((byte)type).U32(active.Id).ToArray());
         deploys.Active[type] = active;
         deploys.Slots[type] = Deployed;
-        await SpendCharge(player, equipped.Slot, left - 1, max);
         return true;
     }
 
@@ -368,7 +392,7 @@ internal static class SentinelDeploy
             [Stat.MonsterDifficultyTankinessPlusPct] = (int)Math.Round(e),
             [Stat.FromLeagueItemQuantityPlusPctPermyriad] = quantity * 100,
             [Stat.FromLeagueItemRarityPlusPctPermyriad] = rarity * 100,
-            [Stat.MonsterSlainExperiencePlusPct] = (int)Math.Round(e),
+            [Stat.MonsterSlainExperiencePlusPct] = (int)Math.Round(e) + sum(Stat.SentinelTaggedSentinelExperiencePlusPct),
         };
         double more = (1 + sum(Stat.SentinelChanceForRewardPlusPct) / 100.0) * RewardChanceScale;
         foreach (var (stat, _) in RewardStats)
@@ -384,12 +408,42 @@ internal static class SentinelDeploy
         InstanceEntities.StateMachineUpdate(drone.Id, (byte)drone.Variety.StateMachineComponentIndex, States(drone, now)),
         "Sentinel tags and lifetime");
 
-    static async Task SpendCharge(Player player, InventoryItem slot, int left, int max)
+    static async Task<bool> TrySpendCharge(Player player, uint itemId, SentinelItems.DroneBase drone, ModCatalog mods)
     {
         var items = ItemsOf(player);
-        if (items.Change(SentinelItems.DroneRow, slot.Id, i => SentinelItems.WithCharges(i, left, max)) is not { } changed) return;
+        bool spent = false;
+        int leftAfter = 0, maxAfter = 0;
+        var changed = items.Change(SentinelItems.DroneRow, itemId, i =>
+        {
+            int max = SentinelItems.MaxCharges(i, mods, drone);
+            int left = SentinelItems.ChargesLeft(i, mods, drone);
+            if (left <= 0) return i;
+            spent = true;
+            leftAfter = left - 1;
+            maxAfter = max;
+            return SentinelItems.WithCharges(i, leftAfter, max);
+        });
+        if (!spent || changed is null) return false;
         await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(SentinelItems.DroneRow),
-            items.NextRevision(SentinelItems.DroneRow), [slot.Id], [changed]), $"Sentinel charge {left}/{max}");
+            items.NextRevision(SentinelItems.DroneRow), [itemId], [changed]), $"Sentinel charge {leftAfter}/{maxAfter}");
+        return true;
+    }
+
+    static async Task RefundCharge(Player player, uint itemId, SentinelItems.DroneBase drone, ModCatalog mods)
+    {
+        var items = ItemsOf(player);
+        int leftAfter = 0, maxAfter = 0;
+        var changed = items.Change(SentinelItems.DroneRow, itemId, i =>
+        {
+            int max = SentinelItems.MaxCharges(i, mods, drone);
+            int left = Math.Min(max, SentinelItems.ChargesLeft(i, mods, drone) + 1);
+            leftAfter = left;
+            maxAfter = max;
+            return SentinelItems.WithCharges(i, left, max);
+        });
+        if (changed is null || player.Closed || player.Connection.WorldOutput.Closed) return;
+        await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(SentinelItems.DroneRow),
+            items.NextRevision(SentinelItems.DroneRow), [itemId], [changed]), $"Sentinel charge refunded {leftAfter}/{maxAfter}");
     }
 
     static async Task Tick(Player player, double _)
@@ -504,7 +558,7 @@ internal static class SentinelDeploy
                 Reward.Currency => drops.CurrencyDrop(level, rng, roll.Weights)?.Item,
                 Reward.Unique => drops.UniqueDrop(level, rng)?.Item,
                 Reward.Gem => drops.GemDrop(level, rng)?.Item,
-                Reward.Map => drops.Map(level, roll.Monster.Rarity, Math.Clamp(level - 67, 0, 16), rng, chanceFactor: 100)?.Item,
+                Reward.Map => drops.Map(level, roll.Monster.Rarity, Math.Clamp(level - 67, 0, 16), rng, chanceFactor: 1000)?.Item,
                 Reward.Card => drops.Card(rng, level, roll.Weights)?.Item,
                 Reward.Scarab => drops.Scarab(rng, level)?.Item,
                 Reward.Armour => drops.RollRareArmour(level, roll.Monster.Rarity, rng)?.Item,
