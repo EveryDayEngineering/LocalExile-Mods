@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "settings": {
+    "dropRate": {
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 20,
+      "format": "multiplier",
+      "label": "Sentinel Drop Rate",
+      "description": "How often monsters drop Sentinels. GGG never published the rate; the default is about one Sentinel per 600 normal monsters before item quantity (magic monsters 3x, rare 12x, unique 25x)."
+    },
+    "unlockAllSlots": {
+      "type": "bool",
+      "default": true,
+      "label": "Unlock All Sentinel Slots",
+      "description": "Gives every character the Sentinel Controller and powers all three Sentinel slots. The Controller's power tree is not built yet, so turning this off leaves the slots unpowered."
+    },
+    "empowermentScale": {
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 5,
+      "format": "multiplier",
+      "label": "Empowerment Strength",
+      "description": "Scales what Empowerment does to an enemy. Per point of Empowerment the enemy gains 1% monster toughness, 0.5% damage, 1% item rarity, 0.5% item quantity and 1% experience. These amounts are estimates, not retail values."
+    },
+    "rewardChanceScale": {
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 10,
+      "format": "multiplier",
+      "label": "Reward Chance",
+      "description": "Scales the chance of each Sentinel reward modifier (currency, uniques, maps, and others) to drop an extra reward from an empowered enemy."
+    }
+  }
+}

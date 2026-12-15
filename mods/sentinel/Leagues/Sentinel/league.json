@@ -1,0 +1,11 @@
+{
+  "name": "Sentinel",
+  "parent": "Standard",
+  "base": "Standard",
+  "hardcore": false,
+  "ssf": false,
+  "mods": [
+    "sentinel"
+  ],
+  "description": "The Sentinel league (3.18): deploy Stalker, Pandemonium and Apex Sentinels to empower monsters for greater rewards."
+}
