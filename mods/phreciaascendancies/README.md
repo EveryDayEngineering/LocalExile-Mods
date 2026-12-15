@@ -39,8 +39,20 @@ graph, which it checks read-only and never installs:
 | Behemoth | `Game_VERIFIED_BEHEMOTH=1` |
 | Whisperer | `Game_VERIFIED_WHISPERER=1` |
 | Harbinger | `Game_VERIFIED_HARBINGER=1` |
+| Blind Prophet | `Game_VERIFIED_BLIND_PROPHET=1` |
+| Architect of Chaos | `Game_VERIFIED_ARCHITECT_OF_CHAOS=1` |
+| Servant of Arakaali | `Game_VERIFIED_SERVANT_OF_ARAKAALI=1` |
+| Wildspeaker | `Game_VERIFIED_WILDSPEAKER=1` |
+| Bog Shaman | `Game_VERIFIED_BOG_SHAMAN=1` |
+| Herald | `Game_VERIFIED_HERALD=1` |
+| Daughter of Oshabi | `Game_VERIFIED_DAUGHTER_OF_OSHABI=1` |
+| Puppeteer | `Game_VERIFIED_PUPPETEER=1` |
+| Scavenger | `Game_VERIFIED_SCAVENGER=1` |
 
-The other Phrecia classes are refused before they are saved. Each class's checklist and limits are in LocalExile's
+All 19 classes are listed. Blind Prophet through Scavenger need the LocalExile change that adds their engines, and
+have not been checked in a live client. Scavenger's Tabula Rasa has no stats in the client data and does nothing.
+
+Each class's checklist and limits are in LocalExile's
 [Agents/docs/game/](https://github.com/LocalExile/LocalExile/tree/main/Agents/docs/game) (`ascendancies.md`,
 `phrecia-modules.md` and one file per class).
 
