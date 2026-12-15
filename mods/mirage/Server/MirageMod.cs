@@ -41,6 +41,7 @@ public sealed class MirageMod : IMod, IDisposable
         // kill heard on both events counts once. The handler runs inside the kill's commit: the work goes in Later.
         mod.Lifetime.Own(GameEvents.Kill.Add(id, kill =>
         {
+            MirageWishes.Kill(kill);
             if (!MirageSource.IsGuard(kill.VarietyId)) return;
             var monster = ModMonster(kill.Monster, kill.At);
             kill.Later(() => Killed(new MonsterKill(kill.Player, monster)));
@@ -49,27 +50,32 @@ public sealed class MirageMod : IMod, IDisposable
         mod.Lifetime.Own(GameEvents.NpcQuestConversation.Add(id, MirageSource.Conversation));
         mod.Lifetime.Own(GameEvents.RulesetAction(MirageData.RulesetRow).Add(id, MirageSource.Action));
         mod.Lifetime.Own(GameEvents.ObjectUse.Add(id, async (player, use, requestedAt) =>
-            await MirageSource.Use(player, use, requestedAt) || await MirageRealm.Use(player, use, requestedAt)));
+            await MirageSource.Use(player, use, requestedAt) || await MirageRealm.Use(player, use, requestedAt)
+            || await MirageWishes.Use(player, use, requestedAt)));
         mod.Lifetime.Own(GameEvents.PortalBlocked.Add(id, MirageSource.IsMirage));
         mod.Lifetime.Own(GameEvents.TravelRefusal.Add(id, MirageRealm.Refusal));
         mod.Lifetime.Own(GameEvents.GrantedSkills.Add(id, MirageRealm.Skills));
         mod.Lifetime.Own(GameEvents.GroundItemPreparing.Add(id, MirageMaps.Prepare));
+        // The wishes' effects LocalExile does not apply itself (MirageWishes).
+        mod.Lifetime.Own(MirageWishes.Overlay(id));
+        mod.Lifetime.Own(GameEvents.Drops.Add(id, MirageWishes.Drops));
+        mod.Lifetime.Own(GameEvents.ChestDrops.Add(id, MirageWishes.ChestDrops));
 
         // A reload while players are in a map with the encounter (or in a mirage): the objects were removed by the old
         // load's cleanup, so each such player builds them again from the instance's ContentState on its next frame.
         // Only the players already in an area now: later arrivals build through AreaGenerated / PlayerEntered.
         var present = new System.Collections.Concurrent.ConcurrentDictionary<Player, byte>(
             global::Program.Instances.Snapshot().SelectMany(i => i.InGamePlayers()).Select(p => KeyValuePair.Create(p, (byte)0)));
-        // In a mirage, each frame also watches for a player near one of Zarokh's anomalies.
+        // In a mirage, each frame also watches for a player near one of Zarokh's anomalies and renews the wishes' buffs.
         mod.Lifetime.Own(GameEvents.AreaTick.Add(id, player =>
         {
             var rebuild = present.TryRemove(player, out _) && (MirageSource.NeedsBuild(player) || MirageRealm.NeedsBuild(player)) ? Rebuild() : null;
-            var watch = MirageRealm.Watch(player);
-            if (rebuild is null || watch is null) return rebuild ?? watch;
+            Func<Player, double, Task>?[] work = [rebuild, MirageRealm.Watch(player), MirageWishes.Watch(player)];
+            var all = work.OfType<Func<Player, double, Task>>().ToArray();
+            if (all.Length <= 1) return all.FirstOrDefault();
             return async (p, seconds) =>
             {
-                await rebuild(p, seconds);
-                await watch(p, seconds);
+                foreach (var step in all) await step(p, seconds);
             };
         }));
         mod.Lifetime.Own(new Cleanup(() =>
@@ -77,6 +83,7 @@ public sealed class MirageMod : IMod, IDisposable
             MirageSource.Clear();
             MirageRealm.Clear();
             MirageRegion.Clear();
+            MirageWishes.Clear();
         }));
 
         mod.Log($"Mirage: a captive djinn in {Settings.mirage_chance}% of maps; {MirageTuning.For(null)}; "

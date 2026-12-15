@@ -88,7 +88,8 @@ static class MirageSource
     public static bool Completed(InstanceState instance) => Get(instance, KeyComplete) == "1";
 
     /// <summary>The wishes chosen so far, in order.</summary>
-    static int[] Chosen(InstanceState instance) => Rows(instance, KeyWish);
+    /// <summary>The FaridunWishes rows chosen at this captive, in order.</summary>
+    public static int[] Chosen(InstanceState instance) => Rows(instance, KeyWish);
 
     /// <summary>How many wishes the captive grants (one before the setting existed).</summary>
     static int Rounds(InstanceState instance) => Math.Max(1, GetInt(instance, KeyRounds));
@@ -174,7 +175,7 @@ static class MirageSource
             return;
         }
         int seed = area.Seed ^ OfferSalt;
-        var offer = MirageData.Offer(seed, tuning.WishChoices, [], []);
+        var offer = MirageData.Offer(seed, tuning.WishChoices, [], [], Level(player));
         instance.ContentState[KeyAt] = $"{at.X},{at.Y}";
         instance.ContentState[KeyGuards] = MirageData.CaptiveGuards.ToString();
         instance.ContentState[KeySeed] = seed.ToString();
@@ -288,8 +289,9 @@ static class MirageSource
     }
 
     /// <summary>A MonsterPacks row around a cell, monsters of the area level and at least <paramref name="atLeast"/>.</summary>
+    /// <param name="ids">Gets the object ids of the monsters spawned, when given.</param>
     public static async Task<int> SpawnPack(Player player, string packId, (int X, int Y) at, byte level, Random rng,
-        MonsterRarity atLeast = MonsterRarity.Normal)
+        MonsterRarity atLeast = MonsterRarity.Normal, ICollection<uint>? ids = null)
     {
         if (Packs.Find(packId) is not { } pack) return 0;
         var layout = player.Layout;
@@ -300,9 +302,11 @@ static class MirageSource
         {
             if (player.Closed || player.LeavingArea) break;
             if (Monsters.Find(m.Variety.ToString()) is not { Supported: true } variety) continue;
-            if (await SpawnMonster(player, variety, level, m.Rarity < atLeast ? atLeast : m.Rarity, m.X, m.Y, log: false, alone: false,
-                    placement: MonsterPlacement.Established, instanceOwned: true) != 0)
-                spawned++;
+            uint id = await SpawnMonster(player, variety, level, m.Rarity < atLeast ? atLeast : m.Rarity, m.X, m.Y, log: false,
+                alone: false, placement: MonsterPlacement.Established, instanceOwned: true);
+            if (id == 0) continue;
+            spawned++;
+            if (ids is not null) lock (ids) ids.Add(id);
         }
         return spawned;
     }
@@ -676,7 +680,8 @@ static class MirageSource
             {
                 // Another wish: a new window without the wishes chosen, new cards first.
                 int choices = Math.Clamp(GetInt(instance, KeyChoices), 1, MirageTuning.MaxChoices);
-                var next = MirageData.Offer(GetInt(instance, KeySeed) + chosen.Length, choices, chosen, Rows(instance, KeyShown));
+                var next = MirageData.Offer(GetInt(instance, KeySeed) + chosen.Length, choices, chosen, Rows(instance, KeyShown),
+                    Level(player));
                 instance.ContentState[KeyOffer] = string.Join(',', next.Select(w => w.Row));
                 instance.ContentState[KeyShown] = string.Join(',', Rows(instance, KeyShown).Concat(next.Select(w => w.Row)).Distinct());
             }
@@ -822,7 +827,10 @@ static class MirageSource
         var link = new ReturnLink(area, player.InstanceNumber, back.X, back.Y) { Entry = entry, Exit = (portal.X, portal.Y) };
         var transfer = new PendingTransfer(area, 0, true, AtSpawn: entry is null, ArriveAt: entry)
         {
-            CopyOf = new InstanceCopy(instance, player.Seed) { ExtraStats = MirageData.MirageStats(wishes, MirageTuning.For(instance.KeptAreaStats)) },
+            CopyOf = new InstanceCopy(instance, player.Seed)
+            {
+                ExtraStats = MirageWishes.WithScarabs(player, MirageData.MirageStats(wishes, MirageTuning.For(instance.KeptAreaStats)), player.Seed),
+            },
             LoadingScreen = MirageData.MirageLoadingScreen,
             // The map stays while the Mirage does, however long the players stay in it.
             HoldsPrevious = true,

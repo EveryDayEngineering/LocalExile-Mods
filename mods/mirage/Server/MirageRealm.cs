@@ -117,7 +117,8 @@ static class MirageRealm
         // Inside the region (the client blocks the ground outside it): the chain far along the walk from the captive,
         // the rest spread out. Without a walk map, anywhere. A Jewels wish's cache comes with the chain's reward.
         var region = ReturnLink.Parse(Get(instance, KeyReturn))?.Entry is { } entry ? MirageRegion.Of(player, instance, entry) : null;
-        var planned = region is null ? null : MirageRegion.Spots(player, region, 1 + anomalies, rng);
+        int wished = done ? 0 : MirageWishes.SpotsWanted(instance);
+        var planned = region is null ? null : MirageRegion.Spots(player, region, 1 + anomalies + wished, rng);
         int next = 0;
         // The chain always stands somewhere (a Mirage without it could not be completed): a region too small for a spot
         // places it like any encounter. Anomalies only go inside the region.
@@ -141,6 +142,11 @@ static class MirageRealm
         for (int i = 0; i < anomalies; i++)
             if (Spot() is { } s) spots.Add(Text(s));
         instance.ContentState[KeyAnomalies] = string.Join(';', spots);
+        // The wishes' additions (oases, monsters, the fountain) take the spots after the anomalies'.
+        var wishSpots = new List<(int X, int Y)>();
+        for (int i = 0; i < wished; i++)
+            if (Spot() is { } s) wishSpots.Add(s);
+        MirageWishes.Plan(player, instance, wishSpots);
         instance.ContentState[KeyWakes] = "1";
         instance.ContentState[KeyRewards] = tuning.ChainCaches.ToString(CultureInfo.InvariantCulture);
         MirageMod.Log($"{CharacterName(player)}: a Mirage of {player.Layout.Id}: chain at "
@@ -199,6 +205,7 @@ static class MirageRealm
         // What an earlier player could not finish (it left midway): a cache not made yet, the chain's removal.
         await MakeCaches(player, instance, state);
         if (state.Complete && state.Chain is { Removed: false } chain) MirageObjects.Remove(instance, chain);
+        if (arrival) MirageWishes.Arrived(player, instance);
     }
 
     /// <summary>
@@ -259,6 +266,7 @@ static class MirageRealm
                         .Select(Cache.Parse).OfType<Cache>());
             await MakeCaches(player, instance, state);
             await MakeAnomalies(player, instance, state);
+            await MirageWishes.Build(player, instance, first && !state.Complete);
         }
         catch (Exception e) when (e is not (IOException or ObjectDisposedException or OperationCanceledException))
         {
@@ -266,6 +274,9 @@ static class MirageRealm
         }
         finally { state.Gate.Release(); }
         if (breakNow) _ = MirageSource.Settle(Complete(player, instance, state));
+        // A completed Mirage whose wished bosses never came (everyone left as the chain broke, a restart): they come now.
+        else if (state.Complete && Cell(Get(instance, KeyChain)) is { } brokenAt)
+            _ = MirageSource.Settle(AreaFrames.Start(() => MirageWishes.ChainBroken(player, instance, brokenAt)));
         return state;
     }
 
@@ -530,7 +541,7 @@ static class MirageRealm
         var tuning = MirageTuning.For(instance.KeptAreaStats);
         var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ RealmSalt ^ (0x100 + anomaly.Index));
         int spawned = await MirageSource.SpawnPack(player, MirageData.ZarokhPacks[rng.Next(MirageData.ZarokhPacks.Length)], anomaly.At,
-            MirageSource.Level(player), rng, tuning.AnomalyRarity);
+            MirageSource.Level(player), rng, tuning.AnomalyRarity, MirageWishes.AnomalyIds(instance));
         string? chest = null;
         if (rng.Next(100) < tuning.CacheChance)
         {
@@ -670,6 +681,14 @@ static class MirageRealm
             var (chest, kind, tier) = MirageCaches.Minor(Random.Shared);
             rewards.Add(new Cache(chest, kind, tier, cell, false));
         }
+        // The wishes' Astral caches (Fortune, Augury, Eminence, the coins, ...) in an inner ring.
+        var wished = MirageWishes.ChainCaches(player, instance);
+        for (int i = 0; i < wished.Count; i++)
+        {
+            double angle = Math.PI * 2 * i / wished.Count;
+            var cell = MirageObjects.Walkable(player, (at.Item1 + (int)Math.Round(Math.Cos(angle) * 6), at.Item2 + (int)Math.Round(Math.Sin(angle) * 6)));
+            rewards.Add(new Cache(wished[i].Chest, wished[i].Kind, 3, cell, false));
+        }
         lock (state.Caches)
         {
             state.Caches.AddRange(rewards);
@@ -682,6 +701,8 @@ static class MirageRealm
 
         if (await Present(player, instance, 0.3) is not { } maker) return;
         await MakeCaches(maker, instance, state);
+        // Rust's Ridan and Terror's pinnacle boss come to the broken chain.
+        _ = MirageSource.Settle(AreaFrames.Start(() => MirageWishes.ChainBroken(maker, instance, (at.Item1, at.Item2))));
         if (await Present(maker, instance, 1.7) is null) return;
         if (state.Chain is { } gone) MirageObjects.Remove(instance, gone);
     }

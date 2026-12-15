@@ -54,10 +54,43 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
 | Knowledge | 50% increased experience gain |
 | Souls | Players consume the souls of nearby monsters |
 | Jewels | A Bronze, Silver or Golden Jewel Cache where the chain stood, once it breaks (instead of its Djinn's Cache) |
+| Fishes | A Fishing Rod in a cache at the broken chain |
+| Rebirth | Monsters have a 20% chance to rise again once where they died |
+| Glittering | Skill and support gems drop with random quality (1–20%) |
+| Horizons | 100% more map drop chance |
+| Treasures | 80% increased item rarity |
+| Titans | An additional pack of Atlas bosses (two of them) |
+| Risk | 12 additional packs of the Atlas's hardest monsters (at least magic) |
+| Prosperity | A fountain of wealth: click it for gold, and the volatiles it wakes |
+| Uncertainty | The effects of 10 random scarabs |
+| Hindrance | Monsters are chilled and hindered |
+| Pursuit | Monsters have a 4% chance to release an Opulent Volatile on death (its kill drops much more gold) |
+| Oases | Patches of Oasis ground that regenerate life and mana |
+| Rust | Ridan and his guard come to the broken chain (area level 81 and above); Ridan drops a Black Barya |
+| Godhood | Echoing and Divine shrine buffs while in the Mirage |
+| Power | Your kills explode for 10% of the monster's life as a random element |
+| Momentum | Onslaught and Adrenaline while in the Mirage |
+| Elements | Blessing of the Storm while in the Mirage |
+| Wisps | Wildwood wisps (as the scarab) |
+| Croaks | 5 additional packs of toads |
+| Glyphs | Scrolls of Wisdom and Portal drop as other currency |
+| Trinkets | Rings, amulets and belts drop as jewels |
+| Terror | A pinnacle boss (Shaper, Elder, Venarius, Sirus or the Incarnation of Dread) comes to the broken chain (area level 81 and above) |
+| Eminence | A unique jewel in a cache at the broken chain |
+| Avarice, Betrayal, Phantoms | Allflame packs (gold, betrayal, cleansed) |
+| Fortune, Skittering, Augury | A cache of currency, of scarabs, of Stacked Decks at the broken chain |
+| Distant Horizons, Strange Horizons | A cache of maps, of a unique map at the broken chain |
+| Flame, Tides, Sands | A Coin of Power, of Knowledge, of Skill in a cache at the broken chain |
 
-The numbers are the wishes' 3.28 values; wishes whose effect LocalExile cannot apply yet are not offered. The wishes
-act through the map's modifiers, so they need a map opened in the Map Device (a map entered by a dev teleport has no
-map run, and its Mirage no wish effects). Wealth, Foreknowledge, Scarabs and Gold apply to monster drops.
+Each wish belongs to a djinn (Kelari, Navira or Ruzhan), whose sigil adds to the Mirage: Kelari's gives Zarokh's
+monsters 500% increased gold, Navira's makes them at least magic, Ruzhan's doubles the anomalies. Every Mirage also has
+3.30's fixed Mirage modifiers.
+
+The numbers are the wishes' 3.28 values where known (some are estimates: Wisps, Croaks, the Allflame packs, Oases'
+strength, Uncertainty). The wishes the Mirage needs a LocalExile hand-over for (Providence, Reflection), the campaign
+wishes and the Ruthless and hard-mode ones are not offered. The wish caches come in an inner ring around the broken
+chain. Wishes that change monster drops (Wealth, Foreknowledge, Scarabs, Gold, Treasures, Horizons) act through the
+map's modifiers, so they need a map opened in the Map Device (a map entered by a dev teleport has no map run).
 
 ## Not yet
 
@@ -65,8 +98,9 @@ map run, and its Mirage no wish effects). Wealth, Foreknowledge, Scarabs and Gol
 - Afarud's monsters and the Mirage's own versions of other leagues' encounters (Afarud strongbox guards, Opalescent
   strongboxes and the like); league encounters outside the border stay where the map put them, closed off.
 - The chain's break has no animation of its own yet: its beams and the chain go, and the client shows "Mirage Complete".
-- The Ruthless and hard-mode wishes, the campaign wishes, and the wishes whose map effects LocalExile does not apply
-  yet.
+- The Ruthless and hard-mode wishes, the campaign wishes, and Providence and Reflection (they need a LocalExile
+  hand-over).
+- Ridan's own fight (his skills are the 3.29 client's) and the Astral-touched bosses.
 - The wish window has three places, so more than three cards are not offered.
 
 ## Chat commands

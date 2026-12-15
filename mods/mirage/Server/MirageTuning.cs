@@ -18,7 +18,8 @@ sealed record MirageTuning(
     MonsterRarity AnomalyRarity,
     int CacheChance,
     int ChainCaches,
-    bool Empowered = false)
+    bool Empowered = false,
+    int AnomalyGoldIncreased = 0)
 {
     /// <summary>Wish windows at most, one after another.</summary>
     public const int MaxRounds = 5;
@@ -41,14 +42,28 @@ sealed record MirageTuning(
     public const string RareAnomaliesStat = "map_mirage_astral_anomaly_monsters_are_at_least_rare";
     public const string CacheChanceStat = "map_mirage_djinn_cache_chance_+%";
     public const string ChainCachesStat = "map_mirage_additional_chain_caches";
+    public const string AnomalyGoldStat = "map_mirage_astral_anomaly_monsters_gold_+%";
 
-    sealed record Ids(uint Chance, uint Rounds, uint Choices, uint Effect, uint Anomalies, uint Magic, uint Rare, uint CacheChance, uint ChainCaches);
+    sealed record Ids(uint Chance, uint Rounds, uint Choices, uint Effect, uint Anomalies, uint Magic, uint Rare, uint CacheChance,
+        uint ChainCaches, uint Gold);
 
     // Resolved once (Stat.Of is a catalog lookup, not for every read).
     static readonly Lazy<Ids> StatIds = new(() => new(
         global::Stat.Of(ChanceStat), global::Stat.Of(RoundsStat), global::Stat.Of(ChoicesStat), global::Stat.Of(EffectStat),
         global::Stat.Of(AnomaliesStat), global::Stat.Of(MagicAnomaliesStat), global::Stat.Of(RareAnomaliesStat),
-        global::Stat.Of(CacheChanceStat), global::Stat.Of(ChainCachesStat)));
+        global::Stat.Of(CacheChanceStat), global::Stat.Of(ChainCachesStat), global::Stat.Of(AnomalyGoldStat)));
+
+    /// <summary>
+    /// The sigil of a wish's djinn (3.30.0): Kelari, the anomalies' monsters drop 500% increased gold; Navira, they are
+    /// at least magic; Ruzhan, 100% more anomalies. Null for a wish without a djinn.
+    /// </summary>
+    public static (uint Stat, int Value)? Sigil(int djinn) => djinn switch
+    {
+        MirageData.Kelari => (StatIds.Value.Gold, 500),
+        MirageData.Navira => (StatIds.Value.Magic, 1),
+        MirageData.Ruzhan => (StatIds.Value.Anomalies, 100),
+        _ => null,
+    };
 
     public static MirageTuning For(IReadOnlyDictionary<uint, int>? stats) => For(stats, MirageMod.Settings);
 
@@ -72,7 +87,8 @@ sealed record MirageTuning(
             AnomalyRarity: rarity,
             CacheChance: Math.Clamp(Increased(settings.cache_chance, Get(i => i.CacheChance)), 0, 100),
             ChainCaches: Math.Clamp(settings.chain_caches + Get(i => i.ChainCaches), 0, MaxChainCaches),
-            Empowered: empowered);
+            Empowered: empowered,
+            AnomalyGoldIncreased: Math.Clamp(Get(i => i.Gold), -100, StatBound));
     }
 
     const int StatBound = 10_000;
@@ -87,6 +103,7 @@ sealed record MirageTuning(
 
     public override string ToString() =>
         $"chance {Chance}%, {WishRounds} wish(es) of {WishChoices}, wish effect +{WishEffect}%, anomalies +{AnomaliesIncreased}% "
-        + $"({AnomalyRarity} or better), cache chance {CacheChance}%, {ChainCaches} chain cache(s)"
+        + $"({AnomalyRarity} or better{(AnomalyGoldIncreased != 0 ? $", {AnomalyGoldIncreased}% increased gold" : "")}), "
+        + $"cache chance {CacheChance}%, {ChainCaches} chain cache(s)"
         + (Empowered ? ", empowered (the whole map)" : "");
 }

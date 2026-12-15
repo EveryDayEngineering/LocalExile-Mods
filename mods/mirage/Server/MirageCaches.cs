@@ -48,7 +48,8 @@ static class MirageCaches
             try
             {
                 int count = kind == "Jewel" ? tier : tier switch { 1 => 2, 2 => 3, _ => 5 };
-                drops = [.. DropsFor(player).Container(MirageSource.Level(player), count, 50 * (tier - 1), rng, Accepts(kind))];
+                drops = MirageWishes.CacheDrops(player, kind, rng)
+                    ?? [.. DropsFor(player).Container(MirageSource.Level(player), count, 50 * (tier - 1), rng, Accepts(kind))];
                 GameEvents.RunChestDrops(player, "mirage", cache.Type, drops);
             }
             catch
