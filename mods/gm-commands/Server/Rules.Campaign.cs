@@ -116,20 +116,36 @@ static partial class GmCommandsRules
     static async Task<bool> KillMonster(Player player, uint id, SpawnedMonster m)
     {
         if (!ReferenceEquals(player.Area.Monsters.GetValueOrDefault(id), m) || m.Dead || m.Life == 0) return false;
-        m.StageTaken = true;
-        m.StageRunning = false;
         int damage = (int)Math.Min(int.MaxValue, (long)m.Life + (long)m.MaxLife * 4);
-        if (ApplyMonsterHitLocked(player, m, damage) is not { } h) return false;
-        if (h.Life > 0 && !m.ThresholdReached && !m.Invulnerable && m.LifePhases is null && damage < int.MaxValue)
+        if (KillingHit(damage) is not { } h) return false;
+        if (h.Life > 0 && !m.ThresholdReached && !m.Invulnerable && damage < int.MaxValue)
         {
             await NotifyMonsterHit(player, id, m, h, damage, "/kill");
             if (!ReferenceEquals(player.Area.Monsters.GetValueOrDefault(id), m) || m.Dead || m.Life == 0) return true;
             damage = int.MaxValue;
-            if (ApplyMonsterHitLocked(player, m, damage) is not { } h2) return false;
+            if (KillingHit(damage) is not { } h2) return false;
             h = h2;
         }
         await NotifyMonsterHit(player, id, m, h, damage, "/kill");
         return h.Life == 0 || m.ThresholdReached;
+
+        // StageTaken only skips scripted stages. A life gate would still cap the hit at the
+        // next threshold (e.g. The Infinite Hunger at 66%). Restore it before any notification.
+        MonsterHit? KillingHit(int amount)
+        {
+            var phases = m.LifePhases;
+            // A running intermission must return the player to the arena before its owner dies.
+            if (phases is { Active: true }) return null;
+            m.StageTaken = true;
+            m.StageRunning = false;
+            if (phases is null) return ApplyMonsterHitLocked(player, m, amount);
+            try
+            {
+                m.LifePhases = null;
+                return ApplyMonsterHitLocked(player, m, amount);
+            }
+            finally { m.LifePhases = phases; }
+        }
     }
 
     // /state's JSON (the schema is in Agents/docs/dev/campaign-automation.md).
