@@ -1,0 +1,15 @@
+{
+  "id": "uniquetracker",
+  "name": "Unique Collection Tracker",
+  "description": "Highlights dropped unique items missing from your Unique Stash Tab with configurable ground beams, minimap icons, and chat alerts (English & Chinese).",
+  "author": "opcck",
+  "version": "1.0.0",
+  "compatibleClientVersions": [
+    "0.8.0-beta"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ],
+  "leagues": "all"
+}

@@ -26,12 +26,14 @@ public sealed class ForbiddenCraftingMod : IMod
         int UniqueSiphoningMaxMods, string UniqueSiphoningAtLimit, string[] UniqueSiphoningExcluded, string[] UniqueSiphoningItems,
         bool EnableSiphon = true, bool SiphonDrops = true, double SiphonDropWeight = 25, int SiphonMinAreaLevel = 45, int SiphonMaxAreaLevel = 0,
         string[]? SiphonSources = null, string[]? SiphonMonsterRarity = null, bool SiphonCrossSlot = true, bool SiphonExactValues = true,
-        bool AllowGiveCommand = false);
+        bool AllowGiveCommand = false, bool EmpowermentReselect = false);
 
     public void Load(IModContext mod)
     {
         string id = mod.Manifest.Id;
         var choices = mod.Settings<Choices>();
+        if (choices.EnableEmpowerment && choices.EmpowermentReroll && choices.EmpowermentReselect)
+            mod.Log($"Empowerment: reroll modifier and percent at limit {choices.EmpowermentMaxPerItem}");
         foreach (var c in Currencies.All)
         {
             var type = Currencies.BaseType(c);
@@ -184,7 +186,8 @@ public sealed class ForbiddenCraftingMod : IMod
         int low = Math.Clamp(c.EmpowermentPercent?.ElementAtOrDefault(0) ?? 200, 1, 1000);
         int high = Math.Clamp(Math.Max(low, c.EmpowermentPercent?.ElementAtOrDefault(1) ?? 1000), low, 1000);
         return new(low, high, Math.Clamp(c.EmpowermentMaxPerItem, 1, 6), c.EmpowermentReroll,
-            c.EmpowermentRarities is { Length: > 0 } r ? r : ["magic", "rare", "unique"], c.EmpowermentScourge);
+            c.EmpowermentRarities is { Length: > 0 } r ? r : ["magic", "rare", "unique"], c.EmpowermentScourge,
+            c.EmpowermentReselect);
     }
 
     public static Awakening.Rules AwakeningRules(Choices c) => new(

@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "settings": {
+    "language": {
+      "type": "choice",
+      "default": "auto",
+      "label": "Language / 提示语言",
+      "description": "Language for chat alerts and /uniques commands. Auto detects Chinese from system locale or extracted client files. / 聊天播报与 /uniques 指令的显示语言，选择自动将根据系统或客户端汉化环境识别。",
+      "options": [
+        { "value": "auto", "label": "Auto / 自动检测" },
+        { "value": "zh", "label": "中文 / Chinese" },
+        { "value": "en", "label": "English / 英文" }
+      ]
+    },
+    "beam": {
+      "type": "group",
+      "label": "Beam Effect / 地面光柱",
+      "description": "Show a persistent ground beam on unowned unique drops until picked up (no loot filter changes needed). / 在未拥有传奇装备的掉落位置显示常驻光柱，拾取后自动熄灭（无需修改过滤器）。",
+      "settings": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Enable beam / 开启光柱"
+        },
+        "color": {
+          "type": "choice",
+          "default": "Cyan",
+          "label": "Beam color / 光柱颜色",
+          "options": [
+            { "value": "Cyan", "label": "Cyan / 青色" },
+            { "value": "Red", "label": "Red / 红色" },
+            { "value": "Green", "label": "Green / 绿色" },
+            { "value": "Blue", "label": "Blue / 蓝色" },
+            { "value": "White", "label": "White / 白色" },
+            { "value": "Brown", "label": "Brown / 棕色" },
+            { "value": "Yellow", "label": "Yellow / 黄色" },
+            { "value": "Grey", "label": "Grey / 灰色" },
+            { "value": "Orange", "label": "Orange / 橙色" },
+            { "value": "Pink", "label": "Pink / 粉色" },
+            { "value": "Purple", "label": "Purple / 紫色" }
+          ]
+        }
+      }
+    },
+    "minimapIcon": {
+      "type": "group",
+      "label": "Minimap Icon / 小地图图标",
+      "description": "Show a minimap and overlay map icon on unowned unique drops until picked up. / 在小地图与大地图上为未拥有传奇显示专属图标，拾取后自动消失。",
+      "settings": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Enable minimap icon / 开启小地图图标"
+        },
+        "color": {
+          "type": "choice",
+          "default": "Cyan",
+          "label": "Icon color / 图标颜色",
+          "options": [
+            { "value": "Cyan", "label": "Cyan / 青色" },
+            { "value": "Red", "label": "Red / 红色" },
+            { "value": "Green", "label": "Green / 绿色" },
+            { "value": "Blue", "label": "Blue / 蓝色" },
+            { "value": "White", "label": "White / 白色" },
+            { "value": "Brown", "label": "Brown / 棕色" },
+            { "value": "Yellow", "label": "Yellow / 黄色" },
+            { "value": "Grey", "label": "Grey / 灰色" },
+            { "value": "Orange", "label": "Orange / 橙色" },
+            { "value": "Pink", "label": "Pink / 粉色" },
+            { "value": "Purple", "label": "Purple / 紫色" }
+          ]
+        },
+        "shape": {
+          "type": "choice",
+          "default": "Star",
+          "label": "Icon shape / 图标形状",
+          "options": [
+            { "value": "Star", "label": "Star / 星星" },
+            { "value": "Circle", "label": "Circle / 圆形" },
+            { "value": "Diamond", "label": "Diamond / 菱形" },
+            { "value": "Hexagon", "label": "Hexagon / 六边形" },
+            { "value": "Square", "label": "Square / 正方形" },
+            { "value": "Triangle", "label": "Triangle / 三角形" },
+            { "value": "Cross", "label": "Cross / 十字" },
+            { "value": "Moon", "label": "Moon / 月亮" },
+            { "value": "Raindrop", "label": "Raindrop / 水滴" },
+            { "value": "Kite", "label": "Kite / 菱盾" },
+            { "value": "Pentagon", "label": "Pentagon / 五边形" },
+            { "value": "UpsideDownHouse", "label": "UpsideDownHouse / 倒屋" }
+          ]
+        },
+        "size": {
+          "type": "choice",
+          "default": "Large",
+          "label": "Icon size / 图标大小",
+          "options": [
+            { "value": "Large", "label": "Large / 大" },
+            { "value": "Medium", "label": "Medium / 中" },
+            { "value": "Small", "label": "Small / 小" }
+          ]
+        }
+      }
+    },
+    "chat": {
+      "type": "group",
+      "label": "Chat Alert / 聊天框播报",
+      "description": "Send a chat message whenever an unowned unique drops. / 当未拥有的传奇掉落时在聊天栏发送提醒。",
+      "settings": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Enable chat alert / 开启聊天播报"
+        },
+        "revealName": {
+          "type": "bool",
+          "default": true,
+          "label": "Reveal unique name / 显示传奇名称",
+          "description": "Show the unique item's name even while unidentified. Turn off to only show its base type. / 即使装备未鉴定也直接显示传奇名称；关闭则仅显示基底名。"
+        }
+      }
+    },
+    "collection": {
+      "type": "group",
+      "label": "Ownership Scope / 拥有判定范围",
+      "description": "Control where the mod checks whether you already own a dropped unique item. / 设置检查“是否已拥有”的仓库与背包范围。",
+      "settings": {
+        "checkAllStashTabs": {
+          "type": "bool",
+          "default": false,
+          "label": "Check all stash tabs / 检查全部仓库页",
+          "description": "Off (default): only checks your Unique Stash Tab(s). On: checks every visible stash tab in the league. / 关闭（默认）：仅检查传奇仓库页；开启：检查当前联盟全部仓库页。"
+        },
+        "checkInventory": {
+          "type": "bool",
+          "default": false,
+          "label": "Include character inventory / 包含当前角色背包",
+          "description": "When enabled, uniques currently carried in your inventory (not yet stashed) are also counted as owned. / 开启后，当前背包中已捡起但尚未存仓的同名传奇也会视作已拥有，不再重复提醒。"
+        }
+      }
+    }
+  }
+}

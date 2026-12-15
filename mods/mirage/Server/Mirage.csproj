@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Mirage mod's server half. Everything else is in mods/Directory.Build.props. -->
+
+  <ItemGroup>
+    <Using Include="Program" Static="true" />
+    <Using Include="Game" Static="true" />
+  </ItemGroup>
+
+</Project>

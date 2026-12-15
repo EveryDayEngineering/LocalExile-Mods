@@ -3,6 +3,7 @@
 // Modified by Gerden for Forbidden Crafting: the formatting and the item's name (ResolveDisplayName) as they are, as a
 // helper of its own. See docs/SIPHON_ORIGIN.md.
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using GameServer.Core.Protocol.Instance;
 
@@ -12,8 +13,74 @@ namespace LocalExile.Mods.ForbiddenCrafting;
 /// The formatting is Siphon Orb 1.1.1's (SiphonAffixService), taken as it is.</summary>
 public static class ModText
 {
-    static readonly Lazy<StatDescriptions?> Descriptions = new(() => { try { return StatDescriptions.Load(); } catch { return null; } });
+    static readonly Lazy<StatDescriptions?> Descriptions = new(LoadPreferredDescriptions);
     private static readonly Regex PlaceholderRegex = new(@"\{(\d+)(?::([^}]+))?\}", RegexOptions.Compiled);
+
+    static StatDescriptions? LoadPreferredDescriptions()
+    {
+        try
+        {
+            string loosePath = Path.Combine("Client", "Metadata", "StatDescriptions", "stat_descriptions.txt");
+            if (File.Exists(loosePath))
+            {
+                string text = DecodeText(File.ReadAllBytes(loosePath));
+                var rawLines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+                if (DefaultBlockContainsNonAscii(rawLines))
+                {
+                    var parsed = StatDescriptions.Parse(rawLines);
+                    if (parsed.All.Count > 0) return parsed;
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to server client.db stat descriptions.
+        }
+        try { return StatDescriptions.Load(); } catch { return null; }
+    }
+
+    static string DecodeText(byte[] bytes)
+    {
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2).TrimStart('\uFEFF');
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2).TrimStart('\uFEFF');
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3).TrimStart('\uFEFF');
+        if (bytes.Length >= 4 && (bytes[1] == 0 || bytes[3] == 0))
+            return Encoding.Unicode.GetString(bytes).TrimStart('\uFEFF');
+        if (bytes.Length >= 4 && (bytes[0] == 0 || bytes[2] == 0))
+            return Encoding.BigEndianUnicode.GetString(bytes).TrimStart('\uFEFF');
+        return Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+    }
+
+    static bool DefaultBlockContainsNonAscii(List<string> lines)
+    {
+        bool inLang = false;
+        int checkedLines = 0;
+        foreach (string line in lines)
+        {
+            string trimmed = line.Trim();
+            if (line.Length > 0 && !char.IsWhiteSpace(line[0])) inLang = false;
+            else if (trimmed.StartsWith("lang ", StringComparison.Ordinal)) inLang = true;
+            if (inLang) continue;
+            if (trimmed.Contains('"'))
+            {
+                if (ContainsNonAscii(trimmed)) return true;
+                if (++checkedLines >= 40) break;
+            }
+        }
+        return false;
+    }
+
+    static bool ContainsNonAscii(string s)
+    {
+        foreach (char ch in s)
+        {
+            if (ch > 0x7F) return true;
+        }
+        return false;
+    }
 
     public static string Of(ItemMod m, ModCatalog mods)
     {

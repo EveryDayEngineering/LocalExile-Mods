@@ -438,7 +438,8 @@ internal sealed class NativeBridgeProtocol
 
             if (!TryGetPropertyIgnoreCase(doc.RootElement, "affixIndex", out JsonElement idxEl)
                 || idxEl.ValueKind != JsonValueKind.Number
-                || !idxEl.TryGetInt32(out affixIndex) || (uint)affixIndex >= SiphonProtocol.MaxAffixes)
+                || !idxEl.TryGetInt32(out affixIndex)
+                || affixIndex is < SiphonProtocol.PickerUnavailable or >= SiphonProtocol.MaxAffixes)
                 return false;
 
             sessionToken = tokEl.GetString() ?? string.Empty;

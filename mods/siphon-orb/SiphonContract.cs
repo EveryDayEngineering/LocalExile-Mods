@@ -63,6 +63,8 @@ public static class SiphonProtocol
     /// <summary>Number of explicit affix rows visible per page in <c>SiphonPicker.ui</c>.</summary>
     public const int MaxPickerAffixRows = 6;
     public const int MaxAffixes = 255;
+    // Reserved for an unavailable native picker. Never a modifier selection.
+    public const int PickerUnavailable = -1;
 
     public static bool ValidToken(string? token) =>
         token is { Length: 39 } && token.StartsWith("siphon-", StringComparison.Ordinal)
@@ -125,7 +127,7 @@ public sealed record OpenSiphonPicker(
     IReadOnlyList<SiphonAffixOption> Affixes,
     string PromptText);
 
-/// <summary>Client -&gt; Server: player confirmed selection of <paramref name="AffixIndex"/> in the open Siphon Picker modal.</summary>
+/// <summary>Client -&gt; Server: a confirmed zero-based index or <see cref="SiphonProtocol.PickerUnavailable"/>.</summary>
 public sealed record SelectSiphonAffixRequest(
     string SessionToken,
     int AffixIndex);
