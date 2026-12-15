@@ -30,7 +30,7 @@ public sealed class SocketsMod : IMod
         var rule = new Rule(low, high, linkLow, linkHigh,
             One(choices.Mode, "replace", "replace", "raise", "cap", "links"),
             One(choices.LinkMode, "range", "range", "retail", "full", "none"),
-            !string.Equals(choices.Colours?.Trim(), "attribute", StringComparison.OrdinalIgnoreCase),
+            string.Equals(One(choices.Colours, "attribute", "attribute", "white"), "white", StringComparison.Ordinal),
             rarities);
         mod.Log($"sockets {low}..{high} ({rule.Mode}), links {LinkText(rule)}, colours {(rule.White ? "white" : "attribute")}"
             + (rarities.Count == 0 ? ", all rarities" : ", rarities " + string.Join("/", rarities)));
@@ -44,12 +44,18 @@ public sealed class SocketsMod : IMod
         var item = drop.Item;
         if (rule.Rarities.Count > 0 && !rule.Rarities.Contains(item.Rarity.ToString().ToLowerInvariant()))
             return new[] { drop };
+        if (!item.Components.Contains("Sockets")) return new[] { drop };
         int capacity = Capacity(drop.Type);
         if (capacity == 0) return new[] { drop };
         int before = item.Sockets.Count;
         if (rule.Mode == "cap" && before <= rule.High || rule.Mode == "raise" && before >= rule.Low)
             return new[] { drop };
         if (item.Sockets.Any(s => s.Gem is not null || s.Colour is SocketColour.Abyss or SocketColour.Delve))
+            return new[] { drop };
+        // Tabula Rasa (UniqueCatalog.WithUniqueSockets): Simple Robe with no explicit mods keeps its fixed 6W links.
+        if (item.Rarity == ItemRarity.Unique
+            && drop.Type.Id == "Metadata/Items/Armours/BodyArmours/BodyInt1"
+            && !item.Mods.Any(m => m.Section == ModSection.Explicit))
             return new[] { drop };
 
         // A base's capacity does not include the item's own socket or link restrictions.
@@ -64,6 +70,8 @@ public sealed class SocketsMod : IMod
             || Has(Stat.LocalAllSocketsAreGreen) || Has(Stat.LocalAllSocketsAreBlue)
             || Has(Stat.LocalCannotHaveRedSockets) || Has(Stat.LocalCannotHaveGreenSockets)
             || Has(Stat.LocalCannotHaveBlueSockets)) return new[] { drop };
+        if (stats.TryGetValue(Stat.LocalMaximumSocketsPlus, out int maxDelta) && maxDelta != 0)
+            capacity = Math.Clamp(capacity + maxDelta, 1, SocketLayout.MaximumSockets);
 
         // Links only: the sockets stay exactly as the game rolled them, colours and all. A base that rolled none stays none.
         if (string.Equals(rule.Mode, "links", StringComparison.Ordinal))
