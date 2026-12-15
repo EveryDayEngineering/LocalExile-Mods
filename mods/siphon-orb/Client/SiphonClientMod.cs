@@ -158,6 +158,8 @@ public sealed class SiphonClientMod : IClientMod
         SiphonAffixOption option = _activePicker.Affixes[dataIndex];
         if (!option.Selectable)
         {
+            _selectedAffixIndex = -1;
+            RefreshRowStates();
             UpdateStatusText(option.DisabledReason ?? "That modifier cannot be selected.", ColorErrorRgba);
             return false;
         }
@@ -452,11 +454,14 @@ public sealed class SiphonClientMod : IClientMod
 
         if (!EnsureWindowLoaded() || _window is not { IsOpen: true })
         {
-            CancelPicker();
+            // Keep this offer available to /siphon pick. The next offer tries the HUD again.
+            CloseSessionLocally();
+            try { _context.Net.Send(new SelectSiphonAffixRequest(picker.SessionToken, SiphonProtocol.PickerUnavailable)); }
+            catch (Exception) { } // The transport may already be gone during teardown.
             return;
         }
 
-        _window.Visible = true;
+        _window.Visible = false;
         _window.SetProperty("siphon_mode", picker.Mode.ToString());
         _window.SetProperty("siphon_session", picker.SessionToken);
         _window.SetProperty("siphon_target_item", picker.TargetItemName);
@@ -513,6 +518,7 @@ public sealed class SiphonClientMod : IClientMod
         SetConfirmEnabled(false);
         RefreshRowStates();
 
+        _window.Visible = true;
         PositionWindowSafely();
         _needsLayoutSettle = true;
     }
@@ -556,6 +562,26 @@ public sealed class SiphonClientMod : IClientMod
         }
     }
 
+    private static bool HasBoundPickerControls(IUiWindow window)
+    {
+        bool Bound<T>(string id) where T : class, IUiControl =>
+            window.Find<T>(id) is { NativeHandle: not 0 };
+
+        if (!window.IsOpen || window.NativeHandle == 0
+            || !Bound<IButton>("confirm_button") || !Bound<IButton>("cancel_button")
+            || !Bound<ILabel>("status_label") || !Bound<ILabel>("stored_mod_label")
+            || !Bound<ILabel>("item_rare_name_label") || !Bound<ILabel>("item_rare_base_label")
+            || !Bound<ILabel>("item_magic_name_label"))
+            return false;
+
+        for (int row = 0; row < SiphonProtocol.MaxPickerAffixRows; row++)
+        {
+            if (!Bound<IButton>($"affix_btn_{row}") || !Bound<ILabel>($"affix_label_{row}"))
+                return false;
+        }
+        return true;
+    }
+
     private bool EnsureWindowLoaded()
     {
         if (_unloading || _context is null)
@@ -579,12 +605,9 @@ public sealed class SiphonClientMod : IClientMod
             return false;
         }
 
-        // Gate on valid native root and reachable critical child controls before wiring callbacks.
-        if (!loaded.IsOpen
-            || loaded.Find<IButton>("confirm_button") is null
-            || loaded.Find<IButton>("cancel_button") is null
-            || loaded.Find<ILabel>("status_label") is null
-            || loaded.Find<IButton>("affix_btn_0") is null)
+        // LECE can return an open managed tree even when native creation failed.
+        // Check every reusable row so a later page cannot display a placeholder.
+        if (!HasBoundPickerControls(loaded))
         {
             try { loaded.Close(); }
             catch { }
