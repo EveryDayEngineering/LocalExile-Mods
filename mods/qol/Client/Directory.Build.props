@@ -1,3 +1,0 @@
-<Project>
-  <!-- Intentionally empty: stops MSBuild from importing mods/Directory.Build.props (which targets LocalExile server assemblies). -->
-</Project>

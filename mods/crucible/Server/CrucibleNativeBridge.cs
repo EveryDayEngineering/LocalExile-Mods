@@ -53,6 +53,9 @@ public static class CrucibleNativeBridge
     public readonly record struct PopupXpPreview(int Experience);
     public readonly record struct PopupCompleted(uint InventoryId, uint ItemId);
     public readonly record struct PopupSelectItem(uint InventoryId, uint ItemId);
+    public readonly record struct PopupChannel(ushort Sequence);
+    public readonly record struct PopupButton([property: System.Text.Json.Serialization.JsonRequired] ushort Sequence,
+        [property: System.Text.Json.Serialization.JsonRequired] bool Held);
     public readonly record struct PopupSelectNode(int Column, int Row);
 
     sealed record ServerHandshakePayload(
@@ -92,7 +95,8 @@ public static class CrucibleNativeBridge
         byte[] message,
         Func<Player, Task> onPluginReady,
         Func<Player, uint, uint, Task> onSelectItem,
-        Func<Player, int, int, Task> onSelectNode)
+        Func<Player, int, int, Task> onSelectNode,
+        Func<Player, ushort, bool, Task>? onButton = null)
     {
         byte row;
         byte[] payload;
@@ -132,6 +136,17 @@ public static class CrucibleNativeBridge
         if (!string.Equals(channel, ModChannel, StringComparison.Ordinal))
             return false;
 
+        if (messageType == "CruciblePopupButton" && onButton is not null && HasClientPlugin(player))
+        {
+            try
+            {
+                var button = JsonSerializer.Deserialize<PopupButton>(payloadJson, JsonOptions);
+                await onButton(player, button.Sequence, button.Held).ConfigureAwait(false);
+            }
+            catch (JsonException) { }
+            return true;
+        }
+
         if (string.Equals(messageType, SelectItemMessageType, StringComparison.Ordinal))
         {
             try
@@ -156,6 +171,10 @@ public static class CrucibleNativeBridge
 
         return true;
     }
+
+    public static Task SendChannelAsync(Player player, ushort sequence) =>
+        SendEnvelopeAsync(player, ModChannel, "CruciblePopupChannel",
+            JsonSerializer.Serialize(new PopupChannel(sequence), JsonOptions), null);
 
     public static Task SendStateAsync(Player player, bool enabled) =>
         SendEnvelopeAsync(player, ModChannel, StateMessageType,

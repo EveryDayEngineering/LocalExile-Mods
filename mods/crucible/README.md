@@ -14,6 +14,7 @@ Brings back the **Crucible (3.21)** league as a selectable league (`Crucible`) w
 - **Native Forge Popup Restoration (LECE 1.2.3+ optional client plugin)**: When running with LocalExile Client Extender (LECE), `crucible.Client.dll` restores the full 3.21 Crucible Forge popup on 3.29.3c/d without altering vanilla clients:
   - Weapon selector page (equipped weapon sets, unique Crucible helmet, and the Page 0 `MainInventory` slot) and Back button.
   - Interactive passive-tree branch picker and native popup click-and-hold channelling (no action-bar `crucible_channel` slot clutter).
+  - For reliable Predictive click-and-hold, update both the Crucible server mod and its client plugin to 1.3.2 or later. Older plugins rely on timing between skill uses and can release early.
   - Live potential-XP preview bar and node fill glow while channelling.
   - Inventory item highlight on reveal/node allocation (`CrucibleRulesListener::OnCompleted`).
   - KB/M Orb of Scouring node unallocation directly inside the Forge popup (`C→S 0x0116` confirmation dialog).

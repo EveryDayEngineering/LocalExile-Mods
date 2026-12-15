@@ -129,7 +129,7 @@ public sealed class CrucibleModule : IModule
             // Another skill goes on to the game; the encounter only ends a hold on it.
             if (skillId != CrucibleProtocol.CrucibleChannelSkillHash) return CrucibleEncounter.HandleChannelSkill(player, skillId, 0, flags);
             player.Connection.NotePacket(player.Connection.Remote, opcode);
-            // A held popup click repeats the start every frame: only a new channel takes a sequence.
+            // A held popup click can repeat the start: only a new channel takes a sequence.
             if (!CrucibleEncounter.IsHolding(player)) player.LockstepSequence = (ushort)((player.LockstepSequence + 1) & 0x7fff);
             return CrucibleEncounter.HandleChannelSkill(player, skillId, (ushort)(player.LockstepSequence | 0x8000), flags);
         }
