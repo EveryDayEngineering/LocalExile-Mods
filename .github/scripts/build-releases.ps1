@@ -1,0 +1,381 @@
+<#
+.SYNOPSIS
+  Generates the static v1 releases.json snapshot (releases metadata + mod icon SHA-256 hashes)
+  so Waypoint can browse LocalExile-Mods over CDN with zero GitHub REST API calls.
+.DESCRIPTION
+  Fetches repository identity and published stable releases from GitHub's REST API (or reads
+  local JSON fixtures via -RepoJson and -ReleasesJson for offline testing), validates every
+  entry against Waypoint's ModRepository.ParseReleaseIndex contract, hashes valid mods/*/icon.png
+  files, and writes releases.json deterministically (UTF-8 without BOM, LF endings).
+
+  If the existing output file already matches everything except generatedUtc, the file is left
+  untouched so scheduled runs never produce timestamp-only commits.
+#>
+param(
+    [string]$Repository = $(if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'LocalExile/LocalExile-Mods' }),
+    [string]$Root = $(Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),
+    [string]$Output = '',
+    [string]$Token = $(if ($env:GH_TOKEN) { $env:GH_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { '' }),
+    [string]$RepoJson = '',
+    [string]$ReleasesJson = '',
+    [string]$GeneratedUtc = '',
+    [int]$MaxPages = 50,
+    [switch]$Check
+)
+
+$ErrorActionPreference = 'Stop'
+
+if (-not $Output) {
+    $Output = Join-Path $Root 'releases.json'
+}
+
+$maxIconBytes = 1024 * 1024
+$maxIconSide = 1024
+$maxNotesLength = 4096
+$maxReleases = 10000
+
+function Quote([string]$text) {
+    if ($null -eq $text) { $text = '' }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    foreach ($c in $text.ToCharArray()) {
+        switch ($c) {
+            '"'  { [void]$sb.Append('\"') }
+            '\'  { [void]$sb.Append('\\') }
+            "`b" { [void]$sb.Append('\b') }
+            "`f" { [void]$sb.Append('\f') }
+            "`n" { [void]$sb.Append('\n') }
+            "`r" { [void]$sb.Append('\r') }
+            "`t" { [void]$sb.Append('\t') }
+            default {
+                $code = [int]$c
+                if ($code -lt 32) { [void]$sb.Append(('\u{0:x4}' -f $code)) }
+                else { [void]$sb.Append($c) }
+            }
+        }
+    }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function IsValidSlot([string]$id) {
+    if ([string]::IsNullOrEmpty($id)) { return $false }
+    if ($id -cnotmatch '^[a-z0-9][a-z0-9_.-]{0,127}$') { return $false }
+    if ($id.EndsWith('.') -or $id.Contains('..') -or $id -ieq 'mod-state.txt') { return $false }
+    if ($id -imatch '^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)') { return $false }
+    return $true
+}
+
+function IsValidPngIcon([byte[]]$bytes) {
+    if ($bytes.Length -lt 24 -or $bytes.Length -gt $maxIconBytes) { return $false }
+    $header = @(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52)
+    for ($i = 0; $i -lt $header.Length; $i++) {
+        if ($bytes[$i] -ne $header[$i]) { return $false }
+    }
+    $width = ([uint32]$bytes[16] -shl 24) -bor ([uint32]$bytes[17] -shl 16) -bor ([uint32]$bytes[18] -shl 8) -bor [uint32]$bytes[19]
+    $height = ([uint32]$bytes[20] -shl 24) -bor ([uint32]$bytes[21] -shl 16) -bor ([uint32]$bytes[22] -shl 8) -bor [uint32]$bytes[23]
+    return ($width -gt 0 -and $width -le $maxIconSide -and $height -gt 0 -and $height -le $maxIconSide)
+}
+
+function Sha256Hex([byte[]]$bytes) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash($bytes)
+        return ([System.BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant())
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-GitHubJson {
+    param(
+        [System.Net.Http.HttpClient]$Client,
+        [string]$Url
+    )
+    $response = $Client.GetAsync($Url).GetAwaiter().GetResult()
+    try {
+        if (-not $response.IsSuccessStatusCode) {
+            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            throw "GitHub API request failed ($(([int]$response.StatusCode)) $($response.ReasonPhrase)) for ${Url}: $body"
+        }
+        $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $hasNext = $false
+        $linkValues = $null
+        if ($response.Headers.TryGetValues('Link', [ref]$linkValues)) {
+            foreach ($link in $linkValues) {
+                if ($link -match 'rel="next"') { $hasNext = $true; break }
+            }
+        }
+        return [pscustomobject]@{
+            Content = $content
+            HasNext = $hasNext
+        }
+    } finally {
+        $response.Dispose()
+    }
+}
+
+function ConvertFrom-JsonSafe([string]$json) {
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        return ($json | ConvertFrom-Json -NoEnumerate)
+    }
+    return ($json | ConvertFrom-Json)
+}
+
+function StripGeneratedUtc([string]$jsonText) {
+    return [regex]::Replace($jsonText.Replace("`r`n", "`n"), '("generatedUtc"\s*:\s*)"[^"]*"', '$1"<TIMESTAMP>"')
+}
+
+$httpClient = $null
+try {
+    if (-not $RepoJson -or -not $ReleasesJson) {
+        $httpClient = New-Object System.Net.Http.HttpClient
+        $httpClient.Timeout = [TimeSpan]::FromSeconds(60)
+        $httpClient.DefaultRequestHeaders.UserAgent.ParseAdd('LocalExile-Mods-ReleaseIndex/1')
+        $httpClient.DefaultRequestHeaders.Accept.ParseAdd('application/vnd.github+json')
+        $httpClient.DefaultRequestHeaders.Add('X-GitHub-Api-Version', '2022-11-28')
+        if ($Token) {
+            $httpClient.DefaultRequestHeaders.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue('Bearer', $Token)
+        }
+    }
+
+    if ($RepoJson) {
+        $repoRaw = [IO.File]::ReadAllText($RepoJson, [System.Text.Encoding]::UTF8)
+    } else {
+        $repoRaw = (Get-GitHubJson -Client $httpClient -Url "https://api.github.com/repos/$Repository").Content
+    }
+    $repo = ConvertFrom-JsonSafe $repoRaw
+
+    if ($null -eq $repo -or $repo.private -eq $true) {
+        throw "Repository '$Repository' is private or returned invalid metadata."
+    }
+    $repoName = [string]$repo.full_name
+    $repoId = [long]$repo.id
+    $ownerId = [long]$repo.owner.id
+    $ownerLogin = [string]$repo.owner.login
+    if (-not $repoName -or $repoId -le 0 -or $ownerId -le 0 -or $repoName -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$') {
+        throw "Repository metadata failed validation (full_name='$repoName', id=$repoId, owner.id=$ownerId)."
+    }
+    if ($repoName.Split('/')[0] -cne $ownerLogin) {
+        throw "Repository owner mismatch: full_name='$repoName', owner.login='$ownerLogin'."
+    }
+
+    $rawReleases = New-Object System.Collections.Generic.List[object]
+    if ($ReleasesJson) {
+        $parsedFixture = ConvertFrom-JsonSafe ([IO.File]::ReadAllText($ReleasesJson, [System.Text.Encoding]::UTF8))
+        if ($parsedFixture -is [System.Collections.IEnumerable] -and -not ($parsedFixture -is [string])) {
+            foreach ($item in $parsedFixture) {
+                if ($null -ne $item) { [void]$rawReleases.Add($item) }
+            }
+        }
+    } else {
+        for ($page = 1; $page -le $MaxPages; $page++) {
+            $url = "https://api.github.com/repos/$repoName/releases?per_page=100&page=$page"
+            $res = Get-GitHubJson -Client $httpClient -Url $url
+            $pageItems = ConvertFrom-JsonSafe $res.Content
+            if ($pageItems -is [System.Collections.IEnumerable] -and -not ($pageItems -is [string])) {
+                foreach ($item in $pageItems) {
+                    if ($null -ne $item) { [void]$rawReleases.Add($item) }
+                }
+            }
+            if (-not $res.HasNext) { break }
+            if ($page -eq $MaxPages) {
+                throw "Repository '$repoName' exceeded MaxPages ($MaxPages) of releases; refusing to publish a partial snapshot."
+            }
+        }
+    }
+
+    $seenKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $parsedReleases = New-Object System.Collections.Generic.List[object]
+
+    foreach ($rel in $rawReleases) {
+        if ($rel.draft -eq $true -or $rel.prerelease -eq $true) { continue }
+        $tag = if ($null -ne $rel.tag_name) { [string]$rel.tag_name } else { '' }
+        if ($tag -cnotmatch '^([a-z0-9][a-z0-9_.-]{0,127})-v(\d{1,9})\.(\d{1,9})\.(\d{1,9})$') { continue }
+        $id = $Matches[1]
+        if (-not (IsValidSlot $id)) { continue }
+        $major = [int]$Matches[2]
+        $minor = [int]$Matches[3]
+        $patch = [int]$Matches[4]
+        $versionText = "$major.$minor.$patch"
+        $expectedTag = "$id-v$versionText"
+        if ($tag -cne $expectedTag) { continue }
+
+        $zipName = "$id-$versionText.zip"
+        $assets = @()
+        if ($null -ne $rel.assets) { $assets = @($rel.assets) }
+        $zipAsset = $null
+        $hashAsset = $null
+        foreach ($a in $assets) {
+            $name = if ($null -ne $a.name) { [string]$a.name } else { '' }
+            if ($null -eq $zipAsset -and $name -ceq $zipName) { $zipAsset = $a }
+            elseif ($null -eq $hashAsset -and $name -ceq "$zipName.sha256") { $hashAsset = $a }
+        }
+        if ($null -eq $zipAsset -or [string]::IsNullOrEmpty([string]$zipAsset.browser_download_url)) { continue }
+
+        $releaseId = if ($null -ne $rel.id) { [long]$rel.id } else { 0L }
+        $assetId = if ($null -ne $zipAsset.id) { [long]$zipAsset.id } else { 0L }
+        $hashAssetId = if ($null -ne $hashAsset -and $null -ne $hashAsset.id) { [long]$hashAsset.id } else { 0L }
+        if ($releaseId -le 0 -or $assetId -le 0) { continue }
+
+        $sha256 = $null
+        if ($null -ne $zipAsset.digest) {
+            $digestText = [string]$zipAsset.digest
+            if ($digestText -match '^sha256:([0-9a-fA-F]{64})$') {
+                $sha256 = $Matches[1].ToLowerInvariant()
+            }
+        }
+        if (-not $sha256 -and $hashAssetId -le 0) { continue }
+
+        $dedupKey = "$id|$major.$minor.$patch"
+        if (-not $seenKeys.Add($dedupKey)) { continue }
+
+        $zipBytes = if ($null -ne $zipAsset.size -and [long]$zipAsset.size -ge 0) { [long]$zipAsset.size } else { 0L }
+        $downloadCount = $null
+        if ($null -ne $zipAsset.download_count -and [long]$zipAsset.download_count -ge 0) {
+            $downloadCount = [long]$zipAsset.download_count
+        }
+
+        $publishedUtc = $null
+        if ($null -ne $rel.published_at -and [string]$rel.published_at) {
+            $parsedDate = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse([string]$rel.published_at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDate)) {
+                $publishedUtc = $parsedDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+            }
+        }
+
+        $notes = if ($null -ne $rel.body) { ([string]$rel.body).Replace("`r`n", "`n").Replace("`r", "`n") } else { '' }
+        if ($notes.Length -gt $maxNotesLength) {
+            $notes = $notes.Substring(0, $maxNotesLength)
+        }
+
+        [void]$parsedReleases.Add([pscustomobject]@{
+            Id            = $id
+            Major         = $major
+            Minor         = $minor
+            Patch         = $patch
+            Version       = $versionText
+            Tag           = $expectedTag
+            ReleaseId     = $releaseId
+            AssetId       = $assetId
+            ZipName       = $zipName
+            ZipBytes      = $zipBytes
+            Sha256        = $sha256
+            HashAssetId   = $hashAssetId
+            PublishedUtc  = $publishedUtc
+            Notes         = $notes
+            DownloadCount = $downloadCount
+        })
+    }
+
+    if ($parsedReleases.Count -gt $maxReleases) {
+        throw "Release count ($($parsedReleases.Count)) exceeds Waypoint v1 limit ($maxReleases)."
+    }
+
+    # Sort deterministically: mod id ascending (ordinal), then SemVer descending.
+    $sortedReleases = @($parsedReleases | Sort-Object @(
+        @{ Expression = { $_.Id }; Ascending = $true },
+        @{ Expression = { $_.Major }; Ascending = $false },
+        @{ Expression = { $_.Minor }; Ascending = $false },
+        @{ Expression = { $_.Patch }; Ascending = $false }
+    ))
+
+    # Hash valid mods/<id>/icon.png files so Waypoint skips unchanged/absent icon HTTP requests.
+    $iconEntries = New-Object System.Collections.Generic.List[string]
+    $modsDir = Join-Path $Root 'mods'
+    if (Test-Path -LiteralPath $modsDir -PathType Container) {
+        $folders = @(Get-ChildItem -LiteralPath $modsDir -Directory | Sort-Object { $_.Name })
+        foreach ($folder in $folders) {
+            $id = $folder.Name
+            if (-not (IsValidSlot $id)) { continue }
+            $iconPath = Join-Path $folder.FullName 'icon.png'
+            if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) { continue }
+            $info = Get-Item -LiteralPath $iconPath
+            if ($info.Length -lt 24 -or $info.Length -gt $maxIconBytes) { continue }
+            $bytes = [IO.File]::ReadAllBytes($iconPath)
+            if (-not (IsValidPngIcon $bytes)) { continue }
+            [void]$iconEntries.Add("    $(Quote $id): $(Quote (Sha256Hex $bytes))")
+        }
+    }
+
+    $timestamp = if ($GeneratedUtc) { $GeneratedUtc } else { [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture) }
+
+    $releaseLines = New-Object System.Collections.Generic.List[string]
+    foreach ($r in $sortedReleases) {
+        $props = New-Object System.Collections.Generic.List[string]
+        [void]$props.Add("`"id`": $(Quote $r.Id)")
+        [void]$props.Add("`"version`": $(Quote $r.Version)")
+        [void]$props.Add("`"tag`": $(Quote $r.Tag)")
+        [void]$props.Add("`"releaseId`": $($r.ReleaseId)")
+        [void]$props.Add("`"assetId`": $($r.AssetId)")
+        [void]$props.Add("`"zipName`": $(Quote $r.ZipName)")
+        [void]$props.Add("`"zipBytes`": $($r.ZipBytes)")
+        if ($r.Sha256) {
+            [void]$props.Add("`"sha256`": $(Quote $r.Sha256)")
+        }
+        if ($r.HashAssetId -gt 0) {
+            [void]$props.Add("`"hashAssetId`": $($r.HashAssetId)")
+        }
+        if ($r.PublishedUtc) {
+            [void]$props.Add("`"publishedUtc`": $(Quote $r.PublishedUtc)")
+        }
+        if ($r.Notes.Length -gt 0) {
+            [void]$props.Add("`"notes`": $(Quote $r.Notes)")
+        }
+        if ($null -ne $r.DownloadCount) {
+            [void]$props.Add("`"downloadCount`": $($r.DownloadCount)")
+        }
+        [void]$releaseLines.Add("    { " + ($props -join ', ') + " }")
+    }
+
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append("{`n")
+    [void]$sb.Append("  `"version`": 1,`n")
+    [void]$sb.Append("  `"generatedUtc`": $(Quote $timestamp),`n")
+    [void]$sb.Append("  `"repository`": $(Quote $repoName),`n")
+    [void]$sb.Append("  `"repositoryId`": $repoId,`n")
+    [void]$sb.Append("  `"ownerId`": $ownerId,`n")
+    if ($iconEntries.Count -gt 0) {
+        [void]$sb.Append("  `"icons`": {`n")
+        [void]$sb.Append(($iconEntries -join ",`n"))
+        [void]$sb.Append("`n  },`n")
+    } else {
+        [void]$sb.Append("  `"icons`": {},`n")
+    }
+    if ($releaseLines.Count -gt 0) {
+        [void]$sb.Append("  `"releases`": [`n")
+        [void]$sb.Append(($releaseLines -join ",`n"))
+        [void]$sb.Append("`n  ]`n")
+    } else {
+        [void]$sb.Append("  `"releases`": []`n")
+    }
+    [void]$sb.Append("}`n")
+    $json = $sb.ToString()
+
+    $existing = if (Test-Path -LiteralPath $Output -PathType Leaf) { [IO.File]::ReadAllText($Output, [System.Text.Encoding]::UTF8) } else { $null }
+    $unchanged = ($null -ne $existing) -and ((StripGeneratedUtc $existing) -ceq (StripGeneratedUtc $json))
+
+    if ($Check) {
+        if (-not $unchanged) {
+            Write-Host "error: $Output is out of date: run .github/scripts/build-releases.ps1"
+            exit 1
+        }
+        Write-Host "releases.json is current ($($sortedReleases.Count) releases, $($iconEntries.Count) icons)"
+        exit 0
+    }
+
+    if ($unchanged) {
+        Write-Host "releases.json is already up to date ($($sortedReleases.Count) releases, $($iconEntries.Count) icons)"
+        exit 0
+    }
+
+    $parentDir = Split-Path -Path $Output -Parent
+    if ($parentDir -and -not (Test-Path -LiteralPath $parentDir -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $parentDir -Force)
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [IO.File]::WriteAllText($Output, $json, $utf8NoBom)
+    Write-Host "wrote $Output ($($sortedReleases.Count) releases, $($iconEntries.Count) icons)"
+} finally {
+    if ($null -ne $httpClient) { $httpClient.Dispose() }
+}

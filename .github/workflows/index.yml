@@ -53,3 +53,6 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: ./.github/scripts/build-index.ps1 -Validate
+      - name: Test release index builder (offline)
+        shell: pwsh
+        run: ./.github/scripts/test-build-releases.ps1
