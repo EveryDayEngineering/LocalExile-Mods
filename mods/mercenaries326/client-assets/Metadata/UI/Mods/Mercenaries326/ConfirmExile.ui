@@ -1,0 +1,124 @@
+// Mercenaries 3.26 - Exile
+<DEFINITIONS>
+begin Frame
+    id = exile_confirmation;
+    aspect_mode = scaley;
+    size = 880, 496;
+    auto_size = false, false;
+    mouse_enabled = true;
+    propagate_properties = false;
+    background = "Art/2DArt/UIImages/Common/Background1", tile;
+    border = normal,
+        "Art/2DArt/UIImages/Common/LoadingScreenBorderTopLeft", "Art/2DArt/UIImages/Common/LoadingScreenBorderTop", "Art/2DArt/UIImages/Common/LoadingScreenBorderTopRight",
+        "Art/2DArt/UIImages/Common/LoadingScreenBorderLeft", "Art/2DArt/UIImages/Common/LoadingScreenBorderRight",
+        "Art/2DArt/UIImages/Common/LoadingScreenBorderBottomLeft", "Art/2DArt/UIImages/Common/LoadingScreenBorderBottom", "Art/2DArt/UIImages/Common/LoadingScreenBorderBottomRight";
+    border_position = inside;
+    begin Label
+        id = title;
+        location = 70, 28;
+        size = 740, 52;
+        mouse_enabled = false;
+        auto_size = false;
+        text_align = MiddleCentre;
+        font = Fonts.LargeSC;
+        foreground_colour = rgb( 227, 194, 146 );
+        text = "Exile Duel";
+    end
+    begin Frame
+        id = divider;
+        location = 311, 86;
+        size = 257, 4;
+        mouse_enabled = false;
+        background = "Art/2DArt/UIImages/InGame/NPCDivider", stretch;
+    end
+    begin Label
+        id = name;
+        location = 48, 100;
+        size = 784, 38;
+        mouse_enabled = false;
+        auto_size = false;
+        text_align = MiddleCentre;
+        font = Fonts.NormalSC;
+        foreground_colour = rgb( 227, 194, 146 );
+        text = "";
+    end
+    begin Label
+        id = wager;
+        location = 48, 146;
+        size = 784, 36;
+        mouse_enabled = false;
+        auto_size = false;
+        text_align = MiddleCentre;
+        font = Fonts.Normal;
+        foreground_colour = rgb( 255, 213, 115 );
+        text = "";
+    end
+    begin Label
+        id = consequence;
+        location = 40, 190;
+        size = 800, 38;
+        mouse_enabled = false;
+        auto_size = false;
+        text_align = MiddleCentre;
+        font = Fonts.Normal;
+        foreground_colour = rgb( 232, 223, 208 );
+        text = "";
+    end
+    begin Label
+        id = recruit;
+        location = 40, 230;
+        size = 800, 36;
+        mouse_enabled = false;
+        auto_size = false;
+        text_align = MiddleCentre;
+        font = Fonts.Normal;
+        foreground_colour = rgb( 183, 171, 152 );
+        text = "This duel grants no recruit, item or Warrant.";
+    end
+    begin Label
+        id = prompt;
+        location = 42, 280;
+        size = 796, 38;
+        mouse_enabled = false;
+        auto_size = false;
+        text_align = MiddleCentre;
+        font = Fonts.NormalSC;
+        foreground_colour = rgb( 227, 194, 146 );
+        text = "";
+    end
+    begin Button
+        id = slot0;
+        location = 48, 324;
+        size = 254, 56;
+        mouse_enabled = true;
+        text = "Choose";
+    end
+    begin Button
+        id = slot1;
+        location = 313, 324;
+        size = 254, 56;
+        mouse_enabled = true;
+        text = "Choose";
+    end
+    begin Button
+        id = slot2;
+        location = 578, 324;
+        size = 254, 56;
+        mouse_enabled = true;
+        text = "Choose";
+    end
+    begin Button
+        id = cancel;
+        location = 168, 403;
+        size = 252, 58;
+        mouse_enabled = true;
+        text = "Cancel";
+    end
+    begin Button
+        id = confirm;
+        location = 460, 403;
+        size = 252, 58;
+        mouse_enabled = true;
+        text = "Start Duel";
+    end
+end

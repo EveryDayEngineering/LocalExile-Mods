@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "settings": {
+    "allowGmActions": {
+      "type": "bool",
+      "default": true,
+      "label": "Allow console and help commands",
+      "description": "Overlay UI toggle for running slash commands from Console/Help and triggering Save now or packet counter resets. This does not restrict built-in server chat commands.",
+      "applies": "now"
+    },
+    "allowWorldTravel": {
+      "type": "bool",
+      "default": true,
+      "label": "Allow world travel and quest actions",
+      "description": "Overlay UI toggle for World / Travel area jumps, waypoint grants, and quest flags. This is not server-wide access control.",
+      "applies": "now"
+    },
+    "allowCharacterEdits": {
+      "type": "bool",
+      "default": true,
+      "label": "Allow character edits",
+      "description": "Overlay UI toggle for Character tab level, gold, passive refund points, and stat refresh controls. This is not server-wide access control.",
+      "applies": "now"
+    },
+    "allowMinimapTeleport": {
+      "type": "bool",
+      "default": true,
+      "label": "Allow minimap teleport",
+      "description": "Overlay UI toggle for right-click teleporting on the walkable minimap. This is not server-wide access control.",
+      "applies": "now"
+    },
+    "allowPacketCounters": {
+      "type": "bool",
+      "default": true,
+      "label": "Collect packet opcode counters",
+      "description": "Counts outgoing server-to-client opcodes while at least one overlay client is connected.",
+      "applies": "now"
+    },
+    "syncIntervalMs": {
+      "type": "integer",
+      "default": 200,
+      "min": 50,
+      "max": 5000,
+      "step": 50,
+      "unit": "ms",
+      "label": "Sync tick interval",
+      "description": "How often the server sends authoritative position and character sync ticks to connected overlay clients.",
+      "applies": "now"
+    },
+    "allowedAccounts": {
+      "type": "text",
+      "default": "",
+      "label": "Allowed accounts (optional CSV)",
+      "description": "Comma-separated account names allowed to use privileged overlay controls and cross-player snapshots (overlay UI filter only; does not restrict server chat). Leave blank to allow every account on a solo local server.",
+      "applies": "now"
+    }
+  }
+}

@@ -2,35 +2,15 @@ using System.Runtime.InteropServices;
 using LocalExile.Client.Sdk;
 using LocalExile.Client.Sdk.Addresses;
 using LocalExile.Client.Sdk.Raw;
+using LocalExile.Client.Sdk.Engine;
+using LocalExile.Client.Sdk.Protocol;
+using LocalExile.Mods.Mercenaries326;
 
 namespace Mercenaries326.Client;
 
-/// <summary>
-/// NativeMods 1.2.0 client plugin for the <c>mercenaries326</c> dual mod (Path of Exile 3.29.3c &amp; 3.29.3d).
-/// <para>
-/// Installs two byte-verified, ALC-safe <see cref="HookPhase.Pre"/> hook chains via <see cref="IRawMemory"/>:
-/// <list type="number">
-/// <item><description>
-/// <c>GetPlayerAscendancyRow</c> (<c>RVA 0x242d3f0</c>, sole caller <c>EncounterMercenaryLoadout::UpdateRules</c>
-/// at <c>0x1405af736</c>): presents the Scion+Luminary class byte (<c>0xC0</c>) when <c>mercenaries326</c> is active
-/// so the native Encounter <c>Hire</c> button appears for every class and ascendancy.
-/// </description></item>
-/// <item><description>
-/// <c>CanMercenaryEquipItem</c> (<c>RVA 0x2480d70</c>): remaps <c>slotId == 1</c> (<c>BodyArmour1</c>) to <c>0</c>
-/// when <c>allowUniqueBodyArmour</c> is enabled, lifting only the hardcoded <c>BodyArmour1</c> unique block
-/// (<c>0x142481017</c>) while preserving Identified, <c>MercenaryDisabledUniques.dat</c>, 70% level requirement,
-/// armour attribute tags, and abyssal socket checks natively.
-/// </description></item>
-/// </list>
-/// Stays completely dormant when connected to servers without <c>mercenaries326</c>, and restores all hooks and
-/// unmanaged resources cleanly on disconnect or unload.
-/// </para>
-/// </summary>
+/// <summary>LECE client half. Both official hook chains remain dormant until a current-session reply.</summary>
 public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
 {
-    /// <summary>Wire message type name matched on channel <c>"mercenaries326"</c>.</summary>
-    public const string StateSyncMessageType = "Mercenaries326StateSync";
-
     /// <summary>Optional Address Library symbol name for <c>GetPlayerAscendancyRow</c>.</summary>
     public const string GetPlayerAscendancyRowSymbol = "components.get_player_ascendancy_row";
 
@@ -62,25 +42,26 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
     /// <summary><c>Inventories._row</c> for <c>BodyArmour1</c> (<c>r8d == 1</c> in <c>CanMercenaryEquipItem</c>).</summary>
     public const uint BodyArmourSlotId = 1u;
 
-    /// <summary>1-based <c>Stats.dat</c> id for <c>can_have_active_mercenary_follower</c> (<c>0x5982</c> / <c>22914</c>).</summary>
-    public const int StatCanHaveActiveMercenaryFollower = 0x5982;
-
     private IClientContext? _context;
-    private IDisposable? _syncSub;
+    private readonly List<IDisposable> _subscriptions = [];
+    private ExilePanel? _panel;
     private IDisposable? _ascendancyHook;
     private IDisposable? _canEquipHook;
     private nint _luminaryClassBytePtr;
-
-    private volatile bool _hasServerSync;
-    private volatile bool _serverEnabled;
-    private volatile bool _allowUniqueBodyArmour;
+    private volatile ExileStateSync? _state;
+    private volatile string? _session;
     private volatile bool _unloading;
+    private volatile bool _rosterDirty;
+    private volatile bool _goldChanged;
+    private bool _inArea;
+    private bool _exileRequested;
 
-    /// <summary>Whether the server mod has signalled that <c>mercenaries326</c> is currently active.</summary>
-    public bool IsServerEnabled => _serverEnabled;
+    // LECE resets the handshake on a live-to-live socket swap, even without a Disconnected event.
+    public bool IsServerEnabled => !_unloading && _state is { Enabled: true } state
+        && state.Session == _session && _context?.Net.IsHandshakeComplete == true;
 
-    /// <summary>Whether Unique Body Armour equipping is currently unlocked for permanent mercenaries.</summary>
-    public bool IsUniqueBodyArmourAllowed => _serverEnabled && _allowUniqueBodyArmour;
+    public bool IsUniqueBodyArmourAllowed => IsServerEnabled && !_rosterDirty
+        && _state is { AllowUniqueBodyArmour: true, PermanentRoster: true };
 
     /// <summary>Whether both native pre-hooks are currently armed.</summary>
     public bool HooksInstalled => _ascendancyHook is not null && _canEquipHook is not null;
@@ -91,10 +72,35 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
         ArgumentNullException.ThrowIfNull(context);
         _context = context;
         _unloading = false;
-        _hasServerSync = false;
-        _serverEnabled = false;
-        _allowUniqueBodyArmour = false;
+        try
+        {
+            _panel = new ExilePanel(context, Confirm);
+            _subscriptions.Add(context.Net.OnGameThread<ExileStateSync>(OnStateSync));
+            _subscriptions.Add(context.Net.OnGameThread<ExileStateRequest>(_ => Refresh()));
+            _subscriptions.Add(context.Game.PacketObserver.ObserveRulesetPackets(0xa2, _ => _rosterDirty = true));
+            _subscriptions.Add(context.Game.PacketObserver.ObserveServerPackets(0x026e, _ => _goldChanged = true));
+            context.Net.HandshakeCompleted += OnHandshake;
+            var lifecycle = context.Game.Lifecycle;
+            lifecycle.Connected += OnConnected;
+            lifecycle.Disconnected += OnExit;
+            lifecycle.AreaEntered += OnAreaEntered;
+            lifecycle.AreaLeft += OnExit;
+            lifecycle.Frame += OnFrame;
+            context.Game.Screens.HudChanged += OnHudChanged;
+            context.Game.Screens.ScreenChanged += OnScreenChanged;
+            _inArea = lifecycle.CurrentAreaId is not null || context.Game.Screens.IsInGame;
+            InstallHooks(context);
+            Refresh();
+        }
+        catch
+        {
+            CleanupResources();
+            throw;
+        }
+    }
 
+    private void InstallHooks(IClientContext context)
+    {
         if (!TryResolveTarget(
                 context.Addresses,
                 GetPlayerAscendancyRowSymbol,
@@ -116,51 +122,13 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
             return;
         }
 
-        IRawMemory raw;
-        try
-        {
-            raw = context.Raw;
-        }
-        catch (RawAccessDeniedException ex)
-        {
-            context.Logger.Error(
-                "mercenaries326 requires nativeClient.rawAccess=true in mod.json to arm its two mercenary hooks.",
-                ex);
-            throw;
-        }
-
+        IRawMemory raw = context.Raw;
         nint classByteBuf = Marshal.AllocHGlobal(1);
         Marshal.WriteByte(classByteBuf, ScionLuminaryClassByte);
         Volatile.Write(ref _luminaryClassBytePtr, classByteBuf);
 
-        try
-        {
-            _syncSub = context.Net.On<Mercenaries326StateSync>(OnStateSync, StateSyncMessageType);
-            context.Game.Lifecycle.Disconnected += OnDisconnected;
-
-            _ascendancyHook = raw.InstallHookChain(
-                ascendancyAddr,
-                ascendancyBytes,
-                HookPhase.Pre,
-                OnGetPlayerAscendancyRowPre);
-
-            _canEquipHook = raw.InstallHookChain(
-                canEquipAddr,
-                canEquipBytes,
-                HookPhase.Pre,
-                OnCanMercenaryEquipItemPre);
-
-            context.Logger.Info(
-                $"mercenaries326 client hooks armed on {context.Addresses.BuildVersion} " +
-                $"(GetPlayerAscendancyRow=0x{(ulong)ascendancyAddr:X}, CanMercenaryEquipItem=0x{(ulong)canEquipAddr:X}); " +
-                "dormant until server sync.");
-        }
-        catch (Exception ex)
-        {
-            context.Logger.Error("Failed to arm mercenaries326 native hooks; cleaning up.", ex);
-            CleanupResources();
-            throw;
-        }
+        _ascendancyHook = raw.InstallHookChain(ascendancyAddr, ascendancyBytes, HookPhase.Pre, OnGetPlayerAscendancyRowPre);
+        _canEquipHook = raw.InstallHookChain(canEquipAddr, canEquipBytes, HookPhase.Pre, OnCanMercenaryEquipItemPre);
     }
 
     /// <inheritdoc/>
@@ -169,72 +137,125 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
     /// <inheritdoc/>
     public void Dispose() => CleanupResources();
 
-    private void OnStateSync(Mercenaries326StateSync sync)
+    private void OnStateSync(ExileStateSync state)
     {
-        if (_unloading || sync is null)
+        if (_unloading || !_inArea || _context?.Net.IsHandshakeComplete != true || _session is null
+            || state.Session != _session || state.Generation <= (_state?.Generation ?? 0)
+            || state.Exiled is not { Length: <= ExileRules.Limit }) return;
+        bool hadOffer = _state?.Offer is not null;
+        _state = state;
+        bool encounterOpen = _context.Game.Screens.IsPanelOpen(GamePanel.MercenaryEncounter);
+        if (IsServerEnabled && encounterOpen && state.Offer is not null)
         {
+            _exileRequested = false;
+            _panel?.Update(state);
             return;
         }
-
-        bool nextEnabled = sync.Enabled;
-        bool nextUniqueBody = sync.Enabled && sync.AllowUniqueBodyArmour;
-        bool changed = !_hasServerSync || nextEnabled != _serverEnabled || nextUniqueBody != _allowUniqueBodyArmour;
-
-        _serverEnabled = nextEnabled;
-        _allowUniqueBodyArmour = nextUniqueBody;
-        _hasServerSync = true;
-
-        if (changed)
+        _panel?.Hide();
+        // When the server accepts an Exile duel (via UI or /merc326 exile), the encounter moves out
+        // of Stage.Talk (Offer becomes null). Dismiss the stock EncounterMercenaryLoadout window via
+        // Control::SetVisible(false) so the client immediately sends C->S 0x01d4 0 and unpauses the duel.
+        if (encounterOpen && (hadOffer || _exileRequested) && state.Offer is null)
         {
-            _context?.Logger.Info(
-                $"mercenaries326 state updated: enabled={nextEnabled}, allowUniqueBodyArmour={nextUniqueBody}.");
+            _exileRequested = false;
+            if (_context.Game.Screens.GetPanelControl(GamePanel.MercenaryEncounter) is { Visible: true } encounter)
+                encounter.Visible = false;
+        }
+        else if (state.Offer is null)
+        {
+            _exileRequested = false;
         }
     }
 
-    private void OnDisconnected(string? reason)
+    private void Refresh()
     {
-        bool wasActive = _serverEnabled || _allowUniqueBodyArmour;
-        _hasServerSync = false;
-        _serverEnabled = false;
-        _allowUniqueBodyArmour = false;
+        if (_unloading || !_inArea || _context is not { Net.IsHandshakeComplete: true } context) return;
+        _session ??= Guid.NewGuid().ToString("N");
+        context.Net.Send(new ExileStateRequest(_session));
+    }
 
-        if (wasActive)
+    private void Confirm(ExileStateSync snapshot, byte? replace)
+    {
+        if (!IsServerEnabled || snapshot != _state || snapshot.Offer is not { Refusal: null } offer
+            || _context is not { } context || !context.Game.Screens.IsPanelOpen(GamePanel.MercenaryEncounter)) return;
+        _exileRequested = true;
+        context.Net.Send(new ExileRequest(snapshot.Session, snapshot.Generation, offer.AttributeMask, offer.WagerCost, replace));
+    }
+
+    private void Invalidate()
+    {
+        _session = null;
+        _state = null;
+        _rosterDirty = false;
+        _goldChanged = false;
+        _exileRequested = false;
+        _panel?.Hide();
+    }
+
+    private void OnConnected() => Invalidate();
+
+    private void OnExit(string? reason)
+    {
+        _inArea = false;
+        Invalidate();
+    }
+
+    private void OnAreaEntered(AreaEventArgs area)
+    {
+        _inArea = true;
+        Invalidate();
+        Refresh();
+    }
+
+    private void OnHudChanged(HudChangedEventArgs hud)
+    {
+        _inArea = hud.NewHud != 0;
+        Invalidate();
+        Refresh();
+    }
+
+    private void OnHandshake(ServerHandshake handshake)
+    {
+        // Revoke immediately, even if the notification arrived on a transport thread.
+        _session = null;
+        _state = null;
+        _context?.Scheduler.RunOnGameThread(() =>
         {
-            _context?.Logger.Info(
-                $"mercenaries326 returned to dormant retail mode on disconnect ({reason ?? "none"}).");
+            if (_unloading) return;
+            Invalidate();
+            Refresh();
+        });
+    }
+
+    private void OnScreenChanged(ScreenChangedEventArgs change)
+    {
+        if (change.Panel != GamePanel.MercenaryEncounter) return;
+        _panel?.Hide();
+        if (change.IsOpen) Refresh(); // Met -> Talk happens on interaction, after the spawn snapshot.
+    }
+
+    private void OnFrame(float delta)
+    {
+        if (_session is not null && _context?.Net.IsHandshakeComplete != true) Invalidate();
+        bool refresh = false;
+        if (_goldChanged)
+        {
+            _goldChanged = false;
+            refresh = IsServerEnabled && _context!.Game.Screens.IsPanelOpen(GamePanel.MercenaryEncounter);
         }
+        if (_rosterDirty)
+        {
+            if (_state is { } state) _state = state with { PermanentRoster = false };
+            _rosterDirty = false;
+            refresh = true;
+        }
+        if (refresh) Refresh();
+        _panel?.Tick();
     }
 
     private void OnGetPlayerAscendancyRowPre(HookContext ctx)
     {
-        if (_unloading)
-        {
-            return;
-        }
-
-        bool allowHireAll = _serverEnabled;
-        if (!allowHireAll && !_hasServerSync && _context is { } context)
-        {
-            // Fallback for Hire button only: if the server granted can_have_active_mercenary_follower (0x5982)
-            // before the HostRuleset sync arrived, unlock the Hire button. (In retail 3.29 only Luminary has
-            // 0x5982, and Luminary already passes the stock check — so this stays 100% transparent on retail.)
-            try
-            {
-                allowHireAll = context.Game.Stats.TryReadLocalPlayerStat(
-                    StatCanHaveActiveMercenaryFollower,
-                    out int canHaveFollower) && canHaveFollower > 0;
-            }
-            catch
-            {
-                allowHireAll = false;
-            }
-        }
-
-        if (!allowHireAll)
-        {
-            return;
-        }
-
+        if (!IsServerEnabled) return;
         nint classBytePtr = Volatile.Read(ref _luminaryClassBytePtr);
         if (classBytePtr != nint.Zero)
         {
@@ -244,44 +265,54 @@ public sealed class Mercenaries326ClientMod : IClientMod, IDisposable
 
     private void OnCanMercenaryEquipItemPre(HookContext ctx)
     {
-        if (_unloading || !_serverEnabled || !_allowUniqueBodyArmour)
-        {
-            return;
-        }
+        if (!IsUniqueBodyArmourAllowed || (uint)ctx.Args[2] != BodyArmourSlotId || _context is not { } context
+            || context.Game.Screens.IsPanelOpen(GamePanel.MercenaryEncounter)) return;
 
-        // Remap slotId 1 (BodyArmour1) -> 0 so the hardcoded BodyArmour1 unique block (0x142481017)
-        // falls through to Step 3 while preserving Mods/Identified, MercenaryDisabledUniques.dat,
-        // 70% level requirement, armour attribute tag matching, and abyssal socket checks natively.
-        if (unchecked((uint)ctx.Args[2]) == BodyArmourSlotId)
-        {
-            ctx.Args[2] = 0UL;
-        }
+        // Compare LECE's item identity with the call arguments. Never read a possibly unrelated native pointer.
+        var hover = context.Game.Hover;
+        nint entity;
+        string path;
+        if (hover.CursorItem is { Mode: CursorMode.HoldingItem, Rarity: ItemRarity.Unique, IsIdentified: true } held)
+            (entity, path) = (held.EntityHandle, held.MetadataPath);
+        else if (hover.CursorItem is null && hover.HoveredItem is { Rarity: ItemRarity.Unique, IsIdentified: true } item)
+            (entity, path) = (item.EntityHandle, item.MetadataPath);
+        else return;
+
+        if (entity != 0 && (ctx.Args[0] == (ulong)entity || ctx.Args[1] == (ulong)entity)
+            && path.StartsWith("Metadata/Items/Armours/BodyArmours/", StringComparison.OrdinalIgnoreCase))
+            ctx.Args[2] = 0;
     }
 
     private void CleanupResources()
     {
         _unloading = true;
-        _hasServerSync = false;
-        _serverEnabled = false;
-        _allowUniqueBodyArmour = false;
-
+        _session = null;
+        _state = null;
         IClientContext? context = Interlocked.Exchange(ref _context, null);
-        if (context is not null)
-        {
-            try { context.Game.Lifecycle.Disconnected -= OnDisconnected; }
-            catch { }
-        }
+        if (context is null) return;
+        context.Net.HandshakeCompleted -= OnHandshake;
+        var lifecycle = context.Game.Lifecycle;
+        lifecycle.Connected -= OnConnected;
+        lifecycle.Disconnected -= OnExit;
+        lifecycle.AreaEntered -= OnAreaEntered;
+        lifecycle.AreaLeft -= OnExit;
+        lifecycle.Frame -= OnFrame;
+        context.Game.Screens.HudChanged -= OnHudChanged;
+        context.Game.Screens.ScreenChanged -= OnScreenChanged;
 
         // Remove native hooks FIRST so no callback can ever read _luminaryClassBytePtr after it is freed.
         Interlocked.Exchange(ref _canEquipHook, null)?.Dispose();
         Interlocked.Exchange(ref _ascendancyHook, null)?.Dispose();
-        Interlocked.Exchange(ref _syncSub, null)?.Dispose();
 
         nint classByteBuf = Interlocked.Exchange(ref _luminaryClassBytePtr, nint.Zero);
         if (classByteBuf != nint.Zero)
         {
             Marshal.FreeHGlobal(classByteBuf);
         }
+        _panel?.Dispose();
+        _panel = null;
+        foreach (var subscription in _subscriptions) subscription.Dispose();
+        _subscriptions.Clear();
     }
 
     private static bool TryResolveTarget(

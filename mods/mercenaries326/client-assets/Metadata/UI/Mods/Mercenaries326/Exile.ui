@@ -1,0 +1,116 @@
+// Mercenaries 3.26 - Exile
+<DEFINITIONS>
+begin Frame
+    id = exile_action;
+    aspect_mode = scaley;
+    size = 186, 58;
+    auto_size = false, false;
+    visible = false;
+    mouse_enabled = false;
+    propagate_properties = false;
+    begin Button
+        id = exile;
+        location = 0, 0;
+        size = 186, 58;
+        mouse_enabled = true;
+        draw_mode = DrawModeStretched;
+        normal_image = "Art/2DArt/UIImages/Common/ButtonRedNormalMiddle";
+        hover_image = "Art/2DArt/UIImages/Common/ButtonRedHoverMiddle";
+        pressed_image = "Art/2DArt/UIImages/Common/ButtonRedPressedMiddle";
+        begin Frame
+            id = faceNormal;
+            location = 0, 0;
+            size = 186, 58;
+            mouse_enabled = false;
+            visible = true;
+            begin Frame
+                id = NormalLeft;
+                location = 0, 0;
+                size = 31, 58;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/Common/ButtonRedNormalLeft", stretch;
+            end
+            begin Frame
+                id = NormalRight;
+                location = 155, 0;
+                size = 31, 58;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/Common/ButtonRedNormalRight", stretch;
+            end
+            begin Frame
+                id = NormalBadge;
+                location = 20, 7;
+                size = 46, 44;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/InGame/Mercenaries326ExileNormal", stretch;
+            end
+        end
+        begin Frame
+            id = faceHover;
+            location = 0, 0;
+            size = 186, 58;
+            mouse_enabled = false;
+            visible = false;
+            begin Frame
+                id = HoverLeft;
+                location = 0, 0;
+                size = 31, 58;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/Common/ButtonRedHoverLeft", stretch;
+            end
+            begin Frame
+                id = HoverRight;
+                location = 155, 0;
+                size = 31, 58;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/Common/ButtonRedHoverRight", stretch;
+            end
+            begin Frame
+                id = HoverBadge;
+                location = 20, 7;
+                size = 46, 44;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/InGame/Mercenaries326ExileHover", stretch;
+            end
+        end
+        begin Frame
+            id = faceDown;
+            location = 0, 0;
+            size = 186, 58;
+            mouse_enabled = false;
+            visible = false;
+            begin Frame
+                id = DownLeft;
+                location = 0, 0;
+                size = 31, 58;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/Common/ButtonRedPressedLeft", stretch;
+            end
+            begin Frame
+                id = DownRight;
+                location = 155, 0;
+                size = 31, 58;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/Common/ButtonRedPressedRight", stretch;
+            end
+            begin Frame
+                id = DownBadge;
+                location = 20, 7;
+                size = 46, 44;
+                mouse_enabled = false;
+                background = "Art/2DArt/UIImages/InGame/Mercenaries326ExileDown", stretch;
+            end
+        end
+        begin Label
+            id = caption;
+            location = 66, 1;
+            size = 103, 54;
+            mouse_enabled = false;
+            auto_size = false;
+            text_align = MiddleCentre;
+            font = Fonts.NormalSC;
+            foreground_colour = rgb( 245, 218, 174 );
+            text = "EXILE";
+        end
+    end
+end

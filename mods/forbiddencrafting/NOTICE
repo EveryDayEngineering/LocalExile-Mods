@@ -1,0 +1,19 @@
+Forbidden Crafting
+Copyright 2026 Gerden
+
+This product includes software derived from the following LocalExile mods,
+from https://github.com/LocalExile/LocalExile-Mods (commit
+cd5366cec86cfe9493ff1b17b8d63557a1f07a2b), licensed under the Apache License,
+Version 2.0:
+
+- Orb of Siphoning (siphon-orb), by mrnamwen (Liam Newman).
+- Exciting Items (excitingitems), by marshmellion, with fixes by
+  evrydayjunglist and Wrathen.
+
+Forbidden Crafting's changes to that code are its own and are not the original
+authors' responsibility. See THIRD_PARTY_NOTICES.md and docs/PROVENANCE.md.
+
+Every icon in Forbidden Crafting (since 0.5.15) was generated with OpenAI's
+ChatGPT from a prompt on Gerden's account; Gerden claims no rights to them:
+anyone may use them (see docs/PROVENANCE.md). The mod contains no icon of the
+original mods or of the game.

@@ -1,7 +1,7 @@
 namespace LocalExile.Mods.SiphonOrb;
 
 /// <summary>
-/// Shared constants, appended 3.29 currency coordinates, virtual asset paths, and HostRuleset 0xA0
+/// Shared constants, symbolic <c>.datpatch.json</c> keys, virtual asset paths, and HostRuleset 0xA0
 /// wire DTOs compiled directly into both the server and client halves of <c>siphon-orb</c>.
 /// </summary>
 public static class SiphonProtocol
@@ -36,13 +36,13 @@ public static class SiphonProtocol
     public const string ChargedOrbDirections = "Right click this item then left click a magic or rare item to replace one of its modifiers with the stored modifier.";
     public const string ChargedOrbDescription = "Contains a siphoned modifier. Replaces a chosen modifier on a magic or rare item";
 
-    // Appended 3.29 currency table rows (never replacing any stock row).
-    public const int EmptyOrbBaseItemTypesRow = 5461;
-    public const int ChargedOrbBaseItemTypesRow = 5462;
-    public const int EmptyOrbVisualRow = 15516;
-    public const int ChargedOrbVisualRow = 15517;
-    public const int EmptyOrbCurrencyRow = 1962;
-    public const int ChargedOrbCurrencyRow = 1963;
+    // Symbolic .datpatch.json keys resolved dynamically from IContentRegistry.RowMap at runtime.
+    public const string EmptyOrbPatchKey = "siphon_orb_empty";
+    public const string ChargedOrbPatchKey = "siphon_orb_charged";
+    public const string EmptyOrbVisualPatchKey = "siphon_orb_empty_visual";
+    public const string ChargedOrbVisualPatchKey = "siphon_orb_charged_visual";
+    public const string EmptyOrbCurrencyPatchKey = "siphon_orb_empty_currency";
+    public const string ChargedOrbCurrencyPatchKey = "siphon_orb_charged_currency";
 
     // Deterministic MurmurHash2 (seed 0) hashes of the metadata paths (0 collisions against stock BaseItemTypes).
     public const uint EmptyOrbTypeHash = 0xF50607F2u;   // 4110813170
@@ -60,8 +60,13 @@ public static class SiphonProtocol
     public const int CurrencyModDomain = 43;
     public const string MagicOrRareTargetAction = "remove_random_mod";
 
-    /// <summary>Maximum number of explicit affix rows displayed in <c>SiphonPicker.ui</c>.</summary>
+    /// <summary>Number of explicit affix rows visible per page in <c>SiphonPicker.ui</c>.</summary>
     public const int MaxPickerAffixRows = 6;
+    public const int MaxAffixes = 255;
+
+    public static bool ValidToken(string? token) =>
+        token is { Length: 39 } && token.StartsWith("siphon-", StringComparison.Ordinal)
+        && Guid.TryParseExact(token.AsSpan(7), "N", out _);
 }
 
 /// <summary>Operational mode of the Recombinator-style <c>SiphonPicker.ui</c> modal.</summary>

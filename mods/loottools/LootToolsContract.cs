@@ -18,17 +18,9 @@ public static class LootToolsProtocol
     public const string FilterReloadKeybindId = "loottools.filter_reload";
     public const string TogglePanelKeybindId = "loottools.toggle_panel";
 
-    public const string SlotMagnetId = "loottools.magnet";
-    public const string SlotAoePickupId = "loottools.aoe_pickup";
-    public const string SlotMergeId = "loottools.merge";
-    public const string SlotFilterReloadId = "loottools.filter_reload";
-    public const string SlotPanelId = "loottools.panel";
-
-    public const string LootMagnetRequestType = nameof(LootMagnetRequest);
-    public const string AoePickupRequestType = nameof(AoePickupRequest);
-    public const string LootMergeRequestType = nameof(LootMergeRequest);
-    public const string SetAutoMergeRequestType = nameof(LootToolsSetAutoMergeRequest);
-    public const string ToastNotificationType = nameof(LootToolsToastNotification);
+    // Bound the filter hint independently of the number of items the server may actually act on.
+    public const int MaxCandidateIds = 4096;
+    public const int MagnetDeadZone = 4;
 
     public const int MinRadiusCells = 5;
     public const int MaxRadiusCells = 80;
@@ -63,31 +55,37 @@ public sealed record AoePickupRequest(
     int RadiusCells = LootToolsProtocol.DefaultPickupRadiusCells);
 
 /// <summary>
-/// Client-to-server request to merge compatible partial ground stacks.
-/// When <see cref="EntityIds"/> is <c>null</c> or empty, the server merges all eligible nearby stackables within <see cref="RadiusCells"/>.
+/// A manual scan of all nearby stacks requires an explicit opt-in and server permission.
+/// A filter response echoes a one-use server request. An empty list alone never expands the scope.
 /// </summary>
-public sealed record LootMergeRequest(
-    uint[]? EntityIds = null,
-    int RadiusCells = LootToolsProtocol.DefaultMergeRadiusCells,
-    bool IsAutoMerge = false);
+public sealed record LootMergeRequest(uint[] EntityIds, int RadiusCells, bool AllNearby = false, long PassId = 0);
 
-/// <summary>
-/// Client-to-server toggle synchronizing server-side auto-merge area tick preference.
-/// </summary>
-public sealed record LootToolsSetAutoMergeRequest(
-    bool Enabled,
-    int RadiusCells = LootToolsProtocol.DefaultMergeRadiusCells);
+public sealed record LootToolsFilterPass(long PassId, int RadiusCells, bool Automatic);
 
-/// <summary>
-/// Server-to-client execution summary displayed via <c>IToastService</c> and <c>LootToolsPanel.ui</c>.
-/// </summary>
+public sealed record LootToolsPreferences(
+    int MagnetRadius,
+    int PickupRadius,
+    int MergeRadius,
+    bool AutoMergeEnabled,
+    bool ScopeMergeToFilter);
+
+public sealed record LootToolsStateRequest();
+
+public sealed record LootToolsState(
+    string CharacterName,
+    string AreaId,
+    string AreaName,
+    bool CombatArea,
+    int MaxMagnetRadius,
+    int MaxPickupRadius,
+    int MaxMergeRadius,
+    int MaxBatchSize,
+    double AutoMergeIntervalSeconds,
+    bool RequireFilter,
+    LootToolsPreferences Preferences);
+
 public sealed record LootToolsToastNotification(
-    string Feature,
     string Title,
     string Message,
     string Severity = "Info",
-    int AffectedCount = 0,
-    int GoldPicked = 0,
-    int InventoryFullSkipped = 0,
-    int MergedPilesRemoved = 0,
-    int MergedPilesCreated = 0);
+    int GoldPicked = 0);

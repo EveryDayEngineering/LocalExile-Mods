@@ -1,6 +1,7 @@
 using LocalExile.Client.Sdk;
 using LocalExile.Client.Sdk.Addresses;
 using LocalExile.Client.Sdk.Raw;
+using LocalExile.Client.Sdk.Engine;
 
 namespace Crucible.Client;
 
@@ -84,6 +85,13 @@ public sealed class CrucibleClientMod : IClientMod, IDisposable
     public sealed record CruciblePopupSelectItem(uint InventoryId, uint ItemId);
     public sealed record CruciblePopupSelectNode(int Column, int Row);
 
+    public sealed record CruciblePopupChannel(ushort Sequence);
+    public sealed record CruciblePopupButton(ushort Sequence, bool Held);
+
+    private IDisposable? _channelSub;
+    private IDisposable? _mouseSub;
+    private bool _leftDown;
+    private ushort? _channelSequence;
     private IClientContext? _context;
     private IRawMemory? _raw;
 
@@ -157,6 +165,8 @@ public sealed class CrucibleClientMod : IClientMod, IDisposable
 
         try
         {
+            _mouseSub = context.Game.Input.OnMouse(OnMouse, allowWhenTextInputFocused: true);
+            _channelSub = context.Net.On<CruciblePopupChannel>(OnChannel, nameof(CruciblePopupChannel));
             _stateSub = context.Net.On<CruciblePopupState>(OnPopupState, StateMessageType);
             _itemSyncSub = context.Net.On<CruciblePopupItemSync>(OnItemSync, ItemSyncMessageType);
             _xpPreviewSub = context.Net.On<CruciblePopupXpPreview>(OnXpPreview, XpPreviewMessageType);
@@ -192,6 +202,26 @@ public sealed class CrucibleClientMod : IClientMod, IDisposable
 
     /// <inheritdoc/>
     public void Dispose() => CleanupResources();
+
+    // Predictive skill repeats can pause for over a second with the button still down.
+    // Reply once at channel start (including a tap already released), then only on mouse-up.
+    private void OnChannel(CruciblePopupChannel channel) => EnqueueOrDispatch(() =>
+    {
+        if (!_serverEnabled || _context is not { } context) return;
+        _channelSequence = _leftDown ? channel.Sequence : null;
+        context.Net.Send(new CruciblePopupButton(channel.Sequence, _leftDown), nameof(CruciblePopupButton));
+    });
+
+    private void OnMouse(MouseEventArgs e)
+    {
+        if (e.Button != MouseButton.Left || _unloading) return;
+        if (e.Kind == InputEventKind.Down) _leftDown = true;
+        if (e.Kind != InputEventKind.Up) return;
+        _leftDown = false;
+        if (_channelSequence is not ushort sequence) return;
+        _channelSequence = null;
+        _context?.Net.Send(new CruciblePopupButton(sequence, false), nameof(CruciblePopupButton));
+    }
 
     private void OnPopupState(CruciblePopupState state)
     {
@@ -504,6 +534,8 @@ public sealed class CrucibleClientMod : IClientMod, IDisposable
 
     private void ClearPending()
     {
+        _channelSequence = null;
+        _leftDown = false;
         lock (_pendingGate)
         {
             _pendingItemPacked = null;
@@ -534,6 +566,8 @@ public sealed class CrucibleClientMod : IClientMod, IDisposable
         Interlocked.Exchange(ref _rulesDtorHook, null)?.Dispose();
         Interlocked.Exchange(ref _rulesHandleHook, null)?.Dispose();
 
+        Interlocked.Exchange(ref _mouseSub, null)?.Dispose();
+        Interlocked.Exchange(ref _channelSub, null)?.Dispose();
         Interlocked.Exchange(ref _completedSub, null)?.Dispose();
         Interlocked.Exchange(ref _xpPreviewSub, null)?.Dispose();
         Interlocked.Exchange(ref _itemSyncSub, null)?.Dispose();

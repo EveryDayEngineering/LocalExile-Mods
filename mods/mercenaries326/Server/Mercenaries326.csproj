@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="$(LocalExileDir)Modules\Core\Content\Mercenary\Mercenary.csproj" Private="false" />
+  </ItemGroup>
+</Project>

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- LECE client plugin for crucible: crucible.Client.dll beside mod.json.
        It builds only with the SDK: from the checkout in -p:NativeModsRoot=<path> (or one beside this repository), or from
-       the LocalExile.Client.Sdk package in the folder -p:ClientSdkFeed=<path> (tools/build-release.ps1). Without either it
+       the LocalExile.Client.Sdk package in the folder -p:ClientSdkFeed=<path> (.github/scripts/build-release.ps1). Without either it
        compiles nothing, so a build of every project under a LocalExile's Mods/Source/ still succeeds.
        Output: -p:ModClientOutput=<path>, or <LocalExileRoot>/Client/Mods/crucible/ with -p:LocalExileRoot=<path>, or bin/. -->
   <PropertyGroup>

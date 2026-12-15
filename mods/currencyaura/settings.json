@@ -16,6 +16,25 @@
       "unit": "cells",
       "description": "How close an item must be to be picked up. Gold's own auto-loot reaches 15 cells."
     },
+    "delay": {
+      "type": "bool",
+      "default": true,
+      "label": "Let me see drops first",
+      "description": "Wait before picking an item up, so you see it drop (label, beam, sound) first. Off picks up at once."
+    },
+    "delaySeconds": {
+      "type": "number",
+      "default": 2,
+      "min": 0.5,
+      "max": 15,
+      "step": 0.5,
+      "unit": "s",
+      "label": "Pickup delay",
+      "description": "How long after an item drops (or first comes within about a screen of you) it is picked up, in 0.5 s steps.",
+      "when": {
+        "delay": true
+      }
+    },
     "cards": {
       "type": "bool",
       "default": true,
@@ -28,12 +47,20 @@
       "label": "Scarabs",
       "description": "Also pick up scarabs."
     },
+    "fragments": {
+      "type": "bool",
+      "default": true,
+      "label": "Fragments and keys",
+      "description": "Also pick up the other fragments: Sacrifice and Mortal fragments, Shaper, Elder and Uber Elder fragments, Yriel's Key, crests, emblems, Breachstones, Maven and other invitations, Reliquary Keys, Allflame Embers and Echoes."
+    },
     "skip": {
       "type": "list",
       "default": [],
       "label": "Never pick up",
       "description": "Exact item names (or metadata ids) left on the ground, e.g. Scroll Fragment.",
-      "item": { "type": "text" }
+      "item": {
+        "type": "text"
+      }
     }
   }
 }

@@ -40,43 +40,51 @@ works with. The maintainers publish the releases of the mods in this repository.
 
 ## Mods
 
+<!-- mods-table:start -->
 | Mod | What it does |
 |---|---|
-| [liveeconomy](mods/liveeconomy/) | Faustus's Currency Exchange as a live market, at the official Path of Exile leagues' prices |
-| [fastcampaign](mods/fastcampaign/) | a faster campaign: 5× kill experience, +50% movement speed, `/fast` lists the commands that skip ahead |
-| [gm-commands](mods/gm-commands/) | the development and testing chat commands: teleport, items, monsters, experience, test hits, protocol probes |
-| [gm-web](mods/gm-web/) | gm-commands as a browser page at http://127.0.0.1:6111/ (loopback only): pick a command, it runs in game; snapshots the saves before a command, and searches gems and jewels too |
-| [globalchat](mods/globalchat/) | talk to other LocalExile players through the LocalExile global chat server |
-| [waypoint-tools](mods/waypoint-tools/) | lets Waypoint's tools reach the game without the client control bridge: the item crafter gives its items through it |
-| [equipmentfusion](mods/equipmentfusion/) | automatic attributes and defences from non-weapon native skin transfers; donor gems and skills excluded |
-| [backpack](mods/backpack/) | an optional native 20-slot extra backpack for every class, with safe recovery after disable |
-| [petloot](mods/petloot/) | optional pet pickup with per-character filters, minimum stacks, pause/resume and configurable 2x pet speed |
-| [zoom](mods/zoom/) | a wider view in normal play: the camera stands further back, the mouse wheel reaches it, `/zoom` sets how far |
-| [itemquantity](mods/itemquantity/) | 10× as many item drops |
-| [currencyloot](mods/currencyloot/) | Configurable bonus currency per eligible kill |
-| [lootweights](mods/lootweights/) | Drop quantity, rarity, gold, maps, item kinds, map cards and scarabs, and single currencies, cards and scarabs |
-| [mapdrop](mods/mapdrop/) | Configurable bonus map rolls for eligible kills |
-| [pob](mods/pob/) | preview and import character builds through an external converter; requires LocalExile #639 |
-| [itemrarity](mods/itemrarity/) | 10× the chance of magic, rare and unique equipment |
-| [harvestheartofthegrove](mods/harvestheartofthegrove/) | the 3.13 Heart of the Grove: now and then a map's Sacred Grove holds Oshabi's encounter instead of crops; a league's mod |
-| [idols](mods/idols/) | Legacy of Phrecia's Idols: items with map modifiers for every map you open, the 41 unique ones too; a league's mod |
-| [nessadevelopmenttabs](mods/nessadevelopmenttabs/) | Nessa sells Awakened and Exceptional Gems and Maps of every kind; a league's mod |
-| [phreciaascendancies](mods/phreciaascendancies/) | Legacy of Phrecia's alternate ascendancy classes and the Phrecia league; a league's mod |
-| [playerbots](mods/playerbots/) | server-driven characters that play the campaign, visit the towns and join a party; a league's mod |
-| [survivors](mods/survivors/) | the Survivors league: survive the horde, skills cast themselves, an upgrade each run level; a league's mod |
-| [excitingitems](mods/excitingitems/) | rare drop surprises: unique modifiers as extra implicits, empowered modifiers and a fractured extra modifier, all configurable |
-| [skip-campaign](mods/skip-campaign/) | opt-in Skip Campaign toggle on character creation (with LECE, formerly NativeMods) and `/skipcampaign apply` fallback to spawn directly in Karui Shores at Lv.68 with campaign quest flags, passive books, Kitava penalties, waypoints, refund points, ascendancy trials, and starting gold |
-| [siphon-orb](mods/siphon-orb/) | custom Orb of Siphoning and Charged Orb of Siphoning currencies with a native LECE Recombinator-style modifier picker UI (and `/siphon` chat fallback) to steal an explicit modifier from one Magic or Rare item and imbue it onto another |
-| [mercenaries326](mods/mercenaries326/) | 3.26 Mercenaries of Trarthus for every class: permanent mercenaries, all unique slots including body armour, optional all-zone spawning from Mud Flats, and Luminary bonuses that are on by default and can each be turned off; needs LocalExile 0.7.0-beta or later |
-| [deposit](mods/deposit/) | `/deposit` at your stash sends currency, fragments, cards, essences, gems and flasks to their special tabs in one go, with a keep list |
-| [currencyaura](mods/currencyaura/) | auto-loots currency near you like gold, with optional divination cards and scarabs, an adjustable radius and a never-pick-up list |
-| [thirdringslot](mods/thirdringslot/) | the third ring slot for every character, the stat The Unseen Hand grants, without the ascendancy |
-| [statecontrol](mods/statecontrol/) | testing and practice tools: save and load characters and the stash, fill, add and remove stash tabs, make level 100 characters; requires LocalExile #1170 and #1172 |
-| [prestige](mods/prestige/) | retire your exile with Navali in Prestige Rebirth, keep waypoints and Atlas progress, and earn a permanent bonus or league gold |
-| [crucible](mods/crucible/) | Crucible (3.21) league: in-zone Crucible Forges, branching weapon/shield passive trees, Magmatic Ore, sell-bonus vendor rewards, Geodes/Remnants, and Forge of the Titans tree combining; a league's mod |
-| [loottools](mods/loottools/) | filter-aware Loot Magnet (`Alt+M`), AoE Pickup (`Alt+G`), atomic Ground Loot Merger (`Alt+R` + optional auto-merge), and quick Item Filter reload (`Alt+F`) with optional LECE HUD/keybinds and `/loottools` chat fallback |
-| [stashqol](mods/stashqol/) | Stash & inventory QoL: Deposit All, Vendor All, 12×5 Inventory Sort, Map 3→1 Upgrade, Blight Oil Cascade, Regex Item Roller, `Ctrl+Shift+RMB` Bulk Stack Use, PoB Passive Auto-Apply, and custom stash affinities (with optional LECE native UI and `/stashqol` fallback) |
-| [sockets](mods/sockets/) | controls socket counts, link groups, and socket colours on dropped equipment with configurable ranges, modes, and rarity filters |
+| [afflictionrelics](mods/afflictionrelics/) | Brings back Affliction's That Which Was Taken and Wildwood charms as natural drops (charm sockets come with the Wildwood Primalist). |
+| [autoidentify](mods/autoidentify/) | Magic, rare and unique items drop already identified; pick which rarities in the settings. |
+| [backpack](mods/backpack/) | An optional native 20-slot extra backpack for every character class. |
+| [crucible](mods/crucible/) | Restore the Crucible league with weapon and shield passive trees, league drops, Geodes, Remnants, the Forge of the Titans combining bench and furnaces, and an optional LECE plugin for the native Forge interface (a league's mod) |
+| [currencyaura](mods/currencyaura/) | Auto-loots currency, and optionally divination cards, scarabs and fragments, near you like gold, with an optional delay so you still see the drops land. |
+| [currencyloot](mods/currencyloot/) | Adds configurable bonus rolls for specific currencies on monster kills. |
+| [deathrecap](mods/deathrecap/) | A Path of Exile 2 style Death Summary for PoE1: after you die, see how much damage you took and how fast, each damage type taken and mitigated with paired DoTs, numbered scrollable attackers, active ailments and debuffs, and the killing blow. Alt+D toggles the panel (LECE); /recap prints it in chat. Lightweight and tested on a live client for performance checks. |
+| [deposit](mods/deposit/) | /deposit at your stash empties currency, fragments, divination cards, essences, gems and flasks from your inventory into their special tabs in one go. Choose which tabs it fills and which items it keeps; gear always stays. |
+| [endlessstrand](mods/endlessstrand/) | A league with no campaign: one map from level 1 to 100, picks that stack until you die, Pacts, a Forge, Endless runs and Prestige (a league's mod) |
+| [equipmentfusion](mods/equipmentfusion/) | Adds non-weapon skin-transfer donor attributes and independently calculated defences automatically. |
+| [fastcampaign](mods/fastcampaign/) | A faster campaign: 5x kill experience, +50% movement speed, and /fast lists the commands that skip ahead. |
+| [forbiddencrafting](mods/forbiddencrafting/) | Crafting currencies that move, empower and add modifiers, among them unique items' modifiers, Necropolis, runesmithing and Scourge modifiers, and a Forbidden Orb of Siphoning beside Siphon Orb. |
+| [globalchat](mods/globalchat/) | Talk to other LocalExile players: global, trade and whisper chat go through the LocalExile global chat server. |
+| [gm-commands](mods/gm-commands/) | The development and testing chat commands: teleport, items, monsters, experience, quest flags, test hits and protocol probes. |
+| [harvestheartofthegrove](mods/harvestheartofthegrove/) | The 3.13 Heart of the Grove: on rare occasions a map's Sacred Grove holds Oshabi's encounter instead of crops (a league's mod) |
+| [idols](mods/idols/) | Legacy of Phrecia's Idols: items with map modifiers that affect every map you open while they lie in the Idol inventory, with an optional LECE 32-cell Idol Board (a league's mod) |
+| [itemquantity](mods/itemquantity/) | 10 times as many item drops from every kill. |
+| [itemrarity](mods/itemrarity/) | 10 times the chance of magic, rare and unique equipment. |
+| [liveeconomy](mods/liveeconomy/) | Faustus's Currency Exchange as a live market: the official Path of Exile leagues' prices, a spread, depth, and orders that fill with time. |
+| [loottools](mods/loottools/) | Pull, pick up and merge nearby loot with /loottools or use the optional LECE toolbar for filter-aware actions and quick filter reloads. |
+| [lootweights](mods/lootweights/) | Tune drop quantity, rarity, gold, maps, item kinds, map cards and scarabs, and single currencies, cards and scarabs. |
+| [mapdrop](mods/mapdrop/) | Adds configurable bonus map drops in Atlas maps and optionally in the late campaign. |
+| [mercenaries326](mods/mercenaries326/) | Hire permanent mercenaries on any class, duel to exile attribute types for ten encounters, and customize unique armour, encounter levels and Luminary bonuses. |
+| [necropolis](mods/necropolis/) | Core Necropolis corpse-crafting in a 2D 64-plot Morgue & Coffin Locker UI with magnetic auto-collect and Undertaker Arimor. |
+| [nessadevelopmenttabs](mods/nessadevelopmenttabs/) | Nessa sells Awakened Gems, Exceptional Gems, Maps, Originator Maps and Unique Maps in the leagues that list this mod (a league's mod) |
+| [overlay](mods/overlay/) | Dear ImGui and ImPlot in-game overlay and shared Mod-Tab Hub powered by LECE 1.5.0+ (DX12 and Vulkan). Includes live Status, Player, Entities, Mod Tabs, Console, Help command forms, World/Travel, Character tools, interactive server walkable Minimap with right-click teleport, Sync drift and Timing charts, Packet counters, Capture Checklist with click-through HUD strip, Log, and Settings. Insert toggles; /overlay prints a chat summary without LECE. |
+| [passiveloadouts](mods/passiveloadouts/) | Keep several named passive skill trees per character and switch between them from tabs on the passive tree (LECE) or with /tree, as the Atlas keeps its trees. |
+| [petloot](mods/petloot/) | Worn pets collect selected currency with per-character filters and an immediate pause switch. |
+| [phreciaascendancies](mods/phreciaascendancies/) | Legacy of Phrecia's alternate ascendancy classes and the Phrecia league, which also needs the idols mod (a league's mod) |
+| [playerbots](mods/playerbots/) | Server-driven characters that play the campaign, visit the towns and can join a party, so a server feels lived in (a league's mod) |
+| [prestige](mods/prestige/) | Retire your exile with Navali, earn a permanent bonus or gold, and begin another life with your waypoints and Book of Lives (a league's mod) |
+| [siphon-orb](mods/siphon-orb/) | Adds Orb of Siphoning and Charged Orb of Siphoning custom currencies with a native Recombinator-style modifier picker UI to steal an explicit modifier from one Magic or Rare item and imbue it onto another. |
+| [skip-campaign](mods/skip-campaign/) | Adds an opt-in Skip Campaign toggle to character creation (with LECE) and /skipcampaign fallback so eligible characters start directly in Karui Shores with campaign quest flags, Pantheon gods, Lilly Roth unlocks, passive and refund books, Kitava penalties, waypoints, refund points, and ascendancy trials applied. |
+| [spectremanager](mods/spectremanager/) | Remembers every spectre you raise, corpse-item spectres included, and lets you summon corpses with /spectres or manage your spectres from a window (Alt+L, needs LECE). |
+| [stashqol](mods/stashqol/) | Adds an optional stash action rail, affinity deposits, inventory sorting, bulk sales and upgrades, regex crafting, stack use and Path of Building passive plans. |
+| [survivors](mods/survivors/) | The Survivors league: survive the horde; skills cast themselves, and each run level offers an upgrade (a league's mod) |
+| [thirdringslot](mods/thirdringslot/) | Gives every character the third ring slot, the stat The Unseen Hand ascendancy passive grants. |
+| [toptieronly](mods/toptieronly/) | Forces currency-crafted and/or ground-dropped modifiers to roll the highest tier allowed by the item's Item Level, grants independent perfect numeric rolls for Currency, Ground Loot, Crafting Bench, Uniques, Implicits, and Sacred Orb / Ground Base Item Defence Percentile, and excludes Maps. |
+| [vaalgemmax](mods/vaalgemmax/) | Applies customizable guaranteed outcomes (Max Level +1, 23% Quality, Vaal variant) when corrupting a Skill Gem with a Vaal Orb. |
+| [waypoint-tools](mods/waypoint-tools/) | Lets Waypoint's tools reach the game without the client control bridge: the item crafter gives its items through it. |
+| [zoom](mods/zoom/) | A wider view in normal play: the camera stands further back, and /zoom sets how far. |
+<!-- mods-table:end -->
 
 ## Contributing
 People and AI agents are both welcome. Start with [AGENTS.md](AGENTS.md): how a mod is laid out, the rules, and how to

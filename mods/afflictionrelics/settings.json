@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "settings": {
+    "enableTWWT": {
+      "type": "bool", "default": true,
+      "label": "That Which Was Taken",
+      "description": "The jewel drops from monsters like any jewel unique: four random Wildwood charm modifiers, limited to 1. Off: it is encounter-only again, as in the game data."
+    },
+    "twwtDropWeight": {
+      "type": "number", "default": 0.0605, "min": 0.0001, "max": 1000,
+      "label": "That Which Was Taken drop weight",
+      "description": "Its weight among the jewel uniques once a jewel unique drops. 0.0605 is its tier in the game data (T3); 0.0109 is T2, 0.315 T4, 0.42 T5 (most common); above 1 for testing (100: nearly every jewel unique is this one). Does not change how many uniques drop.",
+      "when": { "enableTWWT": true }
+    },
+    "twwtMinAreaLevel": {
+      "type": "integer", "default": 0, "min": 0, "max": 100, "step": 1,
+      "label": "That Which Was Taken minimum area level",
+      "description": "0 keeps the game data's own floor (level 20). 68 requires area level 68 or higher. Its modifiers' tiers still follow the item level.",
+      "when": { "enableTWWT": true }
+    },
+    "twwtDropChance": {
+      "type": "number", "default": 0.0002, "min": 0, "max": 1, "format": "percent",
+      "label": "That Which Was Taken extra drop chance",
+      "description": "Besides the jewel unique pool (the weight above, where it is very rare: jewel uniques themselves are), this chance of one from a kill (times its item quantity), chest or strongbox, from its minimum area level. 0.02% is about one in 5,000 kills, one in 500 with Item Quantity x10. 0: only the jewel unique pool.",
+      "when": { "enableTWWT": true }
+    },
+    "enableCharms": {
+      "type": "bool", "default": true,
+      "label": "Wildwood charms",
+      "description": "Ursine, Lupine and Corvine Charms drop from monsters, chests and strongboxes: magic, one or two modifiers. They go in the Wildwood Primalist's Charm Sockets."
+    },
+    "charmDropRate": {
+      "type": "number", "default": 0.002, "min": 0.00001, "max": 1, "format": "percent",
+      "label": "Charm drop chance",
+      "description": "The chance of a charm from one kill (times its item quantity, so Item Quantity raises it), chest or strongbox. 0.2% is about one charm in 500 kills. Each base rolls independently at one third of the rate.",
+      "when": { "enableCharms": true }
+    },
+    "charmMinAreaLevel": {
+      "type": "integer", "default": 0, "min": 0, "max": 100, "step": 1,
+      "label": "Charm minimum area level",
+      "description": "0: charms drop everywhere. 68 requires area level 68 or higher. A charm's modifier tiers follow its item level.",
+      "when": { "enableCharms": true }
+    },
+    "charmTwoModifiers": {
+      "type": "bool", "default": true,
+      "label": "Charms with up to two modifiers (mod addition)",
+      "description": "An addition by this mod's author, not Affliction's rule. On: a dropped charm is magic with one or two modifiers (one prefix and/or one suffix). Off: one modifier, as in Affliction and the server's own charm rule. Charms already found keep theirs.",
+      "when": { "enableCharms": true }
+    },
+    "excludeInertModifiers": {
+      "type": "bool", "default": true,
+      "label": "Leave out modifiers that do nothing",
+      "description": "Nine charm modifiers have no effect on this server yet (six stats: Banner, Maim vs Blinded, Berserker rage and others). On: charms, That Which Was Taken and currency never roll them; items that already have one keep it. Off: the full original pool."
+    }
+  }
+}

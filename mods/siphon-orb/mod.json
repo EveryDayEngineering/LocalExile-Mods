@@ -1,11 +1,11 @@
 {
   "id": "siphon-orb",
   "name": "Orb of Siphoning",
-  "description": "Adds Orb of Siphoning and Charged Orb of Siphoning custom currencies with a native Recombinator-style modifier picker UI (and /siphon chat fallback) to steal an explicit modifier from one Magic or Rare item and imbue it onto another.",
+  "description": "Adds Orb of Siphoning and Charged Orb of Siphoning custom currencies with a native Recombinator-style modifier picker UI to steal an explicit modifier from one Magic or Rare item and imbue it onto another.",
   "author": "mrnamwen",
-  "version": "1.0.0",
+  "version": "1.2.2",
   "compatibleClientVersions": [
-    "0.7.1-beta"
+    "0.8.0-beta"
   ],
   "kind": "feature",
   "depends": [
@@ -14,8 +14,8 @@
   "leagues": "all",
   "enabled": true,
   "nativeClient": {
-    "required": false,
-    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "required": true,
+    "sdkVersionRange": ">=1.6.11 <2.0.0",
     "supportedBuilds": [
       "3.29.3d",
       "3.29.3c"
@@ -69,8 +69,8 @@
     ],
     "serverHalf": {
       "id": "siphon-orb",
-      "minVersion": "1.0.0",
-      "supportsGracefulFallback": true,
+      "minVersion": "1.2.1",
+      "supportsGracefulFallback": false,
       "channelName": "siphon-orb"
     }
   }

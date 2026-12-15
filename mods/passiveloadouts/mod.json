@@ -1,0 +1,30 @@
+{
+  "id": "passiveloadouts",
+  "name": "Passive Loadouts",
+  "description": "Keep several named passive skill trees per character and switch between them from tabs on the passive tree (LECE) or with /tree, as the Atlas keeps its trees.",
+  "author": "Tippz",
+  "version": "1.1.2",
+  "compatibleClientVersions": ["0.8.0-beta"],
+  "kind": "feature",
+  "depends": ["Game"],
+  "leagues": "all",
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.6.0 <2.0.0",
+    "supportedBuilds": ["3.29.3d", "3.29.3c"],
+    "assembly": "passiveloadouts.Client.dll",
+    "overlays": [],
+    "replaces": [],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [],
+    "serverHalf": {
+      "id": "passiveloadouts",
+      "minVersion": "1.1.1",
+      "supportsGracefulFallback": true,
+      "channelName": "passiveloadouts"
+    }
+  }
+}

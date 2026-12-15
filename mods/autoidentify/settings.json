@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "settings": {
+    "magic": {
+      "type": "bool",
+      "default": true,
+      "label": "Magic items",
+      "description": "Magic items drop identified."
+    },
+    "rare": {
+      "type": "bool",
+      "default": true,
+      "label": "Rare items",
+      "description": "Rare items drop identified."
+    },
+    "unique": {
+      "type": "bool",
+      "default": true,
+      "label": "Unique items",
+      "description": "Unique items drop identified."
+    }
+  }
+}

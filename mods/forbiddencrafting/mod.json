@@ -1,0 +1,241 @@
+{
+  "id": "forbiddencrafting",
+  "name": "Forbidden Crafting",
+  "description": "Crafting currencies that move, empower and add modifiers, among them unique items' modifiers, Necropolis, runesmithing and Scourge modifiers, and a Forbidden Orb of Siphoning beside Siphon Orb.",
+  "author": "Gerden",
+  "version": "0.5.23",
+  "compatibleClientVersions": [
+    "0.8.0-beta"
+  ],
+  "kind": "script",
+  "depends": [
+    "Game"
+  ],
+  "leagues": "all",
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.2.3 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "forbiddencrafting.Client.dll",
+    "payloadDir": "client-assets",
+    "overlays": [
+      "Metadata/UI/Mods/forbiddencrafting/ImplicitPicker.ui",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfEmpowerment.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfAwakening.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfImplicitSiphoning.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedOrbOfImplicitSiphoning.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/NecropolisOrb.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/RuneOrb.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/ScourgeOrb.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedForbiddenOrbOfSiphoning.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/ForbiddenOrbOfSiphoning.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfUniqueSiphoning.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedOrbOfUniqueSiphoning.it",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfEmpowerment.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfEmpowerment.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfAwakening.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfAwakening.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/NecropolisOrb.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/NecropolisOrb.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/RuneOrb.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/RuneOrb.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/ScourgeOrb.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/ScourgeOrb.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfUniqueSiphoning.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfUniqueSiphoning.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/ChargedOrbOfUniqueSiphoning.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/ChargedOrbOfUniqueSiphoning.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/SiphonOrbEmpty.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/SiphonOrbEmpty.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/SiphonOrbCharged.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/SiphonOrbCharged.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfImplicitSiphoning.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfImplicitSiphoning.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/ChargedOrbOfImplicitSiphoning.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/ChargedOrbOfImplicitSiphoning.dds.header"
+    ],
+    "datPatches": [
+      "patches/forbiddencrafting.datpatch.json"
+    ],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": [
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfEmpowerment",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfAwakening",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfImplicitSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedOrbOfImplicitSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/NecropolisOrb",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/RuneOrb",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ScourgeOrb",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfUniqueSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedOrbOfUniqueSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcOrbOfEmpowerment",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcOrbOfAwakening",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcOrbOfImplicitSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcChargedOrbOfImplicitSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcNecropolisOrb",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcRuneOrb",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcScourgeOrb",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcOrbOfUniqueSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcChargedOrbOfUniqueSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfEmpowerment",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfAwakening",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfImplicitSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedOrbOfImplicitSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/NecropolisOrb",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/RuneOrb",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ScourgeOrb",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/OrbOfUniqueSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedOrbOfUniqueSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ForbiddenOrbOfSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedForbiddenOrbOfSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ForbiddenOrbOfSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedForbiddenOrbOfSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcForbiddenOrbOfSiphoning",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
+        "entryId": "FcChargedForbiddenOrbOfSiphoning",
+        "mode": "append"
+      }
+    ],
+    "serverHalf": {
+      "id": "forbiddencrafting",
+      "minVersion": "0.5.0",
+      "supportsGracefulFallback": true,
+      "channelName": "forbiddencrafting"
+    }
+  }
+}
