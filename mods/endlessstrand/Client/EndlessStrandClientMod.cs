@@ -172,8 +172,16 @@ public sealed class EndlessStrandClientMod : IClientMod
             ctx.Game.Lifecycle.AreaLeft -= OnAreaLeft;
             ctx.Game.Lifecycle.AreaEntered -= OnAreaEntered;
             ctx.Game.Lifecycle.Disconnected -= OnDisconnected;
+            try
+            {
+                var ov = ctx.Game.Overlay;
+                foreach (var f in new[] { _prLang, _nameLang, _langFont }) if (f.IsValid) ov.DestroyFont(f);
+            }
+            catch { }
         }
         _ctx = null;
+        Lang.Set("en");
+        Lang.Log = null;
         OnAreaLeft("");
         _icons.Clear();
         _art.Clear();
@@ -188,14 +196,14 @@ public sealed class EndlessStrandClientMod : IClientMod
         _helpWrap = null;
     }
 
-    void OnDisconnected(string? _) { _live = false; _state = null; }
+    void OnDisconnected(string? _) => OnAreaLeft("");
     void OnAreaEntered(AreaEventArgs _) { _live = false; _liveIn = SettleSeconds; }
     int _areaGeneration;
     void OnAreaLeft(string _)
     {
         Interlocked.Increment(ref _areaGeneration);
         OpenOnly();
-        _panelW = _clearedAge = _pickWait = _pickSend = _mapSend = _claimWait = _prSend = 0;
+        _panelW = _clearedAge = _pickWait = _pickSend = _monSend = _mapSend = _claimWait = _prSend = 0;
         _live = _haulShown = _forgeHeld = _clearedHome = _clearedStrand = false;
         _escAt = _liveIn = -1;
         _escCheck = _clearedDepth = 0;
@@ -1030,7 +1038,7 @@ public sealed class EndlessStrandClientMod : IClientMod
         foreach (var (word, sp) in Lang.Words(Lang.T(text)))   // v42: translated first; Chinese wraps per character
         {
             string next = line.Length == 0 ? word : line + (sp ? " " : "") + word;
-            if (line.Length > 0 && ui.CalcTextSize(Lang.T(next)).X * fs > maxW) { lines.Add(line); line = word; }
+            if (line.Length > 0 && ui.CalcTextSize(next).X * fs > maxW) { lines.Add(line); line = word; }
             else line = next;
         }
         if (line.Length > 0) lines.Add(line);
@@ -1496,7 +1504,7 @@ public sealed class EndlessStrandClientMod : IClientMod
         foreach (var (word, sp) in Lang.Words(Lang.T(text)))   // v42
         {
             string next = cur.Length == 0 ? word : cur + (sp ? " " : "") + word;
-            if (cur.Length > 0 && ui.CalcTextSize(Lang.T(next)).X * scale > maxW) { lines.Add(cur); cur = word; }
+            if (cur.Length > 0 && ui.CalcTextSize(next).X * scale > maxW) { lines.Add(cur); cur = word; }
             else cur = next;
         }
         if (cur.Length > 0) lines.Add(cur);
@@ -1991,11 +1999,12 @@ public sealed class EndlessStrandClientMod : IClientMod
                         if (fit.N < 6)
                         {
                             List<(string T, float P, float W)> got;
-                            float w1 = NameW(ui, p1, cd.N);
-                            if (w1 <= nw * 0.97f) got = [(cd.N, p1, w1)];
+                            string nt = Lang.T(cd.N);
+                            float w1 = NameW(ui, p1, nt);
+                            if (w1 <= nw * 0.97f) got = [(nt, p1, w1)];
                             else
                             {
-                                var nl = NameWrap(ui, p2, nw * 0.97f, cd.N);
+                                var nl = NameWrap(ui, p2, nw * 0.97f, nt);
                                 if (nl.Count > 2) nl = [nl[0], string.Join(Lang.Cjk ? "" : " ", nl.Skip(1))];
                                 got = nl.Select(t => { float wt = NameW(ui, p2, t), pt = wt > nw ? MathF.Floor(p2 * nw / wt) : p2; return (t, pt, wt > nw ? wt * pt / p2 : wt); }).ToList();   // a single long word: shrink just that line
                             }
@@ -2182,6 +2191,7 @@ public sealed class EndlessStrandClientMod : IClientMod
             {
                 var ov = ctx.Game.Overlay;
                 foreach (var f in new[] { _prLang, _nameLang, _langFont }) if (f.IsValid) ov.DestroyFont(f);
+                _prLang = _nameLang = _langFont = default; _fontLang = "en";
                 _langFont = ov.LoadFontFromFile(path, 13f);
                 _prLang = ov.LoadFontFromFile(PrFontPath, 32f);
                 ov.LoadFontFromFile(path, 32f, OverlayFontGlyphRange.Default, mergeIntoPrevious: true);
@@ -2201,24 +2211,34 @@ public sealed class EndlessStrandClientMod : IClientMod
     const string NameFontPath = "Art/2DArt/Fonts/Fontin-Regular.ttf";
 
     // v39.3: text at its real pixel size (the font rasterised at that size: crisp), centred on cx, with CardText's shadow.
+    // Callers pass text already translated by Lang.T so wrapped prefixes are never re-translated or memoised.
     float NameW(IOverlayDraw ui, float px, string t)
     {
         var font = NameF.IsValid ? NameF : PrF;
-        if (!font.IsValid) return ui.CalcTextSize(Lang.T(t)).X * px / Math.Max(1f, ui.CalcTextSize("Ag").Y);
+        if (!font.IsValid) return ui.CalcTextSize(t).X * px / Math.Max(1f, ui.CalcTextSize("Ag").Y);
         ui.PushFont(font, px);
-        try { return ui.CalcTextSize(Lang.T(t)).X; }
+        try { return ui.CalcTextSize(t).X; }
         finally { ui.PopFont(); }
     }
     void NameLine(IOverlayDraw ui, float cx, float y, float px, uint col, string t, float width)
     {
         var font = NameF.IsValid ? NameF : PrF;
-        if (!font.IsValid) { CardText(ui, cx, y, px, width, col, t, 0.5f); return; }
+        if (!font.IsValid)
+        {
+            var size = ui.CalcTextSize(t);
+            if (size.X <= 0 || size.Y <= 0) return;
+            float scale = Math.Clamp(Math.Min(px / size.Y, width / size.X), 0.25f, 4f);
+            float tx0 = MathF.Round(cx - size.X * scale * 0.5f), ty0 = MathF.Round(y + (px - size.Y * scale) / 2f);
+            ui.DrawText(tx0 + 1f, ty0 + 2f, Fade(0xFF000000u, (col >> 24) / 255f * 0.8f), t, scale);
+            ui.DrawText(tx0, ty0, col, t, scale);
+            return;
+        }
         ui.PushFont(font, px);
         try
         {
             float tx = MathF.Round(cx - width / 2f), ty = MathF.Round(y);
-            ui.DrawText(tx + 1f, ty + 1f, Fade(0xFF000000u, (col >> 24) / 255f * 0.85f), Lang.T(t), 1f);
-            ui.DrawText(tx, ty, col, Lang.T(t), 1f);
+            ui.DrawText(tx + 1f, ty + 1f, Fade(0xFF000000u, (col >> 24) / 255f * 0.85f), t, 1f);
+            ui.DrawText(tx, ty, col, t, 1f);
         }
         finally { ui.PopFont(); }
     }
@@ -2226,7 +2246,7 @@ public sealed class EndlessStrandClientMod : IClientMod
     {
         var lines = new List<string>();
         string cur = "";
-        foreach (var (word, sp) in Lang.Words(Lang.T(t)))   // v42
+        foreach (var (word, sp) in Lang.Words(t))   // v42
         {
             string next = cur.Length == 0 ? word : cur + (sp ? " " : "") + word;
             if (cur.Length > 0 && NameW(ui, px, next) > maxW) { lines.Add(cur); cur = word; }
