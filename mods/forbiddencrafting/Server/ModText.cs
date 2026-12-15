@@ -41,9 +41,17 @@ public static class ModText
 
     static string DecodeText(byte[] bytes)
     {
-        using var ms = new MemoryStream(bytes);
-        using var reader = new StreamReader(ms, Encoding.Unicode, detectEncodingFromByteOrderMarks: true);
-        return reader.ReadToEnd().TrimStart('\uFEFF');
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2).TrimStart('\uFEFF');
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2).TrimStart('\uFEFF');
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3).TrimStart('\uFEFF');
+        if (bytes.Length >= 4 && (bytes[1] == 0 || bytes[3] == 0))
+            return Encoding.Unicode.GetString(bytes).TrimStart('\uFEFF');
+        if (bytes.Length >= 4 && (bytes[0] == 0 || bytes[2] == 0))
+            return Encoding.BigEndianUnicode.GetString(bytes).TrimStart('\uFEFF');
+        return Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
     }
 
     static bool DefaultBlockContainsNonAscii(List<string> lines)

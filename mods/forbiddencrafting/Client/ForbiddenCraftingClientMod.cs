@@ -302,34 +302,61 @@ public sealed class ForbiddenCraftingClientMod : IClientMod
         try
         {
             IDatTableService tables = _context.Game.DatTables;
-            if (!string.IsNullOrEmpty(tables.ActiveLanguage)
-                && (tables.ActiveLanguage.Contains("Chinese", StringComparison.OrdinalIgnoreCase)
-                    || tables.ActiveLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)))
+            string lang = tables.ActiveLanguage ?? string.Empty;
+            if (!string.IsNullOrEmpty(lang))
             {
-                _isZh = true;
-                _langChecked = true;
-                return;
+                if (lang.Contains("Chinese", StringComparison.OrdinalIgnoreCase)
+                    || lang.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                {
+                    _isZh = true;
+                    _langChecked = true;
+                    return;
+                }
+                // Community Chinese patches overwrite English client tables; leave explicit non-English
+                // locales (such as Japanese or Korean) untouched instead of misclassifying Kanji as Chinese.
+                if (!lang.Equals("English", StringComparison.OrdinalIgnoreCase)
+                    && !lang.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                {
+                    _langChecked = true;
+                    return;
+                }
             }
 
             IDatTable? baseTypes = tables.GetTable("BaseItemTypes");
             if (baseTypes is null) return;
             _langChecked = true;
+            bool sawCjk = false;
             foreach (IDatRow row in baseTypes.Rows)
             {
                 string? id = row.GetString("Id");
-                if (id is null || !id.StartsWith("Metadata/Items/Currency/", StringComparison.OrdinalIgnoreCase)) continue;
+                if (id is null
+                    || !id.StartsWith("Metadata/Items/Currency/", StringComparison.OrdinalIgnoreCase)
+                    || id.StartsWith("Metadata/Items/Currency/Mods/", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 string? name = row.GetString("Name");
-                if (ContainsCjk(name))
+                if (ContainsKanaOrHangul(name))
                 {
-                    _isZh = true;
-                    break;
+                    _isZh = false;
+                    return;
                 }
+                if (ContainsCjk(name)) sawCjk = true;
             }
+            _isZh = sawCjk;
         }
         catch (Exception ex)
         {
             _context?.Logger.Warn($"[forbiddencrafting] language detection failed: {ex.Message}");
         }
+    }
+
+    static bool ContainsKanaOrHangul(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return false;
+        foreach (char ch in s)
+        {
+            if (ch is (>= '\u3040' and <= '\u30ff') or (>= '\uac00' and <= '\ud7af')) return true;
+        }
+        return false;
     }
 
     static bool ContainsCjk(string? s)

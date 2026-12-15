@@ -1,7 +1,7 @@
 <Project>
   <!-- LECE client plugin for forbiddencrafting: builds forbiddencrafting.Client.dll (the Orb of Implicit Siphoning picker
        window). Set up as Siphon Orb 1.1.1's. Needs the client SDK, one of: NativeModsRoot (a LocalExile-ClientExtender
-       checkout), ClientSdkFeed (a folder holding LocalExile.Client.Sdk.1.2.3.nupkg) or ClientSdkDll (an installed
+       checkout), ClientSdkFeed (a folder holding LocalExile.Client.Sdk.1.7.0.nupkg) or ClientSdkDll (an installed
        LocalExile.Client.Sdk.dll, e.g. <LocalExile>/Client/nativemods-host/). With none, restore and build do nothing. -->
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
 
@@ -31,7 +31,7 @@
     <Compile Include="..\ForbiddenCraftingContract.cs" Link="Shared\ForbiddenCraftingContract.cs" />
     <Compile Include="..\ForbiddenCraftingSiphonIdentity.cs" Link="Shared\ForbiddenCraftingSiphonIdentity.cs" />
     <ProjectReference Include="$(_SdkProjectPath)" Condition="'$(_ClientSdk)' == 'project'" Private="false" />
-    <PackageReference Include="LocalExile.Client.Sdk" Version="1.2.3" Condition="'$(_ClientSdk)' == 'package'" ExcludeAssets="runtime" />
+    <PackageReference Include="LocalExile.Client.Sdk" Version="1.7.0" Condition="'$(_ClientSdk)' == 'package'" ExcludeAssets="runtime" />
     <Reference Include="LocalExile.Client.Sdk" Condition="'$(_ClientSdk)' == 'dll'"><HintPath>$(ClientSdkDll)</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
