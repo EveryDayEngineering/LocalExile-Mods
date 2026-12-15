@@ -18,7 +18,8 @@ namespace LocalExile.Mods.ForbiddenCrafting;
 /// </summary>
 public static class Empowerment
 {
-    public sealed record Rules(int Low, int High, int MaxPerItem, bool Reroll, string[] Rarities, bool Scourge = false);
+    public sealed record Rules(int Low, int High, int MaxPerItem, bool Reroll, string[] Rarities, bool Scourge = false,
+        bool Reselect = false);
 
     /// <summary>One modifier this orb empowered: its hash, its values before and after.</summary>
     public sealed record Mark(ushort H, int[] O, int[] V);
@@ -40,6 +41,7 @@ public static class Empowerment
         int empowered = explicits.Count(p => IsEmpowered(p.m));
 
         int percent = rng.Next(rules.Low, rules.High + 1);
+        bool reselecting = false;
         if (empowered >= rules.MaxPerItem)
         {
             if (!rules.Reroll) return new(null, $"the item already has {empowered} empowered modifier{(empowered == 1 ? "" : "s")} (at most {rules.MaxPerItem})");
@@ -48,10 +50,25 @@ public static class Empowerment
             if (ours.Count == 0) return new(null, "no empowered modifier of this orb to reroll");
             var (m, i) = ours[rng.Next(ours.Count)];
             var mark = marks.First(k => Same(m, k));
-            var values = Scaled(mark.O, percent);
             marks.Remove(mark);
-            marks.Add(mark with { V = values });
-            return Done(item, i, m, values, marks, $"rerolled to +{percent}%", mods);
+            if (!rules.Reselect)
+            {
+                var values = Scaled(mark.O, percent);
+                marks.Add(mark with { V = values });
+                return Done(item, i, m, values, marks, $"rerolled to +{percent}%", mods);
+            }
+
+            // Restore only on a candidate copy. A refusal must leave both the item and its mark intact.
+            var original = m with { Values = mark.O };
+            if (empowered > rules.MaxPerItem || ours.Count(p => Same(p.m, mark)) != 1
+                || marks.Any(k => Same(m, k)) || !Scalable(original, mods, own) || PastItsRange(original, mods, own))
+                return new(null, "cannot safely restore the previous empowered modifier");
+            var restored = item.Mods.ToArray();
+            restored[i] = original;
+            item = item with { Mods = restored };
+            // Include the restored modifier in the same pool as a first use, even if it is the only option.
+            explicits[explicits.FindIndex(p => p.i == i)] = (original, i);
+            reselecting = true;
         }
 
         var candidates = explicits.Where(p => !IsEmpowered(p.m) && Scalable(p.m, mods, own)).ToList();
@@ -59,7 +76,7 @@ public static class Empowerment
         var (chosen, index) = candidates[rng.Next(candidates.Count)];
         var scaled = Scaled([.. chosen.Values], percent);
         marks.Add(new Mark(chosen.Hash, [.. chosen.Values], scaled));
-        return Done(item, index, chosen, scaled, marks, $"+{percent}%", mods);
+        return Done(item, index, chosen, scaled, marks, reselecting ? $"rerolled to +{percent}%" : $"+{percent}%", mods);
     }
 
     static Outcome Done(Item item, int index, ItemMod before, int[] values, List<Mark> marks, string how, ModCatalog mods)
