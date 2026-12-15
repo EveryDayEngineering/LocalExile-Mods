@@ -10,6 +10,7 @@ Necropolis league's haunted modifiers, the Settlers league's runesmithing enchan
 - **Orb of Implicit Siphoning** moves an extra implicit to another item through a **Charged Orb of Implicit Siphoning**.
 - **Necropolis Orb** adds a random haunted modifier, like an Exalted Orb.
 - **Rune Orb** enchants a weapon with a random runesmithing enchantment.
+- **Labyrinth Orb** enchants a helmet, gloves, boots or belt with a random Labyrinth enchantment (Izaro's Divine Font).
 - **Scourge Orb** adds a random beneficial Scourge modifier to an item, in its own Scourge layer.
 - **Orb of Unique Siphoning** takes an explicit modifier out of a unique item into a **Charged Orb of Unique Siphoning**,
   which adds it to a magic or rare item.
@@ -117,6 +118,16 @@ replaces the enchant this orb gave; other enchants, the explicits, implicits, so
 own kind of weapon; NoLimit puts any of them on any weapon. `runeExcluded` leaves out the enchantments the server does
 not run yet and the unverified ones (48 by default; 114 remain).
 
+## Labyrinth Orb (0.6.0)
+
+Right click the orb, then left click an identified, uncorrupted, unmirrored helmet, gloves, boots or belt: it gets one
+of the Lord's Labyrinth's enchantments (the game's GenerationType 10 item modifiers with a helmet, gloves, boots or belt
+spawn tag, the Divine Font's pool), for its kind and item level, by their own spawn weights. A second use replaces the
+enchantment this orb gave; other enchants, explicits, implicits, sockets and the Crucible tree stay. Helmets use their
+skill enchantments (item level 66 and 75), gloves their on-hit/on-kill Word–Commandment enchantments (32–75), boots
+their enchantments (53–75), and belts the 15 Eternal Labyrinth enchantments (item level 83).
+`labyrinthExcluded` leaves out enchantments (Mods Ids) by name.
+
 ## Scourge Orb (0.5.6; icon 0.5.7)
 
 Right click the orb, then left click a magic, rare or unique item: it gets one of the Scourge league's beneficial
@@ -155,7 +166,7 @@ left click a magic or rare item: the modifier becomes one of its explicits, afte
 ## Commands
 
 - `/fc pick <number>`, `/fc cancel`: answer an Orb of Implicit or Unique Siphoning's choice.
-- `/fc give <empowerment|awakening|siphoning|necropolis|rune|scourge|unique|siphon|all> [count]`: test currency in the inventory (`siphon`: Forbidden Orb of Siphoning, `siphoning`: Orb of Implicit Siphoning); only on a loopback connection while `allowGiveCommand` is on.
+- `/fc give <empowerment|awakening|siphoning|necropolis|rune|labyrinth|scourge|unique|siphon|all> [count]`: test currency in the inventory (`siphon`: Forbidden Orb of Siphoning, `siphoning`: Orb of Implicit Siphoning); only on a loopback connection while `allowGiveCommand` is on.
 
 ## Settings
 
@@ -163,7 +174,9 @@ left click a magic or rare item: the modifier becomes one of its explicits, afte
 |---|---|---|
 | `enableEmpowerment`, `enableAwakening`, `enableImplicitSiphoning` | `true` | each currency drops and works |
 | `empowermentDropChance` | `0.0004` | chance per kill (times its item quantity), chest or strongbox: about 1 in 2,500 kills, 1 in 250 at ten times the item quantity |
-| `awakeningDropChance`, `implicitSiphoningDropChance` | `0.0004` | as above |
+| `awakeningDropChance`, `implicitSiphoningDropChance`, `labyrinthDropChance` | `0.0004` | as above |
+| `enableLabyrinth` | `true` | Labyrinth Orb drops and works |
+| `labyrinthExcluded` | none | Labyrinth enchantments (Mods Ids) never added |
 | `*MinAreaLevel` | `1` | the lowest area level it drops in |
 | `empowermentPercent` | `200`-`1000` | how much stronger, picked in this range per use |
 | `empowermentMaxPerItem` | `1` | empowered modifiers an item can have |

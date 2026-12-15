@@ -26,7 +26,7 @@ Donors, both Apache-2.0, LocalExile-Mods commit `cd5366c` (THIRD_PARTY_NOTICES.m
 | `ForbiddenCraftingContract.cs` | derived | Orb of Siphoning: `SiphonContract` (message shapes) | this mod's messages |
 | `Server/Siphoning.cs` | own | (the Charged Orb's format follows Orb of Siphoning's) | Orb of Implicit Siphoning |
 | `Server/UniqueSiphoning.cs` | own | game data | Orb of Unique Siphoning |
-| `Server/Necropolis.cs`, `Rune.cs`, `Scourge.cs` | own | game data (league modifiers, weights, tags) | the orbs |
+| `Server/Necropolis.cs`, `Rune.cs`, `Labyrinth.cs`, `Scourge.cs` | own | game data (league modifiers, weights, tags) | the orbs |
 | `Server/Currencies.cs`, `ForbiddenCraftingMod.cs` | own | Orb of Siphoning's item ids and drop settings for its two orbs | everything else |
 | `settings.json` | own | Orb of Siphoning's settings for its orb; modifier ids are the game's | — |
 
@@ -44,7 +44,7 @@ Not part of the mod: the author's tests and icon tools (scaling the generated ar
 
 | Icon | Made | Rights |
 |---|---|---|
-| All 11: Orbs of Siphoning, Implicit and Unique Siphoning (each empty and charged), Empowerment, Awakening, Necropolis, Rune and Scourge Orbs | generated with OpenAI's ChatGPT from a prompt on Gerden's account, scaled to 78×78 DDS by the author's tool | Gerden claims no rights to them: anyone may use them. Their source is stated here. |
+| All 12: Orbs of Siphoning, Implicit and Unique Siphoning (each empty and charged), Empowerment, Awakening, Necropolis, Rune, Labyrinth and Scourge Orbs | generated with OpenAI's ChatGPT from a prompt on Gerden's account, scaled to 78×78 DDS by the author's tool (Labyrinth Orb uses the Rune Orb icon as a placeholder for local testing until its own icon is made) | Gerden claims no rights to them: anyone may use them. Their source is stated here. |
 | The mod's own image, `icon.png` (Waypoint, 0.5.17) | generated with OpenAI's ChatGPT from a prompt on Gerden's account, scaled to 512×512 PNG | Gerden claims no rights to it: anyone may use them. Their source is stated here. |
 
 Replaced in 0.5.15 and no longer in the mod: Orb of Siphoning's own two icons (from its source code); the Orb of

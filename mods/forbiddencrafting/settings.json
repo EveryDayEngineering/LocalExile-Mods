@@ -453,6 +453,49 @@
         "enableRune": true
       }
     },
+    "enableLabyrinth": {
+      "type": "bool",
+      "default": true,
+      "label": "Labyrinth Orb",
+      "description": "Drops and works: enchants a helmet, gloves, boots or belt with a random Labyrinth enchantment (Izaro's Divine Font), replacing the one it had from this orb."
+    },
+    "labyrinthDropChance": {
+      "type": "number",
+      "default": 0.0004,
+      "min": 0,
+      "max": 1,
+      "format": "percent",
+      "label": "Labyrinth Orb drop chance",
+      "description": "The chance of one from a kill (times its item quantity), chest or strongbox. 0.04% is about one in 2,500 kills, one in 250 with ten times the item quantity.",
+      "when": {
+        "enableLabyrinth": true
+      }
+    },
+    "labyrinthMinAreaLevel": {
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "label": "Labyrinth Orb minimum area level",
+      "when": {
+        "enableLabyrinth": true
+      }
+    },
+    "labyrinthExcluded": {
+      "type": "list",
+      "default": [],
+      "item": {
+        "type": "text",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "label": "Labyrinth Orb: left out of the pool",
+      "description": "Labyrinth enchantments (Mods Ids) the orb never adds.",
+      "when": {
+        "enableLabyrinth": true
+      }
+    },
     "enableScourge": {
       "type": "bool",
       "default": true,
