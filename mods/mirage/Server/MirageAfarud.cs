@@ -66,34 +66,6 @@ static class MirageAfarud
         if (chance > 0 && rng.NextDouble() < chance) Add(roll, Restored, rng);
     }
 
-    /// <summary>
-    /// A Mirage's strongboxes are "Guarded by 2 packs of Afarud Monsters" (Mods ChestSummonFaridun, poewiki Mirage). The
-    /// mod cannot add the mod to the map's box, so the two packs come when it opens, on top of its own guards, around
-    /// the player who opened it (LocalExile's guards stand in a ring of 10 around the box).
-    /// </summary>
-    public static void Strongbox(Player player, string kind)
-    {
-        if (kind is not ("strongbox" or "corrupted strongbox") || player.Closed || player.LeavingArea) return;
-        var here = player.Walk.Position(AreaTime(player));
-        var rng = new Random(unchecked((int)player.Seed ^ here.X * 397 ^ here.Y * 7919));
-        _ = MirageSource.Settle(AreaFrames.Start(async () =>
-        {
-            byte level = MirageSource.Level(player);
-            int spawned = 0;
-            double start = rng.NextDouble() * Math.Tau;
-            for (int i = 0; i < StrongboxPacks; i++)
-            {
-                double angle = start + i * Math.PI;
-                var at = MirageObjects.Walkable(player,
-                    (here.X + (int)Math.Round(Math.Cos(angle) * 10), here.Y + (int)Math.Round(Math.Sin(angle) * 10)));
-                spawned += await MirageSource.SpawnPack(player, Packs[rng.Next(Packs.Length)], at, level, rng);
-            }
-            MirageMod.Log($"Mirage: {CharacterName(player)}'s strongbox is guarded by {spawned} Afarud monster(s)");
-        }));
-    }
-
-    const int StrongboxPacks = 2;
-
     static void Add(DropRoll roll, string[] uniques, Random rng)
     {
         string name = uniques[rng.Next(uniques.Length)];

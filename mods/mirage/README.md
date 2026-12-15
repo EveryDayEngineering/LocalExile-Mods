@@ -35,11 +35,14 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
   (currency, jewellery, weapons, armour or miscellaneous items).
 - **The shockwave.** Your first step in a Mirage sends out a shockwave that stuns the monsters near you and pushes
   them back.
-- **Afarud.** Each Mirage holds four packs of Afarud soldiers (Shieldbearers and Bladedancers), and two more packs guard
-  each strongbox opened in it. Afarud monsters can drop
+- **Afarud.** Each Mirage holds four packs of Afarud soldiers (Shieldbearers and Bladedancers). Afarud monsters can drop
   the Afarud uniques (Fleshrender, Khatal's Weeping, Saresh's Darkness, The Bane of Hope, The Desecrated Chalice).
   Zarokh's monsters, the Astral Wardens and Ridan can drop the Restored Maraketh uniques (Skysunder, Khatal's Geyser,
   Solerai's Radiance, The Flame of Hope, The Sacred Chalice) in a Mirage. The chances are estimates.
+- **The Mirage's league encounters.** The Mirage carries 3.30's Faridun area stats, and LocalExile acts on them: two
+  packs of Afarud guard each strongbox ("Guarded by 2 packs of Afarud Monsters" on a magic or rare one), a strongbox may
+  be an Opalescent Strongbox (jewels), a shrine may be an Afarud Shrine, and the map's boss is Astral-touched (the label
+  only; its spells are not cast yet).
 - **The way back** is a portal labelled with the map's name, where the Djinn portal stands in the map. The HUD's
   "Return to Mirage Portal" skill (F7) takes you back to the entrance from anywhere in the Mirage. Portal scrolls do not
   open in a Mirage. The map stays open while its Mirage does, however long you stay in the Mirage.
@@ -105,12 +108,10 @@ map's modifiers, so they need a map opened in the Map Device (a map entered by a
 ## Not yet
 
 - The Mirage clusters of the Atlas passive tree (needs Atlas node support in LocalExile-ClientExtender).
-- The Mirage's own versions of other leagues' encounters beyond the strongboxes' Afarud guards (Opalescent
-  strongboxes, the Afarud shrine and the like: they need LocalExile hand-overs); league encounters outside the border
-  stay where the map put them, closed off.
+- The Mirage's own versions of the other leagues' encounters beyond the strongboxes and shrines (the Rogue Exiles,
+  Breach, Expedition and the like); league encounters outside the border stay where the map put them, closed off.
 - The Ruthless and hard-mode wishes and the campaign wishes.
-- Ridan's own fight (his skills are the 3.29 client's) and the Astral-touched map bosses (the map's boss is not the
-  mod's to change: it needs a LocalExile hand-over).
+- Ridan's own fight (his skills are the 3.29 client's), and the Astral-touched map boss's spells (it has the label only).
 - The wish window has three places, so more than three cards are not offered.
 
 ## Chat commands
@@ -140,5 +141,6 @@ them.
 
 ## Works with
 
-LocalExile 0.9.0-beta (the instance copy and hold hand-overs), Path of Exile 3.29.3c and 3.29.3d. No client mod is needed:
+LocalExile 0.9.0-beta (the instance copy and hold hand-overs; the Mirage's strongboxes, shrines and map boss need the
+LocalExile change that acts on the Faridun area stats), Path of Exile 3.29.3c and 3.29.3d. No client mod is needed:
 the 3.29 client already has Faridun's objects, monsters, chests and wish window.

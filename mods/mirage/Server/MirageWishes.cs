@@ -443,7 +443,6 @@ static class MirageWishes
     public static void ChestDrops(Player player, string kind, string id, List<ItemDrops.Drop> drops)
     {
         if (!In(player, out var instance)) return;
-        MirageAfarud.Strongbox(player, kind);
         if (Change(player, instance) is { } change) Apply(change, AreaRng(player), drops);
     }
 
