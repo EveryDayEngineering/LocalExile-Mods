@@ -31,8 +31,7 @@ public static class CrucibleEncounter
     const double ZoneLeaveRadius = 22.0;
     /// <summary>One player's channel from nothing to full charge; each further channeller adds as much.</summary>
     const double FullChargeSeconds = 10.0;
-    /// <summary>The popup's click-and-hold repeats the skill use every frame and sends nothing on release: this long
-    /// without one is the release.</summary>
+    /// <summary>Fallback for older popup plugins without explicit mouse-up reporting.</summary>
     const int StreamEndMs = 750;
     /// <summary>Steps of a full channel: each lengthens one fissure and forms a monster at a pool at its end.</summary>
     internal const int ChargeSteps = 32;
@@ -158,10 +157,27 @@ public static class CrucibleEncounter
         public int AnimSet;
         public int ThemeTag = -1;
 
-        // The player's channel: started by a skill use, repeated every frame by the popup's click-and-hold.
-        public bool Holding, Stream;
-        public ushort Sequence;
-        public long LastUseMs;
+        public bool Holding;
+        public ChannelInput Input;
+    }
+
+    // Keep the first use's sequence through repeats. A legacy popup only gives us
+    // skill uses, but once the plugin confirms the button we can wait for mouse-up.
+    internal struct ChannelInput(ushort sequence, bool popup, long now)
+    {
+        public readonly ushort Sequence = sequence;
+        public bool AwaitingButton { get; private set; } = popup;
+        long lastUseMs = now;
+
+        public void Repeat(long time) => lastUseMs = time;
+        public readonly bool TimedOut(long time) => AwaitingButton && time - lastUseMs >= StreamEndMs;
+
+        public bool Released(ushort inputSequence, bool held)
+        {
+            if (inputSequence != Sequence) return false;
+            AwaitingButton = false;
+            return !held;
+        }
     }
 
     static readonly ConditionalWeakTable<InstanceState, EncounterState> Instances = new();
@@ -409,7 +425,15 @@ public static class CrucibleEncounter
             message,
             OnClientPluginReady,
             HandlePopupSelectItem,
-            HandlePopupSelectNode);
+            HandlePopupSelectNode,
+            HandlePopupButton);
+
+    static async Task HandlePopupButton(Player player, ushort sequence, bool held)
+    {
+        if (player.Connection.LockstepClient || !Views.TryGetValue(player, out var view)
+            || !view.Holding || !HasForge(player, out var encounter)) return;
+        if (view.Input.Released(sequence, held)) await Stop(player, view, encounter);
+    }
 
     static async Task OnClientPluginReady(Player player)
     {
@@ -628,8 +652,7 @@ public static class CrucibleEncounter
         var view = Views.GetOrCreateValue(player);
         if (view.Holding)
         {
-            view.Stream = true;
-            view.LastUseMs = Environment.TickCount64;
+            view.Input.Repeat(Environment.TickCount64);
             return true;
         }
 
@@ -650,10 +673,9 @@ public static class CrucibleEncounter
                 if (encounter.Phase == Phase.Channeling)
                 {
                     lock (encounter.Channellers) encounter.Channellers.Add(player);
-                    // In Predictive mode, popup click-and-hold repeats starts and sends no release packet; arm the
-                    // stream timeout even on a 1-frame tap. Lockstep sends an explicit stop packet on mouse-up.
-                    bool popupStream = CrucibleNativeBridge.HasClientPlugin(player) && !player.Connection.LockstepClient;
-                    (view.Holding, view.Stream, view.Sequence, view.LastUseMs) = (true, popupStream, sequence, Environment.TickCount64);
+                    bool popup = CrucibleNativeBridge.HasClientPlugin(player) && !player.Connection.LockstepClient;
+                    view.Input = new(sequence, popup, Environment.TickCount64);
+                    view.Holding = true;
                     started = true;
                 }
             }
@@ -683,6 +705,7 @@ public static class CrucibleEncounter
         await SendWorldRecord(player, player.Id,
             InstanceProtocol.ActionStarted(player.Id, pos.X, pos.Y, device.X, device.Y, skillId, sequence, flags),
             "0x01ab CrucibleChannel start");
+        if (view.Input.AwaitingButton) await CrucibleNativeBridge.SendChannelAsync(player, sequence);
         await Send(player, CrucibleProtocol.ForgeLockWeapon(), "0x02c9 CrucibleRules lockWeapon");
         if (began)
         {
@@ -697,7 +720,7 @@ public static class CrucibleEncounter
     public static bool IsHolding(Player player)
     {
         if (!HasForge(player, out _) || !Views.TryGetValue(player, out var view) || !view.Holding) return false;
-        view.LastUseMs = Environment.TickCount64;
+        view.Input.Repeat(Environment.TickCount64);
         return true;
     }
 
@@ -729,9 +752,9 @@ public static class CrucibleEncounter
 
     static async Task EndChannel(Player player, PlayerView view)
     {
-        if (player.Connection.LockstepClient && view.Sequence != 0)
+        if (player.Connection.LockstepClient && view.Input.Sequence != 0)
             await SendWorldRecord(player, player.Id,
-                InstanceProtocol.ChannelFinished(player.Id, view.Sequence), $"0x01ae CrucibleChannel end (seq 0x{view.Sequence:x4})");
+                InstanceProtocol.ChannelFinished(player.Id, view.Input.Sequence), $"0x01ae CrucibleChannel end (seq 0x{view.Input.Sequence:x4})");
         await SendWorldRecord(player, player.Id, InstanceProtocol.ActionEnded(player.Id), "0x01ac CrucibleChannel end");
     }
 
@@ -845,7 +868,7 @@ public static class CrucibleEncounter
             {
                 if (encounter.Phase != Phase.Channeling || !view.Holding) return;
                 // The end of a click-and-hold, or a channeller who died.
-                if (view.Stream && Environment.TickCount64 - view.LastUseMs >= StreamEndMs) stop = true;
+                if (view.Input.TimedOut(Environment.TickCount64)) stop = true;
                 else if (player.PlayerLife == 0) release = true;
                 else
                 {

@@ -50,4 +50,4 @@ Editable in Waypoint or `data/mods/skip-campaign.json`:
 
 ## Compatibility
 
-Targets LocalExile **0.7.3-beta** and **0.7.4-beta**. The optional client plugin runs on LECE `>=1.6.11 <2.0.0`. The release workflow compiles it against the LECE 1.5.0 SDK.
+Targets LocalExile **0.7.3-beta** and **0.8.0-beta**. The optional client plugin runs on LECE `>=1.6.11 <2.0.0`. The release workflow compiles it against the LECE 1.5.0 SDK.

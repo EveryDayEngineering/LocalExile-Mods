@@ -3,9 +3,10 @@
   "name": "Stash QoL",
   "description": "Adds an optional stash action rail, affinity deposits, inventory sorting, bulk sales and upgrades, regex crafting, stack use and Path of Building passive plans.",
   "author": "mrnamwen",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "compatibleClientVersions": [
-    "0.7.3-beta"
+    "0.7.3-beta",
+    "0.8.0-beta"
   ],
   "kind": "feature",
   "depends": [

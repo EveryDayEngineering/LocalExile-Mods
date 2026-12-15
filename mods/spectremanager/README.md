@@ -42,7 +42,7 @@ The client reads stock models and textures through LECE and renders previews in 
 Install the client half with Waypoint and restart the game to load the custom menu icon. A manual copy may leave
 the icon blank. Alt+L still opens the window. The mod never writes to the game archives.
 
-Requires LocalExile 0.7.4-beta (LocalExile#1937). The optional client needs LECE 1.6.11 or newer and client 3.29.3d.
+Requires LocalExile 0.8.0-beta (LocalExile#1937). The optional client needs LECE 1.6.11 or newer and client 3.29.3d.
 
 ## Credits
 

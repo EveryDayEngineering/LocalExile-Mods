@@ -3,9 +3,10 @@
   "name": "Crucible",
   "description": "Restore the Crucible league with weapon and shield passive trees, league drops, Geodes, Remnants, the Forge of the Titans combining bench and furnaces, and an optional LECE plugin for the native Forge interface.",
   "author": "evrydayjunglist",
-  "version": "1.3.0",
+  "version": "1.3.2",
   "compatibleClientVersions": [
-    "0.7.3-beta"
+    "0.7.3-beta",
+    "0.8.0-beta"
   ],
   "kind": "feature",
   "leagues": "listed",
