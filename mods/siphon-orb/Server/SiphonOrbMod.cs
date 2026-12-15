@@ -840,7 +840,8 @@ public sealed class SiphonOrbMod : IMod, IDisposable
 
     private async Task DispatchPickerAsync(Player player, PendingSession pending, ItemAffixView view)
     {
-        if (_bridge is { } bridge && bridge.IsPluginReady(player))
+        if (_settings.ChatCharacters?.Contains(player.Character.Name, StringComparer.OrdinalIgnoreCase) != true
+            && _bridge is { } bridge && bridge.IsPluginReady(player))
         {
             string prompt = pending.Mode == SiphonPickerMode.Steal
                 ? "Select an explicit modifier below to siphon into a Charged Orb of Siphoning."
