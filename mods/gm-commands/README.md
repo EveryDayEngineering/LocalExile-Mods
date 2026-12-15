@@ -21,6 +21,9 @@ whenever the Game module does.
 | Protocol | `/raw`, `/ui` |
 | Campaign driver | `/state`, `/kill`, `/quest_preset` (LocalExile's `scripts/dev/campaign/`) |
 
+**Bosses.** Use `/kill boss` while the boss is targetable to skip upcoming life thresholds and trigger normal
+death rewards. If an intermission has already started, wait until you return to the arena and try again.
+
 **Entity drills.** `/entity [id] <verb>` runs one thing on any monster. `skills` names the actor's own skills by the
 GrantedEffects Id the client shows, `skill <name>` plays one of them as its clip only (the server owes no hit),
 `skill 0x1a2b` sends the raw 0x1ab clip, `kill` kills it through the normal death path (experience, drops and quest
