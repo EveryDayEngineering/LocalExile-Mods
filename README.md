@@ -54,7 +54,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [endlessstrand](mods/endlessstrand/) | A league with no campaign: one map from level 1 to 100, picks that stack until you die, Pacts, a Forge, Endless runs and Prestige (a league's mod) |
 | [equipmentfusion](mods/equipmentfusion/) | Adds non-weapon skin-transfer donor attributes and independently calculated defences automatically. |
 | [fastcampaign](mods/fastcampaign/) | A faster campaign: 5x kill experience, +50% movement speed, and /fast lists the commands that skip ahead. |
-| [forbiddencrafting](mods/forbiddencrafting/) | Crafting currencies that move, empower and add modifiers, among them unique items' modifiers, Necropolis, runesmithing and Scourge modifiers, and a Forbidden Orb of Siphoning beside Siphon Orb. |
+| [forbiddencrafting](mods/forbiddencrafting/) | Crafting currencies that move, empower and add modifiers, among them unique items' modifiers, Necropolis, runesmithing, Labyrinth enchantments and Scourge modifiers, and a Forbidden Orb of Siphoning beside Siphon Orb. |
 | [globalchat](mods/globalchat/) | Talk to other LocalExile players: global, trade and whisper chat go through the LocalExile global chat server. |
 | [gm-commands](mods/gm-commands/) | The development and testing chat commands: teleport, items, monsters, experience, quest flags, test hits and protocol probes. |
 | [harvestheartofthegrove](mods/harvestheartofthegrove/) | The 3.13 Heart of the Grove: on rare occasions a map's Sacred Grove holds Oshabi's encounter instead of crops (a league's mod) |
