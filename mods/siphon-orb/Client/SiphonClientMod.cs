@@ -78,6 +78,7 @@ public sealed class SiphonClientMod : IClientMod
         _unloading = false;
         _submissionInFlight = false;
         _needsLayoutSettle = false;
+        _failedHud = 0;
         _page = 0;
         _context = context;
         IGameServices game = context.Game;
@@ -145,6 +146,7 @@ public sealed class SiphonClientMod : IClientMod
         _page = 0;
         _submissionInFlight = false;
         _needsLayoutSettle = false;
+        _failedHud = 0;
         _context = null;
     }
 

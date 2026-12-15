@@ -46,6 +46,9 @@ internal sealed record SiphonSettings
 
     public SiphonSettings Normalized()
     {
+        IReadOnlyList<string> chatCharacters = ChatCharacters is { Count: > 0 }
+            ? [.. ChatCharacters.Where(static s => !string.IsNullOrWhiteSpace(s)).Select(static s => s.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)]
+            : [];
         int grant = Math.Clamp(DefaultGrantCount, 1, SiphonProtocol.EmptyOrbMaxStack);
         double weight = double.IsFinite(DropWeight) && DropWeight > 0 ? Math.Clamp(DropWeight, 0.01, 100000.0) : DefaultDropWeight;
         int minArea = Math.Clamp(MinAreaLevel, 1, 100);
@@ -55,6 +58,7 @@ internal sealed record SiphonSettings
 
         return this with
         {
+            ChatCharacters = chatCharacters,
             DefaultGrantCount = grant,
             DropWeight = weight,
             MinAreaLevel = minArea,
