@@ -38,6 +38,8 @@
 
     <!-- Copy the unified dual-side mod.json alongside endlessstrand.Client.dll for the LECE ClientModLoader. -->
     <None Include="..\mod.json" Link="mod.json" Condition="Exists('..\mod.json')" CopyToOutputDirectory="PreserveNewest" />
+    <!-- v42: the Chinese and Russian text (English line -> translation), read from the assembly. -->
+    <EmbeddedResource Include="lang\*.tsv" LogicalName="es.%(Filename).tsv" WithCulture="false" />
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
   <PropertyGroup Condition="'$(_Sdk)' == ''">

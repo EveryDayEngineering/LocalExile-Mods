@@ -1,0 +1,916 @@
+# Endless Strand ru: English<TAB>translation. "{0}" = a value, "{0?}" = an optional part.
+Current  (life, XP, Depth)	Течение  (здоровье, опыт, глубина)
+Fate  (picks)	Судьба  (выборы)
+Hoard  (boss loot)	Клад  (добыча с боссов)
+Endless Haul	Бесконечная добыча
+Endless Strand	Бесконечное взморье
+Endless	Бесконечность
+Strand	Взморье
+Zone {0}	Зона {0}
+Depth {0}	Глубина {0}
+Best {0?}	Рекорд {0}
+Bank	Банк
+Danger	Опасность
+Next	Далее
+Depth	Глубина
+STRAND {0} CLEARED	ВЗМОРЬЕ {0} ПРОЙДЕНО
+ZONE {0} CLEARED	ЗОНА {0} ПРОЙДЕНА
+Pick Reward	Выбрать награду
+Next Strand	Следующее взморье
+Next Zone	Следующая зона
+Then Next Strand	Затем следующее взморье
+Opens the next zone	Открывает следующую зону
+Straight into Strand {0}	Сразу во взморье {0}
+On to zone {0}	Дальше, в зону {0}
+Hideout	Убежище
+Portal Home	Портал домой
+Keep Going	Продолжить
+This Strand stays open	Это взморье останется открытым
+Cash out the bank	Забрать банк
+Stay in this area	Остаться здесь
+none yet	пока нет
+(depth)	(глубина)
+Lilly has {0} reward{1?} in your hideout	Наград у Лилли в убежище: {0}
+Milestone: {0}	Рубеж: {0}
+{0} portal{1?} left	Порталов осталось: {0}
+Map: {0}	Карта: {0}
+YOUR BONUSES	ВАШИ БОНУСЫ
+DANGER	ОПАСНОСТЬ
+LOOT	ДОБЫЧА
+UP NEXT	ДАЛЕЕ
+Prestige ({0} to spend)	Престиж (очков: {0})
+Prestige	Престиж
+Strand Forge ({0} Fuel)	Кузня взморья (топливо: {0})
+Favorite map: {0}	Любимая карта: {0}
+Monastery of the Keepers (Genesis Tree)	Монастырь Хранителей (Древо Генезиса)
+Monastery of the Keepers: complete a Breach to unlock	Монастырь Хранителей: пройдите Разлом, чтобы открыть
+How Endless Strand works	Как устроено Бесконечное взморье
+Choose your pick ({0} waiting)	Сделайте выбор (ожидает: {0})
+Choose your pick	Сделайте выбор
+Click again	Нажмите ещё раз
+Re-roll Strand	Перебросить взморье
+Costs 1 Depth	Стоит 1 глубину
+Back to your hideout	Назад в убежище
+Start Endless run	Начать бесконечный забег
+Best run: {0} zones	Лучший забег: зон — {0}
+No run yet	Забегов ещё не было
+Focus: {0}	Фокус: {0}
+Repeat on	Повтор вкл.
+Collecting...	Сбор...
+Collect Haul	Забрать добычу
+Send to your stash tabs	Отправить во вкладки тайника
+Prestige  -  rank {0}	Престиж  -  ранг {0}
+Points to spend: {0}   (earned {1}: 2 per prestige rank, +1 at ranks 5 and 10)	Очков к распределению: {0}   (получено {1}: 2 за каждый ранг престижа, +1 на рангах 5 и 10)
+Each node needs the one above it.  Respec (Orb of Regret) and Retire (Prophecy): talk to Navali.	Каждому узлу нужен узел над ним.  Сброс (Сфера раскаяния) и отставка (Пророчество): поговорите с Навали.
+Start	Начало
+Welcome to the Endless Strand	Добро пожаловать на Бесконечное взморье
+No campaign. One map, over and over, from level 1 to 100. Every boss you kill takes you one Depth deeper, and deeper Strands hit harder and drop more.	Без кампании. Одна карта, снова и снова, с 1 по 100 уровень. Каждый убитый босс уводит вас на одну глубину дальше, а более глубокие взморья бьют сильнее и дают больше добычи.
+Your hideout is home. Kill the Strand's boss, then pick Next Strand or Hideout on the cleared card (or use your own portal). In the hideout, the green Next Strand button at the bottom opens the next one.	Ваш дом — убежище. Убейте босса взморья, затем на карточке прохождения выберите «Следующее взморье» или «Убежище» (или откройте свой портал). В убежище следующее взморье открывает зелёная кнопка «Следующее взморье» внизу.
+Your first Strand has a starting chest. Divination cards drop in every Strand: turn them in at Lilly or Navali.	В первом взморье есть стартовый сундук. Гадальные карты падают в каждом взморье: обменивайте их у Лилли или Навали.
+Quests, passive points and Labyrinth points come by themselves as you level. The ascendancy picker opens in your hideout.	Задания, очки умений и очки Лабиринта приходят сами по мере роста уровня. Выбор класса возвышения открывается в убежище.
+The squares beside Next Strand only show in your hideout. This window is always on the ? square.	Квадраты рядом со «Следующим взморьем» видны только в убежище. Это окно всегда открывается квадратом «?».
+Every Strand matches your level, so you can't outlevel it. Kill its boss: Depth +1 and a portal home opens.	Каждое взморье подстраивается под ваш уровень, перерасти его нельзя. Убейте босса: глубина +1, и открывается портал домой.
+Strand Tier = 1 + Depth / 5 (Tier 1 to 16). Higher tiers make curses, boons and boss loot bigger.	Ярус взморья = 1 + глубина / 5 (ярусы с 1 по 16). Чем выше ярус, тем сильнее проклятия, дары и добыча с боссов.
+Every 5th Depth adds a Strand mod for good (tougher monsters, rare packs...) with extra quantity and rarity on top.	Каждая 5-я глубина навсегда добавляет свойство взморья (сильнее монстры, редкие группы...) с дополнительным количеством и редкостью предметов.
+Champion Strands: big rares with their own packs along the way. Kill one and you steal one of its mods for your next Strand.	Взморья чемпионов: большие редкие монстры со своими группами по пути. Убейте одного — и заберёте одно из его свойств на следующее взморье.
+Re-roll: a new layout for the open Strand, costs 1 Depth (click twice).	Переброс: новая планировка открытого взморья, стоит 1 глубину (нажать дважды).
+Dying too many times in one Strand loses the run and 3 Depth.	Слишком много смертей в одном взморье — забег потерян и минус 3 глубины.
+Picks	Выборы
+Picks: boons and curses	Выборы: дары и проклятия
+Every clear earns a pick. Back home, take 1 of 3 cards: a boon for you and a curse for the monsters, both bigger on bigger cards.	Каждое прохождение даёт выбор. Дома возьмите 1 из 3 карт: дар для вас и проклятие для монстров — на больших картах оба сильнее.
+They stack, they grow with Strand Tier, and they stay until you die. Death wipes them all.	Они суммируются, растут вместе с ярусом взморья и держатся до вашей смерти. Смерть стирает их все.
+Closed the window? The cards square at the bottom reopens it.	Закрыли окно? Квадрат с картами внизу откроет его снова.
+Don't sit on it: a pick you haven't taken is gone once you enter the next Strand.	Не тяните: невзятый выбор пропадает, как только вы войдёте в следующее взморье.
+Sometimes there's a currency card instead. Take it and the stack drops at your feet in the next Strand.	Иногда вместо этого предлагается карта с валютой. Возьмите её — и стопка упадёт к вашим ногам в следующем взморье.
+Sometimes one card is Greed: no boon, but more item quantity and rarity (pack size too from Depth 68), paid with two curses.	Иногда одна из карт — Алчность: без дара, но с большим количеством и редкостью предметов (с 68-й глубины ещё и размер групп), ценой двух проклятий.
+Pacts	Пакты
+Pacts: league mechanics	Пакты: механики лиг
+Every 5th clear the pick is a Pact: Breach, Abyss, Ritual, Essence, Strongbox, Beyond, Domination, Torment, Harbinger, Legion or Delirium in every Strand.	Каждое 5-е прохождение выбор — это пакт: Разлом, Бездна, Ритуал, Сущность, Сундук, Запределье, Господство, Терзание, Предвестник, Легион или Делириум в каждом взморье.
+Tier I to III from picks (IV through the Forge), up to 4 Pacts. Each one also makes monsters tougher.	Ярусы с I по III — из выборов (IV — через Кузню), до 4 пактов. Каждый также делает монстров сильнее.
+Death drops every Pact one tier, never below I. Removing one in the Forge costs a lot of Fuel.	Смерть понижает каждый пакт на один ярус, но не ниже I. Удаление пакта в Кузне стоит много топлива.
+Pacts feed the boss's chase roll: Exalted, Divine, Annulment, Stacked Decks and higher-level uniques.	Пакты усиливают бросок за трофеем с босса: Сферы возвышения, Божественные сферы, Сферы отмены, Колоды карт и уникальные предметы высокого уровня.
+Forge	Кузня
+The Strand Forge (coin square)	Кузня взморья (квадрат с монетой)
+Boosts: spend normal currency from your stash on quantity, rarity, currency, uniques, pack size, rare packs or a better chase roll.	Усиления: тратьте обычную валюту из тайника на количество, редкость, валюту, уникальные предметы, размер групп, редкие группы или лучший бросок за трофеем.
+A boost only lasts your next Strand, and every boost also buffs the monsters.	Усиление действует только на следующее взморье, и каждое усиление также усиливает монстров.
+Pacts tab: Fuel (Rogue's Markers) buys Empower, Reroll or Vaal a bonus, Ascend to IV and Seal (skip one death's tier drop).	Вкладка «Пакты»: топливо (Разбойничьи жетоны) покупает усиление, переброс или осквернение бонуса, повышение до IV и печать (пропуск понижения яруса за одну смерть).
+Fuel drops from Strand bosses, Strongboxes and Beyond demons. Melt turns scarabs, vessels and leftover splinters into Fuel.	Топливо падает с боссов взморья, из сундуков и с демонов Запределья. Переплавка превращает скарабеев, сосуды и лишние осколки в топливо.
+Focus tab: pick 1 of 3 maps (5 Fuel for 3 new ones). For 40 Fuel your next 5 Strands drop that map's divination cards, with a better card chance. A death there uses one up; Repeat renews it.	Вкладка «Фокус»: выберите 1 из 3 карт (5 топлива за 3 новые). За 40 топлива следующие 5 взморий дают гадальные карты этой карты с повышенным шансом. Смерть там тратит одно взморье; повтор продлевает фокус.
+Endless runs (orb square)	Бесконечные забеги (квадрат со сферой)
+A separate run that never touches your Depth: zone after zone of Endless Ledge and maps, from zone 1 every time.	Отдельный забег, который не трогает вашу глубину: зона за зоной Бесконечного утеса и карт, каждый раз с 1-й зоны.
+Each zone: kill the boss, take the pick (required), keep going. Monsters gain life and damage every zone; every 10 zones adds more rare packs.	Каждая зона: убейте босса, сделайте выбор (обязательно), идите дальше. Монстры получают здоровье и урон с каждой зоной; каждые 10 зон добавляют редкие группы.
+Each clear adds loot to your bank. Portal home and it goes into an Endless Haul stash tab. Die and the bank is lost.	Каждое прохождение добавляет добычу в банк. Вернитесь порталом домой — и она попадёт во вкладку тайника «Бесконечная добыча». Умрёте — банк потерян.
+Zones 10, 20, 30, 40 and 50 each give a Prestige tree point, kept for good.	Зоны 10, 20, 30, 40 и 50 дают по очку дерева престижа, навсегда.
+Endless uniques unlock at zones 15, 25, 35 and 50: claim one free copy of each on the Endless window's Rewards tab. More can drop in runs, into the bank.	Бесконечные уникальные предметы открываются на зонах 15, 25, 35 и 50: заберите по одной бесплатной копии каждого во вкладке «Награды» окна бесконечного забега. Ещё больше может выпасть в забегах, в банк.
+The E square opens the Endless window: Run, Rewards and Records.	Квадрат E открывает окно бесконечного забега: Забег, Награды и Рекорды.
+Prestige (Navali)	Престиж (Навали)
+At level 80 (+2 for each prestige after), retire on the Prestige square's Retire tab (or take Navali's Prophecy): your gear goes to a Prestige N stash tab and you start again at level 1. Take your jewels out of the passive tree first.	На 80-м уровне (+2 за каждый следующий престиж) уйдите в отставку во вкладке «Отставка» квадрата престижа (или возьмите Пророчество у Навали): ваше снаряжение уйдёт во вкладку тайника «Престиж N», а вы начнёте заново с 1-го уровня. Сначала выньте самоцветы из дерева умений.
+Every prestige gives points for the Prestige tree: experience, life, loot, chase rolls, extra pick cards and more. Spend them on the Prestige square.	Каждый престиж даёт очки для дерева престижа: опыт, здоровье, добыча, броски за трофеем, дополнительные карты выбора и не только. Тратьте их в квадрате престижа.
+Respec on the Tree tab (or Navali's Orb of Regret) resets the tree for free.	Сброс во вкладке «Древо» (или Сфера раскаяния у Навали) бесплатно обнуляет дерево.
+Retiring wipes Pacts and the Forge. Your tree, stash and records stay.	Отставка стирает пакты и Кузню. Дерево, тайник и рекорды остаются.
+Maps	Карты
+Favorite map (map square)	Любимая карта (квадрат с картой)
+Unlocks at Prestige 1: the map square in your hideout picks the map your normal Strands use.	Открывается на престиже 1: квадрат с картой в убежище выбирает карту для ваших обычных взморий.
+Strand, Jungle Valley, Toxic Sewer, Alleyways, Mesa, Port, Promenade, Beach or Atoll. Swaps are free, in the hideout.	Взморье, Долина джунглей, Клоака, Переулок, Плоский холм, Порт, Прогулочный парк, Пляж или Атолл. Смена бесплатна, в убежище.
+A swap applies to your next Strand: one already open keeps its map.	Смена действует на следующее взморье: уже открытое сохраняет свою карту.
+Champion Strands always use the Strand, and Endless runs keep their own maps.	Взморья чемпионов всегда используют Взморье, а бесконечные забеги — свои карты.
+Mods	Моды
+Endless Strand: how it works	Бесконечное взморье: как это устроено
+More questions or a bug? Post in the Endless Strand forum thread.	Есть вопросы или нашли ошибку? Пишите в теме Endless Strand на форуме.
+Always on the ? square	Всегда под квадратом «?»
+Endless Records	Рекорды бесконечных забегов
+#   Name	#   Имя
+Best	Рекорд
+Level	Уровень
+Ascendancy	Возвышение
+Favorite Map	Любимая карта
+Your normal Strands open on this map. Champion Strands and Endless keep their own.	Ваши обычные взморья открываются на этой карте. Взморья чемпионов и бесконечные забеги сохраняют свои.
+Current map	Текущая
+SMALL	МАЛАЯ
+MEDIUM	СРЕДНЯЯ
+LARGE	БОЛЬШАЯ
+A random item	Случайный предмет
+Drops from Strand Tier {0}	Падает с яруса взморья {0}
+Boosts	Усиления
+Focus	Фокус
+Take {0} instead of a pick	Взять {0} вместо выбора
+Click again to take {0}. You keep it until you prestige.	Нажмите ещё раз, чтобы взять {0}. Он останется до престижа.
+Take {0}: click twice	Взять {0}: нажать дважды
+Take {0} with its curse, {1}	Взять {0} вместе с проклятием: {1}
+Hide it. Next Zone opens it again.	Скрыть. «Следующая зона» откроет снова.
+Keep the pick for later: talk to Lilly. It is lost once you enter the next Strand.	Отложить выбор: поговорите с Лилли. Он пропадёт, когда вы войдёте в следующее взморье.
+Sure? Click again	Уверены? Нажмите ещё раз
+Upgrade	Улучшить
+Take	Взять
+Pick one to go on to the next zone.	Выберите одну, чтобы пройти в следующую зону.
+Later keeps the pick until you enter the next Strand.	«Позже» сохраняет выбор до входа в следующее взморье.
+Reroll all: {0} Fuel	Перебросить все: {0} топлива
+Rerolled	Переброшено
+Reroll: {0} Fuel	Переброс: {0} топлива
+Hide	Скрыть
+Later	Позже
+Strand Forge	Кузня взморья
+Pay {0} {1}: roll {2}, replaces your {3}{4}, up or down	Заплатить {0} × {1}: бросок {2}, заменяет ваши {3}{4}, вверх или вниз
+Pay {0} {1}: roll {2}	Заплатить {0} × {1}: бросок {2}
+Needs {0} {1}. Your stash has {2}	Нужно {0} × {1}. В тайнике: {2}
+{0}: your {1}{2} is already as good as this gets	{0}: ваши {1}{2} — уже максимум
+Needs {0} Fuel. Your stash has {1}	Нужно топлива: {0}. В тайнике: {1}
+Click again: {0} replaces {1} ({2} Strand{3?} left) for {4} Fuel	Нажмите ещё раз: {0} заменит {1} (осталось взморий: {2}) за {4} топлива
+Pay {0} Fuel: Focus {1} for your next {2} Strands. Replaces {3} (click twice).	Заплатить {0} топлива: фокус на {1} на следующие взморья ({2}). Заменяет {3} (нажать дважды).
+Pay {0} Fuel: Focus {1} for your next {2} Strands.	Заплатить {0} топлива: фокус на {1} на следующие взморья ({2}).
+Pay {0} Fuel: three new maps	Заплатить {0} топлива: три новые карты
+Repeat: when your Focus runs out, it renews on the same map\nfor {0} more Strands and takes {1} Fuel from your stash.\nNo Fuel in the stash: the Focus just ends.	Повтор: когда фокус закончится, он продлится на той же карте\nещё на {0} взм. и возьмёт {1} топлива из тайника.\nНет топлива в тайнике — фокус просто закончится.
+Repeat: renews the same Focus when it runs out, paid from your stash	Повтор: продлевает тот же фокус, когда он закончится, оплата из тайника
+Click again: remove {0} for {1} Fuel. It can't be undone.	Нажмите ещё раз: удалить {0} за {1} топлива. Это нельзя отменить.
+Remove {0} and free its slot. Its Empower, seal and upgrades are lost.	Удалить {0} и освободить ячейку. Его усиление, печать и улучшения пропадут.
+You have {0} gold	У вас {0} золота
+Takes every scarab, vessel, splinter, shard and scrap in your stash	Забирает всех скарабеев, сосуды, осколки, частицы и обрывки из тайника
+STRAND FORGE	КУЗНЯ ВЗМОРЬЯ
+No Pacts yet. You pick one at every 5th Depth.	Пактов пока нет. Вы выбираете пакт на каждой 5-й глубине.
+Focus is off.	Фокус выключен.
+No Focus	Нет фокуса
+Pick a map below: your next {0} Strands drop its divination cards, +{1}% card chance.	Выберите карту ниже: следующие взморья ({0}) дадут её гадальные карты, +{1}% к шансу карт.
+{0} Strand{1?} left{2?}	Осталось взморий: {0}{2}
+after this one	после этого
+Used up: renews next Strand for {0} Fuel	Израсходован: продлится в следующем взморье за {0} топлива
+Used up: ends next Strand	Израсходован: закончится в следующем взморье
++{0}% cards. Death costs 1.	+{0}% карт. Смерть стоит 1.
+Death in a Focused Strand costs 1 of its Strands.	Смерть во взморье с фокусом стоит одно его взморье.
+Repeat?	Повтор?
+Sure?	Уверены?
+{0} Fuel	{0} топлива
+Each map lists the cards your next Strand can drop (Tier {0}).	Для каждой карты указаны гадальные карты, которые может дать следующее взморье (ярус {0}).
+Higher Tiers unlock more of a map's cards.	Более высокие ярусы открывают больше карт этой карты.
+New maps	Новые карты
+Remove: {0} Fuel	Удалить: {0} топлива
+BONUSES	БОНУСЫ
+Best roll	Лучший бросок
+Beaten	Превзойдён
+{0} held	{0} в наличии
+Working...	Работаем...
+A Focus swaps your Strands' divination cards for one map's. Buying again replaces it.	Фокус заменяет гадальные карты ваших взморий картами одной карты. Повторная покупка заменяет его.
+Upgrades last until you retire. Each one costs more the next time.	Улучшения действуют до отставки. Каждое следующее стоит дороже.
+Boosts last one Strand, and so do the monster buffs. Buying again rerolls it, up or down.	Усиления действуют одно взморье, как и усиления монстров. Повторная покупка перебрасывает значение, вверх или вниз.
+Fuel in your stash	Топливо в тайнике
+Buy {0} Fuel	Купить {0} топлива
+{0} gold	{0} золота
+Melt junk	Переплавить хлам
+Gives {0} Fuel	Даст {0} топлива
+Nothing to melt	Нечего переплавлять
+Tree	Древо
+Retire	Отставка
+Emblems	Эмблемы
+History	История
+Fate	Судьба
+Hoard	Клад
+Current	Течение
+now {0}	сейчас {0}
+next {0}	далее {0}
+Free. Gives back every point you spent. Click twice.	Бесплатно. Возвращает все потраченные очки. Нажать дважды.
+Nothing spent yet.	Пока ничего не потрачено.
+Prestige {0}	Престиж {0}
+No Prestige yet	Престижа пока нет
+{0} point{1?} to spend  ·  {2} of {3} spent	Очков к распределению: {0}  ·  потрачено {2} из {3}
+Prestige {0} ready!	Престиж {0} готов!
+Prestige {0} at level {1}  (you: {2})	Престиж {0} на уровне {1}  (у вас: {2})
+Buy  ·  {0} pts	Купить  ·  {0} оч.
+Buy	Купить
+Maxed	Максимум
+Owned	Получено
+Locked	Закрыто
+Respec	Сброс
+Reach level {0?} and retire on the Retire tab to earn your first points.	Достигните {0}-го уровня и уйдите в отставку во вкладке «Отставка», чтобы получить первые очки.
+Each node needs the one before it. Hover a node to see what it does.	Каждому узлу нужен предыдущий. Наведите на узел, чтобы увидеть, что он даёт.
+Deep Current needs {0} points spent. Hover a node to see what it does.	Глубинному течению нужно {0} потраченных очков. Наведите на узел, чтобы увидеть, что он даёт.
+Nothing here yet. Retire once and Prestige 1 shows up.	Здесь пока пусто. Уйдите в отставку один раз — и появится Престиж 1.
+Best Depth {0}	Лучшая глубина {0}
+70 in {0}	70 за {0}
+90 in {0}	90 за {0}
+100 in {0}	100 за {0}
+no level times	нет данных о времени
+Your last 9 of {0} prestiges.	Ваши последние 9 из {0} престижей.
+One row per prestige: best Depth and how fast you got to 70, 90 and 100.	По строке на престиж: лучшая глубина и скорость до 70, 90 и 100 уровня.
+You get	Вы получите
+You keep	Вы сохраните
+You lose	Вы потеряете
++{0} tree points	+{0} очк. дерева
+The Prestige {0} emblem	Эмблема престижа {0}
+Your Prestige tree and its points	Дерево престижа и его очки
+Your stash and gold	Тайник и золото
+Endless records	Рекорды бесконечных забегов
+Your level: back to 1 with the class start kit	Уровень: снова 1 со стартовым набором класса
+Your gear: moved to a new Prestige stash tab	Снаряжение: переносится в новую вкладку тайника «Престиж»
+Depth, picks, Pacts and Forge boosts	Глубина, выборы, пакты и усиления Кузни
+You are logged out: pick your character again	Вы выйдете из игры: выберите персонажа снова
+Ready: you are level {0}.	Готово: у вас {0}-й уровень.
+Not ready yet.	Пока не готово.
+Retire to Prestige {0}	Отставка до престижа {0}
+Sure? This resets your character to level 1.	Уверены? Это вернёт персонажа на 1-й уровень.
+Keep playing	Продолжить играть
+Yes, retire ({0})	Да, в отставку ({0})
+Yes, retire	Да, в отставку
+You can also retire by talking to Navali in your hideout.	Уйти в отставку можно и через разговор с Навали в убежище.
+Prestige 15+	Престиж 15+
+A new emblem every prestige. Each colour comes with wings, then a crown.	Новая эмблема за каждый престиж. Каждый цвет сначала получает крылья, потом корону.
+(owned)	(получено)
+Buy ({0} pts)	Купить ({0} оч.)
+now: {0}	сейчас: {0}
+next: {0}	далее: {0}
+now	сейчас
+next	далее
+Run	Забег
+Rewards	Награды
+Records	Рекорды
+The Long Way Down	Долгий путь вниз
+160-200% evasion, 55-75 life, 30-40% cold res, 30-35% move speed. Killed recently: +15% move speed and 30-40% damage. Can't be slowed below base speed.	160-200% к уклонению, 55-75 к здоровью, 30-40% к сопротивлению холоду, 30-35% к скорости передвижения. Если недавно убивали: +15% к скорости передвижения и 30-40% к урону. Нельзя замедлить ниже базовой скорости.
+Nothing Behind You	Ничего позади
+5-7% life, 15-20 to all attributes, 17-23% chaos res, 20-25% damage, 10-15% attack and cast speed. Skills chain +1 time.	5-7% к здоровью, 15-20 ко всем характеристикам, 17-23% к сопротивлению хаосу, 20-25% к урону, 10-15% к скорости атаки и чар. Умения отражаются ещё 1 раз.
+Last Light Out	Последний свет
+10-16 to all attributes, 50-70 life, 10-15% all res. Count as on low life while not on full life. On low life: 60-80% damage and Onslaught.	10-16 ко всем характеристикам, 50-70 к здоровью, 10-15% ко всем сопротивлениям. Считается, что у вас мало здоровья, когда оно не полное. При малом здоровье: 60-80% к урону и Натиск.
+Breakwater	Волнорез
+150-200% evasion and ES, 60-80 life, 20-30% fire and lightning res, 6-10% attack and cast speed, 15-20% area. 20-30% chance kills explode for a quarter of their life as chaos.	150-200% к уклонению и энергетическому щиту, 60-80 к здоровью, 20-30% к сопротивлению огню и молнии, 6-10% к скорости атаки и чар, 15-20% к области действия. 20-30% шанс, что убитые взрываются на четверть своего здоровья в виде урона хаосом.
+Each zone cleared: monsters get +2% life and +1% damage	Каждая пройденная зона: монстры получают +2% здоровья и +1% урона
+Every 10 zones: +1 rare pack and +5% pack size	Каждые 10 зон: +1 редкая группа и +5% к размеру групп
+One pick per zone, and a Pact pick every 5th zone	Один выбор за зону и пакт каждую 5-ю зону
+The bank grows every zone: a portal home pays it out	Банк растёт с каждой зоной: портал домой выплачивает его
+Death loses the bank. Tree points and records stay	Смерть — банк потерян. Очки дерева и рекорды остаются
+Closes your open Strand for free (you keep its Depth). Click twice.	Бесплатно закрывает открытое взморье (глубина сохраняется). Нажать дважды.
+A fresh run from zone 1, with its own Depth, picks and Pacts.	Новый забег с 1-й зоны, со своей глубиной, выборами и пактами.
+Free, once. Goes to your inventory, or the Endless Rewards stash tab if it's full.	Бесплатно, один раз. Попадает в инвентарь или, если он полон, во вкладку тайника «Бесконечные награды».
+Best run: zone {0}	Лучший забег: зона {0}
+Tree points from Endless: {0} of 5	Очки дерева за бесконечные забеги: {0} из 5
+YOUR BEST	ВАШ РЕКОРД
+NEXT REWARD	СЛЕДУЮЩАЯ НАГРАДА
+Tree point at zone {0}  ·  {1} to go	Очко дерева на зоне {0}  ·  осталось {1}
+All 5 tree points earned	Все 5 очков дерева получены
+{0} unlocks at zone {1}  ·  {2} to go	{0} открывается на зоне {1}  ·  осталось {2}
+Every Endless unique unlocked	Все бесконечные уникальные предметы открыты
+Chase rolls (Exalted, Divine, Annulment, Stacked Decks) from zone 10	Броски за трофеем (Сферы возвышения, Божественные сферы, Сферы отмены, Колоды карт) с 10-й зоны
+RULES	ПРАВИЛА
+Starting closes your open Strand (free: you keep Depth {0})	Начало закроет открытое взморье (бесплатно: глубина {0} сохраняется)
+Click again to start	Нажмите ещё раз, чтобы начать
+Clear each zone's boss and take your pick to go on. Portal home to cash out the bank.	Убивайте босса каждой зоны и делайте выбор, чтобы идти дальше. Портал домой — забрать банк.
+Unlocks at zone {0}	Открывается на зоне {0}
+Claimed	Получено
+Claim	Забрать
+You: zone {0}	Вы: зона {0}
+TREE POINTS	ОЧКИ ДЕРЕВА
+{0} of 5 earned	Получено {0} из 5
+DROP ODDS	ШАНС ВЫПАДЕНИЯ
+Clearing a unique's unlock zone: 25% for that one. Every other zone from 15: 5%, plus 1% a zone past 15 (up to 30%), for any you've unlocked. Uniques go into the bank: death loses them.	Прохождение зоны открытия уникального предмета: 25% на него. Любая другая зона с 15-й: 5% плюс 1% за каждую зону после 15-й (до 30%) на любой открытый вами. Уникальные предметы идут в банк: смерть их забирает.
+Unlock a unique to claim one free copy. More drop in runs. Hover a card for its lines.	Откройте уникальный предмет, чтобы забрать одну бесплатную копию. Ещё больше падает в забегах. Наведите на карточку, чтобы увидеть свойства.
+No runs yet. Start one on the Run tab.	Забегов пока нет. Начните во вкладке «Забег».
+Name	Имя
+Top {0} of {1}{2?}. Every league character with a run, best first.	Топ {0} из {1}{2}. Все персонажи лиги с забегом, лучшие первыми.
+{0} x{1}	{0} x{1}
+level {0} {1}	ур. {0}: {1}
+your row last	ваша строка последней
+Every league character with a run, best first.	Все персонажи лиги с забегом, лучшие первыми.
+Greed	Алчность
+Fortune	Удача
+Bounty	Щедрость
+Teeming	Толпы
+Elite Hunt	Охота на элиту
+Swarm	Рой
+Diviner	Прорицатель
+Boss Tithe	Десятина босса
+Fracturing	Раскол
+Trophy Hunter	Охотник за трофеями
+{0}% increased item quantity	{0}% повышение количества предметов
+{0}% increased item rarity	{0}% повышение редкости предметов
+{0}% increased pack size	{0}% повышение размера групп
+Fury	Ярость
+Haste	Спешка
+Precision	Точность
+{0}% increased damage	{0}% повышение урона
+{0}% increased attack and cast speed	{0}% повышение скорости атаки и чар
+Reach	Охват
+{0}% increased area of effect	{0}% повышение области действия
+{0}% increased critical strike chance	{0}% повышение шанса критического удара
+Fleet	Быстроногость
+{0}% increased movement speed	{0}% повышение скорости передвижения
+Vigor	Живучесть
+{0}% increased maximum life	{0}% повышение максимума здоровья
+Split	Расщепление
++{0} projectile	+{0} снаряд
+Alchemist	Алхимик
+{0}% increased flask effect	{0}% повышение действия флаконов
+Tempo	Темп
+{0}% increased cooldown recovery rate	{0}% повышение скорости восстановления умений
+Mending	Исцеление
+{0}% increased life and ES recovery rate	{0}% повышение скорости восстановления здоровья и ЭЩ
+{0}% increased number of rare packs	{0}% повышение числа редких групп
+{0}% increased number of magic packs	{0}% повышение числа магических групп
+{0}% increased divination card drop chance	{0}% повышение шанса выпадения гадальных карт
+Strand boss drops +{0} currency item	с босса взморья падает +{0} предмет валюты
+rares have {0}% chance to fracture on death	редкие монстры с шансом {0}% раскалываются при смерти
+{0}% chance to gain a rare's mods for 20s on kill	{0}% шанс при убийстве получить свойства редкого монстра на 20 с
+Fragile	Хрупкость
+{0}% increased damage taken	{0}% повышение получаемого урона
+Dull	Тупость
+{0}% reduced damage	{0}% снижение урона
+Sluggish	Вялость
+{0}% reduced movement speed	{0}% снижение скорости передвижения
+Heavy Hands	Тяжёлые руки
+{0}% reduced attack and cast speed	{0}% снижение скорости атаки и чар
+Savage	Свирепость
+monsters deal {0}% increased damage	{0}% повышение урона монстров
+Stubborn	Упорство
+monsters have {0}% increased life	у монстров {0}% повышение здоровья
+Poverty	Бедность
+{0}% reduced item rarity	{0}% снижение редкости предметов
+Frenzied	Неистовство
+Swift	Стремительность
+Burning	Пылание
+monsters gain {0}% of physical as extra fire	монстры получают {0}% физического урона в виде доп. урона от огня
+Freezing	Мороз
+monsters gain {0}% of physical as extra cold	монстры получают {0}% физического урона в виде доп. урона от холода
+Shocking	Шок
+monsters gain {0}% of physical as extra lightning	монстры получают {0}% физического урона в виде доп. урона от молнии
+Toxic	Токсичность
+monsters gain {0}% of physical as extra chaos	монстры получают {0}% физического урона в виде доп. урона хаосом
+Volley	Залп
+monsters fire {0} additional projectile	монстры выпускают дополнительных снарядов: {0}
+Chaining	Цепь
+monster skills chain {0} additional time	умения монстров отражаются дополнительно: {0}
+Warded	Защищённость
+Shielded	Щит
+Unwavering	Непоколебимость
+monsters cannot be stunned	монстров нельзя оглушить
+Thieving	Воровство
+monsters steal charges on hit	монстры крадут заряды при попадании
+Blinding	Ослепление
+monsters have {0}% chance to blind on hit	у монстров {0}% шанс ослепить при попадании
+Vulnerable	Уязвимость
+you are cursed with level {0} Vulnerability	на вас проклятие «Уязвимость» {0}-го уровня
+Shackled	Скованность
+you are cursed with level {0} Temporal Chains	на вас проклятие «Путы времени» {0}-го уровня
+Weakened	Ослабление
+you are cursed with level {0} Elemental Weakness	на вас проклятие «Стихийная слабость» {0}-го уровня
+Parched	Жажда
+{0}% reduced flask effect	{0}% снижение действия флаконов
+Withered	Иссушение
+{0}% reduced life and ES recovery rate	{0}% снижение скорости восстановления здоровья и ЭЩ
+Leechless	Без похищения
+{0}% reduced maximum leech rate	{0}% снижение максимальной скорости похищения
+Piercing	Пронзание
+Armoured	Бронированность
+Hardy	Стойкость
+Brutal	Жестокость
+Rare packs	Редкие группы
+Magic packs	Магические группы
+Crowded	Толчея
+Elite	Элита
+Wisdom	Мудрость
+Executioner	Палач
+Bulwark	Оплот
+Culling	Добивание
+Exposed	Открытость
+Drained	Истощение
+Hexproof	Защита от проклятий
+Dim	Тусклость
+(+{0}% quantity, +{1}% rarity)	(+{0}% количества, +{1}% редкости)
+only in your hideout	только в убежище
+no pick waiting	нет ожидающего выбора
+another window is open	открыто другое окно
+{0}% damage	{0}% к урону
+{0}% area of effect	{0}% к области действия
+{0}% critical strike chance	{0}% к шансу критического удара
+{0}% movement speed	{0}% к скорости передвижения
+{0}% damage taken	{0}% к получаемому урону
+{0} projectile	{0} снаряд
+{0}% item rarity	{0}% к редкости предметов
+{0}% item quantity	{0}% к количеству предметов
+{0}% experience	{0}% к опыту
+{0}% maximum life	{0}% к максимуму здоровья
+Monsters take {0}% more damage	Монстры получают на {0}% больше урона
+Monsters have {0}% less life	У монстров на {0}% меньше здоровья
+Monsters deal {0}% less damage	Монстры наносят на {0}% меньше урона
+{0}% area of effect (final)	{0}% к области действия (итог)
+{0}% flask effect (final)	{0}% к действию флаконов (итог)
+{0}% cooldown recovery (final)	{0}% к восстановлению умений (итог)
+{0}% life/ES recovery (final)	{0}% к восстановлению здоровья/ЭЩ (итог)
+{0}% maximum leech rate	{0}% к максимальной скорости похищения
+Monsters have {0}% more life	У монстров на {0}% больше здоровья
+Monsters deal {0}% more damage	Монстры наносят на {0}% больше урона
+Monsters {0}% attack/cast speed	Монстры: {0}% к скорости атаки/чар
+Monsters {0}% movement speed	Монстры: {0}% к скорости передвижения
+Monsters {0}% phys as fire	Монстры: {0}% физ. урона как огонь
+Monsters {0}% phys as cold	Монстры: {0}% физ. урона как холод
+Monsters {0}% phys as lightning	Монстры: {0}% физ. урона как молния
+Monsters {0}% phys as chaos	Монстры: {0}% физ. урона как хаос
+Monsters {0} projectile	Монстры: снаряды {0}
+Monster skills {0} chain	Умения монстров: отражения {0}
+Monsters {0}% elemental/chaos res	Монстры: {0}% к сопротивлению стихиям/хаосу
+Monsters {0}% life as ES	Монстры: {0}% здоровья как ЭЩ
+Monsters cannot be stunned	Монстров нельзя оглушить
+Monsters steal charges	Монстры крадут заряды
+Monsters {0}% blind on hit	Монстры: {0}% ослепить при попадании
+Monsters are hexproof	Монстры невосприимчивы к проклятиям
+Vulnerability level {0}	Уязвимость, уровень {0}
+Temporal Chains level {0}	Путы времени, уровень {0}
+Elemental Weakness level {0}	Стихийная слабость, уровень {0}
+Monsters penetrate {0}% elemental res	Монстры пробивают {0}% сопротивления стихиям
+Monsters {0}% phys damage reduction	Монстры: {0}% к снижению физ. урона
+Monsters {0}% ignite/freeze/shock chance	Монстры: {0}% к шансу поджога/заморозки/шока
+Monsters take {0}% increased damage	Монстры получают {0}% повышение урона
+Monsters deal {0}% reduced damage	{0}% снижение урона монстров
+Monsters have {0}% reduced life	У монстров {0}% снижение здоровья
+Monsters deal {0}% increased damage	Монстры наносят {0}% повышение урона
+Monsters have {0}% increased life	У монстров {0}% повышение здоровья
+{0}% flask effect	{0}% к действию флаконов
+{0}% cooldown recovery rate	{0}% к скорости восстановления умений
+{0}% life recovery rate	{0}% к скорости восстановления здоровья
+{0}% ES recovery rate	{0}% к скорости восстановления ЭЩ
+Greed: {0}% item quantity	Алчность: {0}% к количеству предметов
+Greed: {0}% item rarity	Алчность: {0}% к редкости предметов
+Greed: {0}% pack size (Depth 68+)	Алчность: {0}% к размеру групп (глубина 68+)
+{0}% attack and cast speed	{0}% к скорости атаки и чар
+{0}% attack, {1}% cast speed	{0}% к скорости атаки, {1}% к скорости чар
+Stolen	Украдено
+Strand mods: {0}  (+{1}% qty, +{2}% rarity)	Свойства взморья: {0}  (+{1}% кол-ва, +{2}% редкости)
+Stolen: {0}. Yours for the whole next Strand (death takes it).	Украдено: {0}. Ваше на всё следующее взморье (смерть забирает).
+Champion steal	Кража у чемпиона
+Champion's gift for this Strand: {0}.	Дар чемпиона на это взморье: {0}.
+Strand mods: {0}.{1?}	Свойства взморья: {0}.{1}
+Picks held: {0}.	Выборов: {0}.
+Strand mods	Свойства взморья
+Death took your picks and stolen mods ({0}).	Смерть забрала ваши выборы и украденные свойства ({0}).
+Strand picks	Выборы взморья
+Pick window open.	Окно выбора открыто.
+Greed pick granted ({0} waiting); window: {1}.	Получен выбор «Алчность» (ожидает: {0}); окно: {1}.
+Greed pick granted, window open with a Greed card.	Получен выбор, окно открыто с картой «Алчность».
+Pick granted ({0} waiting); window: {1}.	Получен выбор (ожидает: {0}); окно: {1}.
+Pick granted, window open.	Получен выбор, окно открыто.
+Stolen (pending for the next Strand).	Украдено (ждёт следующего взморья).
+Nothing to steal here.	Здесь нечего красть.
+Unclaimed reward! Pick it before you enter, or it is lost	Награда не получена! Заберите её до входа, иначе она пропадёт
+Small	Малая
+Medium	Средняя
+Large	Большая
+An unstable Breach boss appears	Появляется нестабильный босс Разлома
+4 Ritual Altars	4 ритуальных алтаря
++{0}% Beyond portals	+{0}% порталов Запределья
+Each Shrine is guarded by a Magic pack	Каждую святыню охраняет магическая группа
+{0}% chance: 2nd Shrine pack	{0}% шанс: вторая группа у святыни
+A Legion encounter	Столкновение с Легионом
++{0}% pack size	+{0}% к размеру групп
+Breaches are {0}% larger	Разломы на {0}% больше
++{0}% large Breach chests	+{0}% больших сундуков Разлома
++{0}% Breach unique drops	+{0}% уникальных предметов из Разлома
++{0}% rare Breach packs	+{0}% редких групп Разлома
+{0}% chance: 1 more Breach	{0}% шанс: ещё один Разлом
+Breaches hold a large chest	В Разломах большой сундук
++{0}% Breach experience	+{0}% опыта в Разломе
+Last Abyss pit has a boss	В последней яме Бездны есть босс
++{0}% Ritual rewards	+{0}% наград Ритуала
+Deferred rewards {0}% sooner	Отложенные награды на {0}% раньше
+{0}% Ritual Vessel chance	{0}% шанс ритуального сосуда
+Essences are one tier higher	Сущности на один уровень выше
+{0}% chance: extra Essence	{0}% шанс: дополнительная сущность
++{0} top-tier Essence	+{0} сущность высшего уровня
++{0}% Strongbox items	+{0}% предметов в сундуках
+Strongbox currency is doubled	Валюта в сундуках удваивается
++{0}% Strongbox pack loot	+{0}% добычи с групп у сундуков
++{0}% rare Strongboxes	+{0}% редких сундуков
+Strongbox mods {0}% stronger	Свойства сундуков на {0}% сильнее
++{0}% Beyond monster loot	+{0}% добычи с монстров Запределья
++{0}% Beyond experience	+{0}% опыта в Запределье
++{0}% Beyond boss chance	+{0}% шанс босса Запределья
+Beyond packs are {0}% bigger	Группы Запределья на {0}% больше
+Shrine buffs {0}% stronger	Эффекты святынь на {0}% сильнее
+{0}% Greed Shrine chance	{0}% шанс святыни Алчности
+Uniques carry a Shrine buff	Уникальные монстры несут эффект святыни
+Tormented spirits are rare kinds	Терзаемые духи — редких видов
++{0} Graverobber spirit	+{0} дух-расхититель могил
++{0} Heretic spirit	+{0} дух-еретик
++{0} Betrayer spirit	+{0} дух-предатель
++{0} shards per Harbinger	+{0} осколков с каждого Предвестника
+Lucky Harbinger shards	Удачные осколки Предвестников
+Harbingers can drop full orbs	Предвестники могут дать целые сферы
+{0}% double Harbinger shards	{0}% двойные осколки Предвестников
++{0}% Legion General chance	+{0}% шанс генерала Легиона
++{0}% Legion time	+{0}% времени Легиона
+Legion chests: +1 reward	Сундуки Легиона: +1 награда
++{0}% Sergeant item rarity	+{0}% редкости предметов с сержантов
+Legion packs are {0}% bigger	Группы Легиона на {0}% больше
++{0} Delirium reward type	+{0} тип наград Делириума
++{0}% Delirium boss chance	+{0}% шанс босса Делириума
+Delirium rewards {0}% faster	Награды Делириума на {0}% быстрее
++{0}% Delirium Orb chance	+{0}% шанс сферы Делириума
+already open	уже открыто
+No pick window: {0}.	Нет окна выбора: {0}.
+Strand pick	Выбор взморья
+Pick waiting: the Reward button opens it. It is lost once you enter the next Strand.	Выбор ждёт: его открывает кнопка «Награда». Он пропадёт, когда вы войдёте в следующее взморье.
+Only a Pact pick can be rerolled.	Перебросить можно только выбор пакта.
+Rerolling Pacts is locked.	Переброс пактов закрыт.
+You already rerolled this offer.	Вы уже перебрасывали это предложение.
+That needs {0} Fuel, your stash has {1}.	Нужно {0} топлива, в тайнике {1}.
+The stash changed, try again.	Тайник изменился, попробуйте снова.
+Remove a Pact from your hideout.	Удаляйте пакт из убежища.
+You have no {0} Pact.	У вас нет пакта «{0}».
+Removing {0} {1} needs {2} Fuel. Your stash has {3}.	Удаление пакта «{0}» {1}: нужно {2} топлива. В тайнике {3}.
+{0} Pact removed for {1} Fuel. Its slot is free.	Пакт «{0}» удалён за {1} топлива. Ячейка свободна.
+You have {0} {1}. Its bonus lines are rerolled.	У вас {0} {1}. Его бонусы будут переброшены.
+Chase juice {0} -> {1}	Бросок за трофеем {0} -> {1}
+Takes slot {0} of {1}.	Займёт ячейку {0} из {1}.
+Chase juice +{0}	Бросок за трофеем +{0}
+{0} Pact {1}	Пакт «{0}» {1}
+Upgrade from {0}	Улучшение с {0}
+New	Новый
+You hold {0} Greed already.	У вас уже {0} «Алчности».
+No boon for you: more loot for two curses.	Без дара: больше добычи за два проклятия.
+Pack size joins at Depth {0}.	Размер групп добавится с глубины {0}.
+You hold {0} already.	У вас уже есть: {0}.
+You hold {0}. With this: {1}	У вас: {0}. С этим: {1}
+Your first {0}.	Ваш первый «{0}».
+instead of a pick	вместо выбора
+Goes straight into your inventory	Сразу в ваш инвентарь
+No boon and no curse. A full inventory drops it at your feet in the next Strand.	Ни дара, ни проклятия. При полном инвентаре упадёт к ногам в следующем взморье.
+Already rerolled: once per offer.	Уже переброшено: раз за предложение.
+Needs {0} Fuel. Your stash has {1}.	Нужно {0} топлива. В тайнике {1}.
+Reroll all {0} Pacts for {1} Fuel. Once per offer.	Перебросить все пакты ({0}) за {1} топлива. Раз за предложение.
+Endless run	Бесконечный забег
+Next Strand: Depth {0}	Следующее взморье: глубина {0}
+·  {0} picks waiting	·  ожидает выборов: {0}
+A Pact stays until you prestige. A death drops it one tier, never below I.	Пакт держится до престижа. Смерть понижает его на ярус, но не ниже I.
+Every boon comes with a curse. They last until this run ends.	Каждый дар идёт с проклятием. Они действуют до конца забега.
+Every boon comes with a curse. A death wipes them all.	Каждый дар идёт с проклятием. Смерть стирает их все.
+Choose a Pact	Выберите пакт
+Choose a Boon	Выберите дар
+Breach	Разлом
++{0} Breach	+{0} Разлом
+Abyss	Бездна
++{0} Abyss	+{0} Бездна
+Ritual	Ритуал
+Ritual Altars	Ритуальные алтари
+monsters +{0}% attack and cast speed	монстры +{0}% к скорости атаки и чар
+Essence	Сущность
++{0} Essence	+{0} Сущность
+monsters +{0}% elemental and chaos resistance	монстры +{0}% к сопротивлению стихиям и хаосу
+Strongbox	Сундук
++{0} Strongboxes	+{0} сундука
+monsters +{0}% physical damage reduction	монстры +{0}% к снижению физического урона
+Beyond	Запределье
+monsters +{0}% movement speed	монстры +{0}% к скорости передвижения
+Domination	Господство
++{0} Shrines	+{0} святыни
+monsters gain {0}% of life as energy shield	монстры получают {0}% здоровья в виде энергетического щита
+Torment	Терзание
++{0} Tormented Spirits	+{0} терзаемых духа
+monsters have {0}% chance to ignite, freeze and shock	у монстров {0}% шанс поджечь, заморозить и шокировать
+Harbinger	Предвестник
++{0} Harbinger	+{0} Предвестник
+monster damage penetrates {0}% elemental resistances	урон монстров пробивает {0}% сопротивления стихиям
+Legion	Легион
+Legion (+{0} Sergeants)	Легион (+{0} сержанта)
+Delirium	Делириум
+Mirror, +{0}% packs	Зеркало, +{0}% групп
+{0} Pact {1}: {2}{3}	Пакт «{0}» {1}: {2}{3}
+{0} Pact: {1}	Пакт «{0}»: {1}
+{0} Pact	Пакт «{0}»
+Death weakened your Pacts: {0}.	Смерть ослабила ваши пакты: {0}.
+Strand pacts	Пакты взморья
+Pact pick granted; window: {0}.	Получен выбор пакта; окно: {0}.
+Pact pick granted, window open.	Получен выбор пакта, окно открыто.
+Repeat on: when your Focus runs out it renews for {0} more Strands, {1} Fuel from your stash.	Повтор вкл.: когда фокус закончится, он продлится ещё на {0} взм. за {1} топлива из тайника.
+Repeat off: your Focus ends when its Strands run out.	Повтор выкл.: фокус закончится вместе с его взморьями.
+That map is gone. Pick again.	Этой карты больше нет. Выберите снова.
+Needs {0} Fuel (your stash has {1}).	Нужно {0} топлива (в тайнике {1}).
+Focus: {0} for your next {1} Strands (replaces {2}).	Фокус: {0} на следующие взморья ({1}) (вместо {2}).
+Focus: {0} for your next {1} Strands.	Фокус: {0} на следующие взморья ({1}).
+Three new maps.	Три новые карты.
+{0} card{1?} at your Tier	Карт на вашем ярусе: {0}
+, {0} more from Tier {1}	, ещё {0} с яруса {1}
+Focus: {0} cards (+{1}% cards), {2} more Strand{3?}	Фокус: карты {0} (+{1}% карт), осталось взморий: {2}
+Focus: {0}, {1} Strand{2?} left	Фокус: {0}, осталось взморий: {1}
+Focus: {0}, renews next Strand ({1} Fuel)	Фокус: {0}, продлится в следующем взморье ({1} топлива)
+Focus: {0}, used up	Фокус: {0}, израсходован
+Focus on {0} ended: Repeat needs {1} Fuel in your stash.	Фокус на {0} закончился: для повтора нужно {1} топлива в тайнике.
+Focus on {0} ended.	Фокус на {0} закончился.
+Warning	Внимание
+Focus on {0} renewed: {1} Fuel.	Фокус на {0} продлён: {1} топлива.
+{0} more after this one.	После этого осталось: {0}.
+Death cost your {0} Focus a Strand: {1} left after this one.	Смерть отняла у фокуса на {0} одно взморье: после этого осталось {1}.
+Endless Rewards	Бесконечные награды
+Claim Endless rewards in your hideout.	Забирайте бесконечные награды в убежище.
+{0} unlocks at Endless zone {1}.	{0} открывается на бесконечной зоне {1}.
+your inventory	ваш инвентарь
+a new "{0}" stash tab (your hideout reloads to show it)	новая вкладка тайника «{0}» (убежище перезагрузится, чтобы её показать)
+your "{0}" stash tab	ваша вкладка тайника «{0}»
+{0} claimed: it's in {1}.	{0} получен. Где: {1}.
+Success	Успех
++3 passives	+3 очка умений
++2 ascendancy	+2 очка возвышения
+all done	всё получено
+Lv {0}	Ур. {0}
+Strand cleared: its portals stay for your loot. Next Strand: the tracker button, Activate on the map device, or /strand next.	Взморье пройдено: его порталы остаются для вашей добычи. Следующее взморье: кнопка трекера, «Активировать» на устройстве карт или /strand next.
+Strand {0} is open (level {1}): 6 portals at your map device.{2?}	Взморье {0} открыто (уровень {1}): 6 порталов у устройства карт.{2}
+BOSS STRAND: {0}.	ВЗМОРЬЕ БОССА: {0}.
+CHAMPION STRAND.	ВЗМОРЬЕ ЧЕМПИОНА.
+Champion Strand cleared!{0?}	Взморье чемпиона пройдено!{0}
+Kitava's curse: -30% to all resistances.	Проклятие Китавы: -30% ко всем сопротивлениям.
+Champion Strand	Взморье чемпиона
+Boss Strand down: {0}!	Взморье босса пройдено: {0}!
+Boss Strand	Взморье босса
+Act {0} boss down: {1}!{2?}	Босс акта {0} повержен: {1}!{2}
+Strand cleared! Depth {0}. Next Strand or Hideout: the card at the top of your screen (or your own portal).	Взморье пройдено! Глубина {0}. Следующее взморье или убежище: карточка вверху экрана (или ваш портал).
+Out of portals: the Strand is lost. Depth -{0} (now {1}). A fresh Strand opens at your map device.	Порталы кончились: взморье потеряно. Глубина -{0} (теперь {1}). Новое взморье открывается у устройства карт.
+Strand lost	Взморье потеряно
+Endless Strand: re-roll from your hideout.	Бесконечное взморье: перебрасывайте из убежища.
+Strand re-rolled: Depth -{0} (now {1}).	Взморье переброшено: глубина -{0} (теперь {1}).
+Re-roll	Переброс
+Endless Strand: this Strand is still open (re-roll it for 1 Depth).	Бесконечное взморье: это взморье ещё открыто (переброс за 1 глубину).
+Endless Strand: clear the Strand first.	Бесконечное взморье: сначала пройдите взморье.
+{0} quest reward{1?} waiting at Lilly.	Наград за задания у Лилли: {0}.
+Lilly	Лилли
+Portals left: {0}.	Порталов осталось: {0}.
+BOSS STRAND: {0} waits in the fort at the end.	ВЗМОРЬЕ БОССА: {0} ждёт в форте в конце.
+CHAMPION STRAND	ВЗМОРЬЕ ЧЕМПИОНА
+Endless Strand: Depth {0} (level {1}). Best: {2}.{3}{4} Next milestone: {5}.{6}	Бесконечное взморье: глубина {0} (уровень {1}). Рекорд: {2}.{3}{4} Следующий рубеж: {5}.{6}
+Endless Strand: home is the hideout	Бесконечное взморье: ваш дом — убежище
+Strand {0} is still open ({1} portals left). Press Activate again within 5 s to re-roll it for {2} Depth.	Взморье {0} ещё открыто (порталов: {1}). Нажмите «Активировать» ещё раз в течение 5 с, чтобы перебросить его за {2} глубины.
+Endless Strand: waypoints are closed. Use your map device.	Бесконечное взморье: путевые точки закрыты. Используйте устройство карт.
+Favorite map: {0}. Your next Strand opens on it (Champion Strands stay on the Strand).	Любимая карта: {0}. Следующее взморье откроется на ней (взморья чемпионов остаются на Взморье).
+Complete a Breach (Breach Pact) to unlock the Monastery of the Keepers.	Пройдите Разлом (пакт «Разлом»), чтобы открыть Монастырь Хранителей.
+Genesis Tree	Древо Генезиса
+Champion of the Strand	Чемпион взморья
+a Strand champion	чемпион взморья
+Endless Strand: open a pinnacle portal from your hideout.	Бесконечное взморье: открывайте портал к боссу из убежища.
+Endless Strand: {0} can't be reached.	Бесконечное взморье: {0} недоступен.
+A portal to {0} is open beside you.	Портал к {0} открыт рядом с вами.
+Pinnacle	Вершина
+{0} waits here (level {1}). No Endless Strand death penalty in this arena.	{0} ждёт здесь (уровень {1}). На этой арене нет штрафа Бесконечного взморья за смерть.
+{0} is dead.	{0} мёртв.
+Gorge	Ущелье
+Danger: none yet	Опасность: пока нет
+Danger: monsters +{0}% life, +{1}% damage{2?}	Опасность: монстры +{0}% здоровья, +{1}% урона{2}
+, tier {0}	, ярус {0}
+tier {0}	ярус {0}
+Bank: {0} currency, {1} unique{2?}{3?} (Portal Home cashes out, death loses it)	Банк: валюта {0}, уникальные {1}{3} (портал домой выплачивает, смерть забирает)
+, {0} ENDLESS	, бесконечных {0}
+Bank: {0} currency, {1} unique	Банк: валюта {0}, уникальные {1}
+Bank: {0} currency, {1} uniques	Банк: валюта {0}, уникальные {1}
+{0} ENDLESS	бесконечных {0}
+monsters +{0}% life, +{1}% damage	монстры +{0}% здоровья, +{1}% урона
+monsters +{0}% life, +{1}% damage, tier {2}	монстры +{0}% здоровья, +{1}% урона, ярус {2}
+Monsters +{0}% life, +{1}% damage	Монстры +{0}% здоровья, +{1}% урона
+CHASE {0} {1}	ТРОФЕЙ {0} {1}
+ENDLESS UNIQUE	БЕСКОНЕЧНЫЙ УНИКАЛЬНЫЙ
+Check Your Stash For Your Endless Loot!	Ищите бесконечную добычу в тайнике!
+Your Endless Haul is empty.	Ваша бесконечная добыча пуста.
+Nothing in the haul has a tab to go to.	Для добычи нет подходящих вкладок.
+Haul collected: {0} stacks sent to their tabs.	Добыча собрана: стопок отправлено во вкладки: {0}.
+Haul collected: {0} stacks sent to their tabs, {1} left in the haul.	Добыча собрана: стопок отправлено во вкладки: {0}, осталось в добыче: {1}.
+Endless: type it in your hideout, or inside a test run.	Бесконечность: введите в убежище или внутри тестового забега.
+Endless: this is a real run. Finish it first.	Бесконечность: это настоящий забег. Сначала завершите его.
+Endless: start a run from your hideout.	Бесконечность: начинайте забег из убежища.
+Endless: a run is already going.	Бесконечность: забег уже идёт.
+Endless: the first zone did not open.	Бесконечность: первая зона не открылась.
+Endless run started! Kill each zone's boss to go on. Portal Home pays the bank, death loses it.	Бесконечный забег начат! Убивайте босса каждой зоны, чтобы идти дальше. Портал домой выплачивает банк, смерть его забирает.
+Endless: zone {0}	Бесконечность: зона {0}
+Endless: home	Бесконечность: домой
+Endless milestone! +{0} prestige tree point{1?}, kept for good.	Бесконечный рубеж! +{0} очк. дерева престижа, навсегда.
+Endless run over ({0}): {1} zone{2?} cleared.{3?}	Бесконечный забег окончен ({0}): пройдено зон: {1}.{3}
+New best!	Новый рекорд!
+Best: {0}.	Рекорд: {0}.
+went home	ушли домой
+died	смерть
+Endless: the boss is down.	Бесконечность: босс повержен.
+Endless: kill the zone's boss to go on.	Бесконечность: убейте босса зоны, чтобы идти дальше.
+Zone {0} cleared! {1}. Next (or /strand next) for zone {2}.	Зона {0} пройдена! {1}. «Далее» (или /strand next) — в зону {2}.
+Zone {0} cleared! {1}. The exit leads to zone {2}.	Зона {0} пройдена! {1}. Выход ведёт в зону {2}.
+Take your pick, then Portal to Next (or the exit) to go on.	Сделайте выбор, затем «Портал дальше» (или выход), чтобы продолжить.
+Endless zone {0}: {1} (level {2}). Kill the boss at the end to go on.{3?} Best run: {4} zones.	Бесконечная зона {0}: {1} (уровень {2}). Убейте босса в конце, чтобы идти дальше.{3} Лучший забег: зон — {4}.
+Boss chests on this one.	В этой зоне сундуки боссов.
+{0} died	{0}: смерть
+Endless: take your pick first.	Бесконечность: сначала сделайте выбор.
+Endless: on to zone {0}.	Бесконечность: дальше, в зону {0}.
+Portal to next	Портал дальше
+Fuel	Топливо
+Plenty	Изобилие
+More of everything drops	Всего выпадает больше
++{0}% item quantity	+{0}% к количеству предметов
+monsters have {0}% more life	у монстров на {0}% больше здоровья
+Riches	Богатство
+Better odds of rares and uniques	Выше шансы на редкие и уникальные
++{0}% item rarity	+{0}% к редкости предметов
+monsters +{0}% resistances	монстры +{0}% к сопротивлениям
+Coin	Монета
+More currency, extra from the boss	Больше валюты, ещё и с босса
++{0}% currency	+{0}% валюты
+monsters move {0}% faster	монстры двигаются на {0}% быстрее
+Relics	Реликвии
+Boss unique (rares: a tenth of it)	Уникальный с босса (с редких: десятая часть)
+monsters deal {0}% more damage	монстры наносят на {0}% больше урона
+Horde	Орда
+Bigger packs and more of them	Группы крупнее и их больше
+monsters attack and cast {0}% faster	монстры атакуют и колдуют на {0}% быстрее
+Elites	Элита
+Extra packs led by a rare	Дополнительные группы во главе с редким
++{0} rare packs	+{0} редких групп
+monsters penetrate {0}% resistances	монстры пробивают {0}% сопротивлений
+Jackpot	Джекпот
+Boss roll: Exalted, Divine, unique	Бросок босса: Сфера возвышения, Божественная сфера, уникальный
++{0}% jackpot chance	+{0}% к шансу джекпота
+monsters deal {0}% extra chaos damage	монстры наносят {0}% доп. урона хаосом
+sealed	запечатан
+Forge: {0}	Кузня: {0}
+Next Strand: {0}	Следующее взморье: {0}
+the Forge is off	Кузня выключена
+(was {0}{1})	(было {0}{1})
+(Vaal: strong)	(Ваал: сильный)
+(Vaal: weak)	(Ваал: слабый)
+needs {0} gold (have {1})	нужно {0} золота (есть {1})
+No room in your stash. No gold spent.	В тайнике нет места. Золото не потрачено.
+Only {0} Fuel fit in your stash: {1} gold spent.	В тайник поместилось только {0} топлива: потрачено {1} золота.
+Bought {0} Fuel for {1} gold.	Куплено {0} топлива за {1} золота.
+Nothing to melt.	Нечего переплавлять.
+Melted into {0} Fuel, but only {1} fit in your stash.	Переплавлено в {0} топлива, но в тайник поместилось только {1}.
+Melted {0} items into {1} Fuel.	Переплавлено предметов: {0}, получено топлива: {1}.
++{0}% Xoph Breaches	+{0}% Разломов Ксофа
++{0}% Tul Breaches	+{0}% Разломов Тула
++{0}% Esh Breaches	+{0}% Разломов Эш
++{0}% Uul-Netol Breaches	+{0}% Разломов Уул-Нетола
++{0}% Breach monsters	+{0}% монстров Разлома
++{0} Breach hands	+{0} рук Разлома
+Breach timer {0}% speed	Таймер Разлома: {0}% скорости
++{0}% Abyss monsters	+{0}% монстров Бездны
++{0}% monsters from pits	+{0}% монстров из ям
+Leads to Abyssal Depths	Ведёт в Глубины Бездны
++{0} reward rerolls	+{0} перебросов наград
++{0}% tribute	+{0}% дани
++{0}% special Rituals	+{0}% особых Ритуалов
++{0} essences per monster	+{0} сущности на монстра
+Boxes are corrupted	Сундуки осквернены
+Boxes at least rare	Сундуки минимум редкие
++{0}% unique boxes	+{0}% уникальных сундуков
++{0} rares per box	+{0} редких на сундук
+First box: +{0} rare monsters	Первый сундук: +{0} редких монстров
++{0}% portals from kills	+{0}% порталов от убийств
++{0}% shrine duration	+{0}% к длительности святынь
+Shrines give a bonus effect	Святыни дают дополнительный эффект
++{0} rares per spirit	+{0} редких на духа
++{0}% spirit duration	+{0}% к длительности духов
++{0}% spirit speed	+{0}% к скорости духов
++{0}% Harbinger cooldowns	+{0}% к перезарядке Предвестников
++{0} Harbinger fragment	+{0} фрагмент Предвестника
++{0} Sergeants	+{0} сержантов
+Both Generals appear	Появляются оба генерала
++{0}% fog pack size	+{0}% к размеру групп в тумане
+Strongboxes	Сундуки
+Harbingers	Предвестники
+Needs {0} Fuel, your stash has {1}	Нужно {0} топлива, в тайнике {1}
+Reroll	Переброс
+Swap this for a different random bonus	Заменить на другой случайный бонус
+Vaal	Ваал
+Swap this for a different bonus: half the time the best roll x{0}, half the time the worst	Заменить на другой бонус: в половине случаев лучший бросок x{0}, в половине — худший
+Ascended	Вознесён
+Tier IV	Ярус IV
+As high as a Pact goes. A death drops it back to III	Максимум для пакта. Смерть возвращает его на III
+Ascend	Вознести
+Needs tier III	Нужен ярус III
+Pick this Pact again after a Strand to raise its tier. At III it can ascend to IV	Выберите этот пакт снова после взморья, чтобы поднять ярус. На III его можно вознести до IV
+Ascend to IV	Вознести до IV
+Empowered	Усилен
++{0}% to this Pact's bonuses	+{0}% к бонусам этого пакта
+Empower {0}/{1}	Усиление {0}/{1}
++{0}% to this Pact's bonuses and a better boss jackpot. Survives death	+{0}% к бонусам этого пакта и лучший джекпот босса. Переживает смерть
+Sealed	Запечатан
+Safe from one death	Защищён от одной смерти
+Your next death won't drop this Pact's tier	Следующая смерть не понизит ярус этого пакта
+Seal	Печать
+Forge: {0}.	Кузня: {0}.
+Empower	Усиление
+Remove	Удалить
+Upgrades	Улучшения
++3 passive skill points	+3 очка пассивных умений
++3 passive skill points, +2 refund points	+3 очка пассивных умений, +2 очка сброса
++3 passive skill points, +3 refund points	+3 очка пассивных умений, +3 очка сброса
+Level {0} milestone: {1}.	Рубеж {0}-го уровня: {1}.
+Milestone	Рубеж
+Level {0} milestone: +2 ascendancy points.	Рубеж {0}-го уровня: +2 очка возвышения.
+Choose your Ascendancy class in your hideout (or talk to Lilly there).	Выберите класс возвышения в убежище (или поговорите там с Лилли).
+Quest rewards: {0} more waiting. Talk to Lilly again after picking.	Награды за задания: ещё ожидает {0}. Поговорите с Лилли снова после выбора.
+Endless Strand record: level {0} in {1}.	Рекорд Бесконечного взморья: {0}-й уровень за {1}.
+Record	Рекорд
+New quest reward at Lilly in your hideout ({0} waiting).	Новая награда за задание у Лилли в убежище (ожидает: {0}).
+Navali, the Chronicler	Навали, Летописица
+Navali	Навали
+Life	Здоровье
+Mana	Мана
+Reach level {0}.	Достигните {0}-го уровня.
+You must be alive.	Вы должны быть живы.
+Finish your area change or build import first.	Сначала завершите смену зоны или импорт билда.
++{0} maximum Life	+{0} к максимуму здоровья
++{0} maximum Mana	+{0} к максимуму маны
+Past lives:	Прошлые жизни:
+Past lives	Прошлые жизни
+rank {0} Depth {1}{2?}	ранг {0}, глубина {1}{2}
+Prestige: your last retirement didn't finish. Nothing was used up; talk to Navali again.	Престиж: прошлая отставка не завершилась. Ничего не потрачено; поговорите с Навали снова.
+Prestige rank {0}. Rank {1} at level {2}. {3}{4}	Ранг престижа {0}. Ранг {1} на {2}-м уровне. {3}{4}
+Prestige: no reward choice is left.	Престиж: не осталось вариантов награды.
+Prestige rank {0}: {1}. Talk to Navali again within 2 minutes to retire: your gear goes to a new stash tab, this life resets to level 1.	Ранг престижа {0}: {1}. Поговорите с Навали снова в течение 2 минут, чтобы уйти в отставку: снаряжение уйдёт в новую вкладку тайника, эта жизнь начнётся с 1-го уровня.
+Prestige stopped: {0}	Престиж остановлен: {0}
+Navali is recording this life. Select your character again.	Навали записывает эту жизнь. Выберите персонажа снова.
+Prestige rank {0}: a new life begins. Depth {1}.	Ранг престижа {0}: начинается новая жизнь. Глубина {1}.
+Strandborn	Рождённый взморьем
++{0}% experience	+{0}% к опыту
++{0}% maximum life	+{0}% к максимуму здоровья
+Wisdom of the Tide	Мудрость прилива
+Head Start	Фора
+new lives start at Depth {0}	новые жизни начинаются с глубины {0}
+Steady Footing	Твёрдая опора
+Keen Eye	Зоркий глаз
+pick window: {0} extra choice (4, not 3)	окно выбора: +{0} вариант (4 вместо 3)
+Charmed	Очарование
++{0}% chance of a currency choice	+{0}% к шансу выбора с валютой
+Stubborn Fate	Упрямая судьба
+keep your {0} biggest pick(s) when you die	при смерти сохраняются ваши самые большие выборы: {0}
+Lodestar	Путеводная звезда
++{0} stolen champion affix (4, not 3)	+{0} украденное свойство чемпиона (4 вместо 3)
+Glint	Блеск
++{0}% boss chase drop chance	+{0}% к шансу трофея с босса
+Tidal Hoard	Клад прилива
++{0}% boss item quantity	+{0}% к количеству предметов с босса
++{0}% milestone unique chance	+{0}% к шансу уникального за рубеж
+Prospector	Старатель
++{0} boss currency drop(s)	+{0} выпадение валюты с босса
+Deep Current	Глубинное течение
+every 10th Depth: chase rolls twice	каждая 10-я глубина: бросок за трофеем дважды
+failed runs cost {0} less Depth	проваленные забеги стоят на {0} глубины меньше
+keep your biggest pick when you die	при смерти сохраняется ваш самый большой выбор
+keep your {0} biggest picks when you die	при смерти сохраняются ваши самые большие выборы: {0}
++{0} boss currency drop	+{0} выпадение валюты с босса
++{0} boss currency drops	+{0} выпадения валюты с босса
++{0} stolen champion affix	+{0} украденное свойство чемпиона
++{0} stolen champion affixes	+{0} украденных свойства чемпиона
+owned with rank 1	получено на ранге 1
+reach prestige rank 1 or Endless zone 10	достигните ранга престижа 1 или бесконечной зоны 10
+needs {0} points spent	нужно потратить {0} очков
+needs {0}	нужно: {0}
+not enough points	не хватает очков
+no nodes yet	узлов пока нет
++{0}% XP	+{0}% опыта
++{0}% life	+{0}% здоровья
+start Depth {0}	начальная глубина {0}
+lost run -{0}	потерянный забег -{0}
+4 jewels	4 самоцвета
+currency choice +{0}%	выбор с валютой +{0}%
+death keeps {0} pick(s)	смерть сохраняет выборов: {0}
++{0} steal	+{0} кража
+chase +{0}%	трофей +{0}%
+boss qty +{0}%	кол-во с босса +{0}%
+milestone unique +{0}%	уникальный за рубеж +{0}%
++{0} currency roll(s)	+{0} бросок валюты
+double chase every 10th	двойной трофей каждую 10-ю
+Steady Footing: {0} Depth back (now {1}).	Твёрдая опора: вернулось {0} глубины (теперь {1}).
+Prestige tree	Дерево престижа
+Prestige rank {0}. Rank {1} at level {2}. {3} Tree: {4}, points left {5}.{6}	Ранг престижа {0}. Ранг {1} на {2}-м уровне. {3} Дерево: {4}, осталось очков: {5}.{6}
+Orb of Regret = respec	Сфера раскаяния = сброс
+Prophecy = retire	Пророчество = отставка
+Points left {0}. In order: {1}.	Осталось очков: {0}. По порядку: {1}.
+Prestige: {0}	Престиж: {0}
+Retire to rank {0}: talk to Navali again within 2 minutes. Your gear goes to a new stash tab, this life resets to level 1.	Отставка до ранга {0}: поговорите с Навали снова в течение 2 минут. Снаряжение уйдёт в новую вкладку тайника, эта жизнь начнётся с 1-го уровня.
+Tree reset: {0} points back ({1} to spend).	Дерево сброшено: возвращено {0} очков (к распределению: {1}).
+reach prestige rank 1	достигните ранга престижа 1

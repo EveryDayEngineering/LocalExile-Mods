@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "settings": {
+    "language": {
+      "type": "choice",
+      "default": "en",
+      "label": "Language",
+      "description": "Language of the Endless Strand windows, HUD and messages. Needs the LECE client plugin.",
+      "options": [
+        { "value": "en", "label": "English" },
+        { "value": "zh", "label": "简体中文 (Simplified Chinese)" },
+        { "value": "ru", "label": "Русский (Russian)" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,916 @@
+# Endless Strand zh: English<TAB>translation. "{0}" = a value, "{0?}" = an optional part.
+Current  (life, XP, Depth)	洪流（生命、经验、深度）
+Fate  (picks)	命运（抉择）
+Hoard  (boss loot)	宝藏（首领战利品）
+Endless Haul	无尽战利品
+Endless Strand	无尽岩滩
+Endless	无尽
+Strand	岩滩
+Zone {0}	区域 {0}
+Depth {0}	深度 {0}
+Best {0?}	最佳 {0}
+Bank	奖池
+Danger	危险
+Next	下一步
+Depth	深度
+STRAND {0} CLEARED	岩滩 {0} 已通关
+ZONE {0} CLEARED	区域 {0} 已通关
+Pick Reward	选择奖励
+Next Strand	下一岩滩
+Next Zone	下一区域
+Then Next Strand	然后进入下一岩滩
+Opens the next zone	开启下一区域
+Straight into Strand {0}	直接进入岩滩 {0}
+On to zone {0}	前往区域 {0}
+Hideout	藏身处
+Portal Home	传送回家
+Keep Going	继续前进
+This Strand stays open	此岩滩保持开启
+Cash out the bank	兑现奖池
+Stay in this area	留在此区域
+none yet	暂无
+(depth)	（深度）
+Lilly has {0} reward{1?} in your hideout	莉莉在你的藏身处有 {0} 个奖励
+Milestone: {0}	里程碑：{0}
+{0} portal{1?} left	剩余传送门：{0}
+Map: {0}	地图：{0}
+YOUR BONUSES	你的加成
+DANGER	危险
+LOOT	战利品
+UP NEXT	接下来
+Prestige ({0} to spend)	声望（可用 {0} 点）
+Prestige	声望
+Strand Forge ({0} Fuel)	岩滩熔炉（{0} 燃料）
+Favorite map: {0}	偏爱地图：{0}
+Monastery of the Keepers (Genesis Tree)	黯焰修道院（创世之树）
+Monastery of the Keepers: complete a Breach to unlock	黯焰修道院：完成一次裂隙即可解锁
+How Endless Strand works	无尽岩滩玩法说明
+Choose your pick ({0} waiting)	进行抉择（等待中：{0}）
+Choose your pick	进行抉择
+Click again	再次点击
+Re-roll Strand	重置岩滩
+Costs 1 Depth	消耗 1 深度
+Back to your hideout	返回藏身处
+Start Endless run	开始无尽挑战
+Best run: {0} zones	最佳成绩：{0} 个区域
+No run yet	尚无记录
+Focus: {0}	专注：{0}
+Repeat on	自动续期
+Collecting...	收取中...
+Collect Haul	收取战利品
+Send to your stash tabs	送入仓库页
+Prestige  -  rank {0}	声望  -  等级 {0}
+Points to spend: {0}   (earned {1}: 2 per prestige rank, +1 at ranks 5 and 10)	可用点数：{0}   （已获得 {1}：每个声望等级 2 点，等级 5 和 10 各 +1）
+Each node needs the one above it.  Respec (Orb of Regret) and Retire (Prophecy): talk to Navali.	每个节点都需要先点亮其上方的节点。洗点（后悔石）和退役（预言）：与娜瓦莉对话。
+Start	开始
+Welcome to the Endless Strand	欢迎来到无尽岩滩
+No campaign. One map, over and over, from level 1 to 100. Every boss you kill takes you one Depth deeper, and deeper Strands hit harder and drop more.	没有剧情战役。同一张地图反复挑战，从 1 级打到 100 级。每击杀一个首领，你就深入一层，越深的岩滩敌人越强，掉落也越多。
+Your hideout is home. Kill the Strand's boss, then pick Next Strand or Hideout on the cleared card (or use your own portal). In the hideout, the green Next Strand button at the bottom opens the next one.	藏身处就是你的家。击杀岩滩首领后，在通关卡片上选择“下一岩滩”或“藏身处”（或使用你自己的传送门）。在藏身处，点击底部绿色的“下一岩滩”按钮即可开启下一个岩滩。
+Your first Strand has a starting chest. Divination cards drop in every Strand: turn them in at Lilly or Navali.	你的第一个岩滩里有一个起始宝箱。每个岩滩都会掉落命运卡：可以在莉莉或娜瓦莉处兑换。
+Quests, passive points and Labyrinth points come by themselves as you level. The ascendancy picker opens in your hideout.	任务、天赋点和迷宫点会随着升级自动获得。升华职业选择窗口会在藏身处打开。
+The squares beside Next Strand only show in your hideout. This window is always on the ? square.	“下一岩滩”旁边的方块按钮只在藏身处显示。本窗口随时可以通过“?”方块打开。
+Every Strand matches your level, so you can't outlevel it. Kill its boss: Depth +1 and a portal home opens.	每个岩滩都与你的等级相同，所以你无法靠等级碾压。击杀首领：深度 +1，并开启一个回家的传送门。
+Strand Tier = 1 + Depth / 5 (Tier 1 to 16). Higher tiers make curses, boons and boss loot bigger.	岩滩阶级 = 1 + 深度 / 5（阶级 1 到 16）。阶级越高，诅咒、恩赐和首领掉落都越强。
+Every 5th Depth adds a Strand mod for good (tougher monsters, rare packs...) with extra quantity and rarity on top.	每第 5 层深度会永久增加一个岩滩词缀（更强的怪物、稀有怪物群……），并额外提高物品数量和稀有度。
+Champion Strands: big rares with their own packs along the way. Kill one and you steal one of its mods for your next Strand.	勇士岩滩：途中会出现带着随从的大型稀有怪物。击杀一个，就能为下一个岩滩夺取它的一个词缀。
+Re-roll: a new layout for the open Strand, costs 1 Depth (click twice).	重置：为当前开启的岩滩生成新的布局，消耗 1 深度（点击两次）。
+Dying too many times in one Strand loses the run and 3 Depth.	在同一个岩滩中死亡次数过多，会失去本次挑战并损失 3 深度。
+Picks	抉择
+Picks: boons and curses	抉择：恩赐与诅咒
+Every clear earns a pick. Back home, take 1 of 3 cards: a boon for you and a curse for the monsters, both bigger on bigger cards.	每次通关都会获得一次抉择。回到家后，从 3 张卡中选 1 张：一个给你的恩赐和一个给怪物的诅咒，卡越大两者越强。
+They stack, they grow with Strand Tier, and they stay until you die. Death wipes them all.	它们可以叠加，会随岩滩阶级成长，并持续到你死亡为止。死亡会清除全部抉择。
+Closed the window? The cards square at the bottom reopens it.	关掉了窗口？底部的卡牌方块可以重新打开它。
+Don't sit on it: a pick you haven't taken is gone once you enter the next Strand.	别拖延：未领取的抉择在你进入下一个岩滩后就会消失。
+Sometimes there's a currency card instead. Take it and the stack drops at your feet in the next Strand.	有时会出现一张通货卡。选择它后，这叠通货会在下一个岩滩掉落在你脚下。
+Sometimes one card is Greed: no boon, but more item quantity and rarity (pack size too from Depth 68), paid with two curses.	有时其中一张卡是“贪婪”：没有恩赐，但物品数量和稀有度更高（深度 68 起还会增加怪物群大小），代价是两个诅咒。
+Pacts	契约
+Pacts: league mechanics	契约：赛季机制
+Every 5th clear the pick is a Pact: Breach, Abyss, Ritual, Essence, Strongbox, Beyond, Domination, Torment, Harbinger, Legion or Delirium in every Strand.	每第 5 次通关的抉择是一个契约：让每个岩滩都出现裂隙、深渊、祭祀、精髓、保险箱、超越、神龛、折磨之灵、先驱、军团或谵妄。
+Tier I to III from picks (IV through the Forge), up to 4 Pacts. Each one also makes monsters tougher.	阶级 I 到 III 来自抉择（IV 需通过熔炉），最多 4 个契约。每个契约也会让怪物更强。
+Death drops every Pact one tier, never below I. Removing one in the Forge costs a lot of Fuel.	死亡会让每个契约降低一阶，但不会低于 I。在熔炉中移除契约需要大量燃料。
+Pacts feed the boss's chase roll: Exalted, Divine, Annulment, Stacked Decks and higher-level uniques.	契约会提升首领的珍品掷骰：崇高石、神圣石、无效石、丰裕牌组以及更高等级的传奇物品。
+Forge	熔炉
+The Strand Forge (coin square)	岩滩熔炉（硬币方块）
+Boosts: spend normal currency from your stash on quantity, rarity, currency, uniques, pack size, rare packs or a better chase roll.	增益：花费仓库中的普通通货来提升物品数量、稀有度、通货、传奇物品、怪物群大小、稀有怪物群或更好的珍品掷骰。
+A boost only lasts your next Strand, and every boost also buffs the monsters.	增益只持续到下一个岩滩，而且每个增益也会强化怪物。
+Pacts tab: Fuel (Rogue's Markers) buys Empower, Reroll or Vaal a bonus, Ascend to IV and Seal (skip one death's tier drop).	契约页：燃料（盗贼之印）可以购买强化、重洗或瓦尔化某个加成，升至 IV 阶，以及封印（抵消一次死亡带来的降阶）。
+Fuel drops from Strand bosses, Strongboxes and Beyond demons. Melt turns scarabs, vessels and leftover splinters into Fuel.	燃料掉落自岩滩首领、保险箱和超越恶魔。熔炼会把圣甲虫、碑器和多余的碎片转化为燃料。
+Focus tab: pick 1 of 3 maps (5 Fuel for 3 new ones). For 40 Fuel your next 5 Strands drop that map's divination cards, with a better card chance. A death there uses one up; Repeat renews it.	专注页：从 3 张地图中选 1 张（5 燃料换 3 张新的）。花费 40 燃料，接下来 5 个岩滩会掉落该地图的命运卡，且掉落几率更高。在其中死亡会消耗一次；自动续期会将其续上。
+Endless runs (orb square)	无尽挑战（宝珠方块）
+A separate run that never touches your Depth: zone after zone of Endless Ledge and maps, from zone 1 every time.	一个独立的挑战，不会影响你的深度：一个区域接一个区域的无尽山脊和地图，每次都从区域 1 开始。
+Each zone: kill the boss, take the pick (required), keep going. Monsters gain life and damage every zone; every 10 zones adds more rare packs.	每个区域：击杀首领，做出抉择（必须），继续前进。怪物每个区域都会获得更多生命和伤害；每 10 个区域会增加更多稀有怪物群。
+Each clear adds loot to your bank. Portal home and it goes into an Endless Haul stash tab. Die and the bank is lost.	每次通关都会把战利品加入奖池。传送回家后，它们会进入“无尽战利品”仓库页。死亡则奖池全部丢失。
+Zones 10, 20, 30, 40 and 50 each give a Prestige tree point, kept for good.	区域 10、20、30、40 和 50 各奖励 1 个声望天赋点，永久保留。
+Endless uniques unlock at zones 15, 25, 35 and 50: claim one free copy of each on the Endless window's Rewards tab. More can drop in runs, into the bank.	无尽传奇在区域 15、25、35 和 50 解锁：可在无尽窗口的“奖励”页免费领取每件一份。挑战中还可能掉落更多，进入奖池。
+The E square opens the Endless window: Run, Rewards and Records.	E 方块打开无尽窗口：挑战、奖励和排行。
+Prestige (Navali)	声望（娜瓦莉）
+At level 80 (+2 for each prestige after), retire on the Prestige square's Retire tab (or take Navali's Prophecy): your gear goes to a Prestige N stash tab and you start again at level 1. Take your jewels out of the passive tree first.	达到 80 级（之后每次声望 +2 级）时，在声望方块的“退役”页退役（或接受娜瓦莉的预言）：你的装备会移到“声望 N”仓库页，你将从 1 级重新开始。请先把珠宝从天赋树上取下。
+Every prestige gives points for the Prestige tree: experience, life, loot, chase rolls, extra pick cards and more. Spend them on the Prestige square.	每次声望都会获得声望天赋树的点数：经验、生命、战利品、珍品掷骰、额外的抉择卡等等。在声望方块中花费它们。
+Respec on the Tree tab (or Navali's Orb of Regret) resets the tree for free.	在“天赋树”页洗点（或使用娜瓦莉的后悔石）可免费重置天赋树。
+Retiring wipes Pacts and the Forge. Your tree, stash and records stay.	退役会清除契约和熔炉。天赋树、仓库和排行记录都会保留。
+Maps	地图
+Favorite map (map square)	偏爱地图（地图方块）
+Unlocks at Prestige 1: the map square in your hideout picks the map your normal Strands use.	在声望 1 解锁：藏身处里的地图方块可以选择普通岩滩使用的地图。
+Strand, Jungle Valley, Toxic Sewer, Alleyways, Mesa, Port, Promenade, Beach or Atoll. Swaps are free, in the hideout.	致命岩滩、剧毒林谷、腐败下水道、危城巷弄、平顶荒漠、失落城坞、月色回廊、暗滩或滨海山丘。在藏身处免费更换。
+A swap applies to your next Strand: one already open keeps its map.	更换会在下一个岩滩生效：已开启的岩滩保持原地图。
+Champion Strands always use the Strand, and Endless runs keep their own maps.	勇士岩滩始终使用致命岩滩，无尽挑战使用自己的地图。
+Mods	模组
+Endless Strand: how it works	无尽岩滩：玩法说明
+More questions or a bug? Post in the Endless Strand forum thread.	有疑问或发现了错误？请到论坛的 Endless Strand 帖子中留言。
+Always on the ? square	随时可在“?”方块打开
+Endless Records	无尽挑战排行
+#   Name	#   名字
+Best	最佳
+Level	等级
+Ascendancy	升华
+Favorite Map	偏爱地图
+Your normal Strands open on this map. Champion Strands and Endless keep their own.	你的普通岩滩会在这张地图上开启。勇士岩滩和无尽挑战保持各自的地图。
+Current map	当前
+SMALL	小
+MEDIUM	中
+LARGE	大
+A random item	随机物品
+Drops from Strand Tier {0}	岩滩阶级 {0} 起掉落
+Boosts	增益
+Focus	专注
+Take {0} instead of a pick	拿取 {0} 代替抉择
+Click again to take {0}. You keep it until you prestige.	再次点击以拿取 {0}。它会保留到你获得声望为止。
+Take {0}: click twice	拿取 {0}：点击两次
+Take {0} with its curse, {1}	拿取 {0} 以及它的诅咒：{1}
+Hide it. Next Zone opens it again.	隐藏。“下一区域”会再次打开它。
+Keep the pick for later: talk to Lilly. It is lost once you enter the next Strand.	把抉择留到以后：与莉莉对话。进入下一个岩滩后它就会消失。
+Sure? Click again	确定吗？再次点击
+Upgrade	升级
+Take	拿取
+Pick one to go on to the next zone.	选择一张以前往下一区域。
+Later keeps the pick until you enter the next Strand.	“稍后”会把抉择保留到你进入下一个岩滩。
+Reroll all: {0} Fuel	全部重洗：{0} 燃料
+Rerolled	已重洗
+Reroll: {0} Fuel	重洗：{0} 燃料
+Hide	隐藏
+Later	稍后
+Strand Forge	岩滩熔炉
+Pay {0} {1}: roll {2}, replaces your {3}{4}, up or down	支付 {0} 个{1}：掷出 {2}，替换你当前的 {3}{4}，可能更高也可能更低
+Pay {0} {1}: roll {2}	支付 {0} 个{1}：掷出 {2}
+Needs {0} {1}. Your stash has {2}	需要 {0} 个{1}。你的仓库有 {2}
+{0}: your {1}{2} is already as good as this gets	{0}：你的 {1}{2} 已经是最佳了
+Needs {0} Fuel. Your stash has {1}	需要 {0} 燃料。你的仓库有 {1}
+Click again: {0} replaces {1} ({2} Strand{3?} left) for {4} Fuel	再次点击：{0} 将替换 {1}（剩余 {2} 个岩滩），花费 {4} 燃料
+Pay {0} Fuel: Focus {1} for your next {2} Strands. Replaces {3} (click twice).	支付 {0} 燃料：在接下来的 {2} 个岩滩专注于{1}。将替换{3}（点击两次）。
+Pay {0} Fuel: Focus {1} for your next {2} Strands.	支付 {0} 燃料：在接下来的 {2} 个岩滩专注于{1}。
+Pay {0} Fuel: three new maps	支付 {0} 燃料：三张新地图
+Repeat: when your Focus runs out, it renews on the same map\nfor {0} more Strands and takes {1} Fuel from your stash.\nNo Fuel in the stash: the Focus just ends.	自动续期：专注结束时，会在同一张地图上续期\n再持续 {0} 个岩滩，并从你的仓库扣除 {1} 燃料。\n仓库中没有燃料：专注直接结束。
+Repeat: renews the same Focus when it runs out, paid from your stash	自动续期：专注结束时续期同一专注，从仓库支付
+Click again: remove {0} for {1} Fuel. It can't be undone.	再次点击：花费 {1} 燃料移除{0}。此操作无法撤销。
+Remove {0} and free its slot. Its Empower, seal and upgrades are lost.	移除{0}并空出栏位。它的强化、封印和升级都会失去。
+You have {0} gold	你有 {0} 金币
+Takes every scarab, vessel, splinter, shard and scrap in your stash	拿走仓库中所有的圣甲虫、碑器、裂片、碎片和残片
+STRAND FORGE	岩滩熔炉
+No Pacts yet. You pick one at every 5th Depth.	还没有契约。每第 5 层深度你会选择一个。
+Focus is off.	专注已关闭。
+No Focus	无专注
+Pick a map below: your next {0} Strands drop its divination cards, +{1}% card chance.	在下方选择一张地图：接下来的 {0} 个岩滩会掉落它的命运卡，命运卡几率 +{1}%。
+{0} Strand{1?} left{2?}	剩余 {0} 个岩滩{2}
+after this one	（不含本次）
+Used up: renews next Strand for {0} Fuel	已用完：下一个岩滩以 {0} 燃料续期
+Used up: ends next Strand	已用完：下一个岩滩结束
++{0}% cards. Death costs 1.	命运卡 +{0}%。死亡消耗 1 次。
+Death in a Focused Strand costs 1 of its Strands.	在专注岩滩中死亡会消耗其 1 次。
+Repeat?	续期？
+Sure?	确定？
+{0} Fuel	{0} 燃料
+Each map lists the cards your next Strand can drop (Tier {0}).	每张地图都列出了你下一个岩滩可能掉落的命运卡（阶级 {0}）。
+Higher Tiers unlock more of a map's cards.	阶级越高，可掉落该地图的命运卡越多。
+New maps	新地图
+Remove: {0} Fuel	移除：{0} 燃料
+BONUSES	加成
+Best roll	最佳掷骰
+Beaten	已超越
+{0} held	持有 {0}
+Working...	处理中...
+A Focus swaps your Strands' divination cards for one map's. Buying again replaces it.	专注会把你岩滩的命运卡替换为某一张地图的命运卡。再次购买会替换当前专注。
+Upgrades last until you retire. Each one costs more the next time.	升级持续到你退役为止。每次升级的花费都会提高。
+Boosts last one Strand, and so do the monster buffs. Buying again rerolls it, up or down.	增益只持续一个岩滩，怪物的强化也是。再次购买会重新掷骰，可能更高也可能更低。
+Fuel in your stash	仓库中的燃料
+Buy {0} Fuel	购买 {0} 燃料
+{0} gold	{0} 金币
+Melt junk	熔炼杂物
+Gives {0} Fuel	获得 {0} 燃料
+Nothing to melt	没有可熔炼的物品
+Tree	天赋树
+Retire	退役
+Emblems	徽记
+History	历史
+Fate	命运
+Hoard	宝藏
+Current	洪流
+now {0}	当前 {0}
+next {0}	下一级 {0}
+Free. Gives back every point you spent. Click twice.	免费。返还你花费的所有点数。点击两次。
+Nothing spent yet.	尚未花费任何点数。
+Prestige {0}	声望 {0}
+No Prestige yet	尚无声望
+{0} point{1?} to spend  ·  {2} of {3} spent	可用点数 {0}  ·  已花费 {2} / {3}
+Prestige {0} ready!	声望 {0} 已就绪！
+Prestige {0} at level {1}  (you: {2})	声望 {0} 需要等级 {1}（你：{2}）
+Buy  ·  {0} pts	购买  ·  {0} 点
+Buy	购买
+Maxed	已满
+Owned	已拥有
+Locked	未解锁
+Respec	洗点
+Reach level {0?} and retire on the Retire tab to earn your first points.	达到 {0} 级并在“退役”页退役，以获得第一批点数。
+Each node needs the one before it. Hover a node to see what it does.	每个节点都需要前一个节点。将鼠标悬停在节点上查看其效果。
+Deep Current needs {0} points spent. Hover a node to see what it does.	深渊洪流需要已花费 {0} 点。将鼠标悬停在节点上查看其效果。
+Nothing here yet. Retire once and Prestige 1 shows up.	这里还没有内容。退役一次后会出现声望 1。
+Best Depth {0}	最佳深度 {0}
+70 in {0}	{0} 达到 70 级
+90 in {0}	{0} 达到 90 级
+100 in {0}	{0} 达到 100 级
+no level times	无升级用时
+Your last 9 of {0} prestiges.	你的 {0} 次声望中的最近 9 次。
+One row per prestige: best Depth and how fast you got to 70, 90 and 100.	每次声望一行：最佳深度以及到达 70、90 和 100 级的速度。
+You get	你将获得
+You keep	你将保留
+You lose	你将失去
++{0} tree points	+{0} 天赋点
+The Prestige {0} emblem	声望 {0} 徽记
+Your Prestige tree and its points	你的声望天赋树及其点数
+Your stash and gold	你的仓库和金币
+Endless records	无尽挑战排行记录
+Your level: back to 1 with the class start kit	你的等级：回到 1 级，并获得职业初始装备
+Your gear: moved to a new Prestige stash tab	你的装备：移到新的“声望”仓库页
+Depth, picks, Pacts and Forge boosts	深度、抉择、契约和熔炉增益
+You are logged out: pick your character again	你会被登出：请重新选择角色
+Ready: you are level {0}.	已就绪：你的等级为 {0}。
+Not ready yet.	尚未就绪。
+Retire to Prestige {0}	退役以达成声望 {0}
+Sure? This resets your character to level 1.	确定吗？这会把你的角色重置为 1 级。
+Keep playing	继续游戏
+Yes, retire ({0})	是的，退役（{0}）
+Yes, retire	是的，退役
+You can also retire by talking to Navali in your hideout.	你也可以在藏身处与娜瓦莉对话来退役。
+Prestige 15+	声望 15+
+A new emblem every prestige. Each colour comes with wings, then a crown.	每次声望都有新徽记。每种颜色先加上翅膀，再加上王冠。
+(owned)	（已拥有）
+Buy ({0} pts)	购买（{0} 点）
+now: {0}	当前：{0}
+next: {0}	下一级：{0}
+now	当前
+next	下一级
+Run	挑战
+Rewards	奖励
+Records	排行
+The Long Way Down	漫漫长坠
+160-200% evasion, 55-75 life, 30-40% cold res, 30-35% move speed. Killed recently: +15% move speed and 30-40% damage. Can't be slowed below base speed.	闪避 160-200%，生命 55-75，冰霜抗性 30-40%，移动速度 30-35%。近期有击败敌人：移动速度 +15%，伤害 30-40%。移动速度不会被减至基础速度以下。
+Nothing Behind You	身后空无
+5-7% life, 15-20 to all attributes, 17-23% chaos res, 20-25% damage, 10-15% attack and cast speed. Skills chain +1 time.	生命 5-7%，全属性 15-20，混沌抗性 17-23%，伤害 20-25%，攻击和施法速度 10-15%。技能额外连锁 1 次。
+Last Light Out	最后的微光
+10-16 to all attributes, 50-70 life, 10-15% all res. Count as on low life while not on full life. On low life: 60-80% damage and Onslaught.	全属性 10-16，生命 50-70，全部抗性 10-15%。生命未满时视为低血。低血时：伤害 60-80% 并获得猛攻。
+Breakwater	防波堤
+150-200% evasion and ES, 60-80 life, 20-30% fire and lightning res, 6-10% attack and cast speed, 15-20% area. 20-30% chance kills explode for a quarter of their life as chaos.	闪避与能量护盾 150-200%，生命 60-80，火焰与闪电抗性 20-30%，攻击和施法速度 6-10%，效果区域 15-20%。被击败的敌人有 20-30% 几率爆炸，造成其四分之一生命的混沌伤害。
+Each zone cleared: monsters get +2% life and +1% damage	每通关一个区域：怪物获得 +2% 生命和 +1% 伤害
+Every 10 zones: +1 rare pack and +5% pack size	每 10 个区域：+1 个稀有怪物群，怪物群大小 +5%
+One pick per zone, and a Pact pick every 5th zone	每个区域一次抉择，每第 5 个区域为契约抉择
+The bank grows every zone: a portal home pays it out	奖池每个区域都会增长：传送回家即可兑现
+Death loses the bank. Tree points and records stay	死亡会失去奖池。天赋点和排行记录保留
+Closes your open Strand for free (you keep its Depth). Click twice.	免费关闭你当前开启的岩滩（保留其深度）。点击两次。
+A fresh run from zone 1, with its own Depth, picks and Pacts.	从区域 1 开始的全新挑战，拥有独立的深度、抉择和契约。
+Free, once. Goes to your inventory, or the Endless Rewards stash tab if it's full.	免费，仅一次。放入你的背包；背包满时放入“无尽奖励”仓库页。
+Best run: zone {0}	最佳成绩：区域 {0}
+Tree points from Endless: {0} of 5	无尽挑战获得的天赋点：{0} / 5
+YOUR BEST	你的最佳
+NEXT REWARD	下一个奖励
+Tree point at zone {0}  ·  {1} to go	区域 {0} 获得天赋点  ·  还差 {1}
+All 5 tree points earned	已获得全部 5 个天赋点
+{0} unlocks at zone {1}  ·  {2} to go	{0} 在区域 {1} 解锁  ·  还差 {2}
+Every Endless unique unlocked	已解锁所有无尽传奇
+Chase rolls (Exalted, Divine, Annulment, Stacked Decks) from zone 10	珍品掷骰（崇高石、神圣石、无效石、丰裕牌组）从区域 10 开始
+RULES	规则
+Starting closes your open Strand (free: you keep Depth {0})	开始将关闭你当前开启的岩滩（免费：保留深度 {0}）
+Click again to start	再次点击以开始
+Clear each zone's boss and take your pick to go on. Portal home to cash out the bank.	击杀每个区域的首领并做出抉择以继续。传送回家即可兑现奖池。
+Unlocks at zone {0}	区域 {0} 解锁
+Claimed	已领取
+Claim	领取
+You: zone {0}	你：区域 {0}
+TREE POINTS	天赋点
+{0} of 5 earned	已获得 {0} / 5
+DROP ODDS	掉落几率
+Clearing a unique's unlock zone: 25% for that one. Every other zone from 15: 5%, plus 1% a zone past 15 (up to 30%), for any you've unlocked. Uniques go into the bank: death loses them.	通关某件传奇的解锁区域：该传奇 25% 几率。区域 15 起的其他每个区域：5%，区域 15 之后每多一个区域 +1%（最高 30%），可掉落任意已解锁的传奇。传奇会进入奖池：死亡会失去它们。
+Unlock a unique to claim one free copy. More drop in runs. Hover a card for its lines.	解锁一件传奇即可免费领取一份。挑战中还会掉落更多。将鼠标悬停在卡片上查看其词缀。
+No runs yet. Start one on the Run tab.	尚无挑战记录。在“挑战”页开始一次吧。
+Name	名字
+Top {0} of {1}{2?}. Every league character with a run, best first.	前 {0} 名 / 共 {1}{2}。所有有挑战记录的赛季角色，最佳者在前。
+{0} x{1}	{0} x{1}
+level {0} {1}	等级 {0}：{1}
+your row last	你的行在最后
+Every league character with a run, best first.	所有有挑战记录的赛季角色，最佳者在前。
+Greed	贪婪
+Fortune	好运
+Bounty	丰收
+Teeming	蜂拥
+Elite Hunt	精英狩猎
+Swarm	虫群
+Diviner	占卜师
+Boss Tithe	首领什一税
+Fracturing	分裂
+Trophy Hunter	战利品猎人
+{0}% increased item quantity	物品数量提高 {0}%
+{0}% increased item rarity	物品稀有度提高 {0}%
+{0}% increased pack size	怪物群大小提高 {0}%
+Fury	狂怒
+Haste	迅捷
+Precision	精准
+{0}% increased damage	伤害提高 {0}%
+{0}% increased attack and cast speed	攻击和施法速度提高 {0}%
+Reach	广域
+{0}% increased area of effect	效果区域扩大 {0}%
+{0}% increased critical strike chance	暴击率提高 {0}%
+Fleet	疾行
+{0}% increased movement speed	移动速度提高 {0}%
+Vigor	活力
+{0}% increased maximum life	最大生命提高 {0}%
+Split	分裂投射
++{0} projectile	+{0} 个投射物
+Alchemist	炼金术士
+{0}% increased flask effect	药剂效果提高 {0}%
+Tempo	节奏
+{0}% increased cooldown recovery rate	冷却回复速度提高 {0}%
+Mending	愈合
+{0}% increased life and ES recovery rate	生命和能量护盾回复速度提高 {0}%
+{0}% increased number of rare packs	稀有怪物群数量提高 {0}%
+{0}% increased number of magic packs	魔法怪物群数量提高 {0}%
+{0}% increased divination card drop chance	命运卡掉落几率提高 {0}%
+Strand boss drops +{0} currency item	岩滩首领额外掉落 {0} 个通货
+rares have {0}% chance to fracture on death	稀有怪物死亡时有 {0}% 几率分裂
+{0}% chance to gain a rare's mods for 20s on kill	击败敌人时有 {0}% 几率获得稀有怪物的词缀，持续 20 秒
+Fragile	脆弱
+{0}% increased damage taken	承受的伤害提高 {0}%
+Dull	钝化
+{0}% reduced damage	伤害降低 {0}%
+Sluggish	迟缓
+{0}% reduced movement speed	移动速度降低 {0}%
+Heavy Hands	沉重之手
+{0}% reduced attack and cast speed	攻击和施法速度降低 {0}%
+Savage	凶残
+monsters deal {0}% increased damage	怪物伤害提高 {0}%
+Stubborn	顽固
+monsters have {0}% increased life	怪物生命提高 {0}%
+Poverty	贫困
+{0}% reduced item rarity	物品稀有度降低 {0}%
+Frenzied	狂乱
+Swift	迅疾
+Burning	燃烧
+monsters gain {0}% of physical as extra fire	怪物获得额外火焰伤害，其数值等同于物理伤害的 {0}%
+Freezing	冰冻
+monsters gain {0}% of physical as extra cold	怪物获得额外冰霜伤害，其数值等同于物理伤害的 {0}%
+Shocking	感电
+monsters gain {0}% of physical as extra lightning	怪物获得额外闪电伤害，其数值等同于物理伤害的 {0}%
+Toxic	剧毒
+monsters gain {0}% of physical as extra chaos	怪物获得额外混沌伤害，其数值等同于物理伤害的 {0}%
+Volley	齐射
+monsters fire {0} additional projectile	怪物额外发射 {0} 个投射物
+Chaining	连锁
+monster skills chain {0} additional time	怪物技能额外连锁 {0} 次
+Warded	守护
+Shielded	护盾
+Unwavering	坚定
+monsters cannot be stunned	怪物无法被晕眩
+Thieving	窃贼
+monsters steal charges on hit	怪物击中时偷取充能球
+Blinding	致盲
+monsters have {0}% chance to blind on hit	怪物击中时有 {0}% 几率致盲
+Vulnerable	易伤
+you are cursed with level {0} Vulnerability	你受到 {0} 级易伤诅咒
+Shackled	枷锁
+you are cursed with level {0} Temporal Chains	你受到 {0} 级时空锁链诅咒
+Weakened	削弱
+you are cursed with level {0} Elemental Weakness	你受到 {0} 级元素要害诅咒
+Parched	干渴
+{0}% reduced flask effect	药剂效果降低 {0}%
+Withered	枯萎
+{0}% reduced life and ES recovery rate	生命和能量护盾回复速度降低 {0}%
+Leechless	无偷取
+{0}% reduced maximum leech rate	最大偷取速率降低 {0}%
+Piercing	穿透
+Armoured	重甲
+Hardy	坚韧
+Brutal	残暴
+Rare packs	稀有怪物群
+Magic packs	魔法怪物群
+Crowded	拥挤
+Elite	精英
+Wisdom	智慧
+Executioner	处刑者
+Bulwark	壁垒
+Culling	剔除
+Exposed	暴露
+Drained	枯竭
+Hexproof	免疫诅咒
+Dim	黯淡
+(+{0}% quantity, +{1}% rarity)	（物品数量 +{0}%，稀有度 +{1}%）
+only in your hideout	仅限在藏身处
+no pick waiting	没有等待中的抉择
+another window is open	另一个窗口已打开
+{0}% damage	伤害 {0}%
+{0}% area of effect	效果区域 {0}%
+{0}% critical strike chance	暴击率 {0}%
+{0}% movement speed	移动速度 {0}%
+{0}% damage taken	承受伤害 {0}%
+{0} projectile	投射物 {0}
+{0}% item rarity	物品稀有度 {0}%
+{0}% item quantity	物品数量 {0}%
+{0}% experience	经验 {0}%
+{0}% maximum life	最大生命 {0}%
+Monsters take {0}% more damage	怪物承受的伤害额外提高 {0}%
+Monsters have {0}% less life	怪物生命额外降低 {0}%
+Monsters deal {0}% less damage	怪物伤害额外降低 {0}%
+{0}% area of effect (final)	效果区域 {0}%（总）
+{0}% flask effect (final)	药剂效果 {0}%（总）
+{0}% cooldown recovery (final)	冷却回复 {0}%（总）
+{0}% life/ES recovery (final)	生命/能量护盾回复 {0}%（总）
+{0}% maximum leech rate	最大偷取速率 {0}%
+Monsters have {0}% more life	怪物生命额外提高 {0}%
+Monsters deal {0}% more damage	怪物伤害额外提高 {0}%
+Monsters {0}% attack/cast speed	怪物攻击/施法速度 {0}%
+Monsters {0}% movement speed	怪物移动速度 {0}%
+Monsters {0}% phys as fire	怪物 {0}% 物理伤害转为额外火焰
+Monsters {0}% phys as cold	怪物 {0}% 物理伤害转为额外冰霜
+Monsters {0}% phys as lightning	怪物 {0}% 物理伤害转为额外闪电
+Monsters {0}% phys as chaos	怪物 {0}% 物理伤害转为额外混沌
+Monsters {0} projectile	怪物投射物 {0}
+Monster skills {0} chain	怪物技能连锁 {0}
+Monsters {0}% elemental/chaos res	怪物元素/混沌抗性 {0}%
+Monsters {0}% life as ES	怪物 {0}% 生命转为能量护盾
+Monsters cannot be stunned	怪物无法被晕眩
+Monsters steal charges	怪物偷取充能球
+Monsters {0}% blind on hit	怪物击中时 {0}% 致盲
+Monsters are hexproof	怪物免疫诅咒
+Vulnerability level {0}	易伤 {0} 级
+Temporal Chains level {0}	时空锁链 {0} 级
+Elemental Weakness level {0}	元素要害 {0} 级
+Monsters penetrate {0}% elemental res	怪物穿透 {0}% 元素抗性
+Monsters {0}% phys damage reduction	怪物物理伤害减免 {0}%
+Monsters {0}% ignite/freeze/shock chance	怪物点燃/冰冻/感电几率 {0}%
+Monsters take {0}% increased damage	怪物承受的伤害提高 {0}%
+Monsters deal {0}% reduced damage	怪物伤害降低 {0}%
+Monsters have {0}% reduced life	怪物生命降低 {0}%
+Monsters deal {0}% increased damage	怪物伤害提高 {0}%
+Monsters have {0}% increased life	怪物生命提高 {0}%
+{0}% flask effect	药剂效果 {0}%
+{0}% cooldown recovery rate	冷却回复速度 {0}%
+{0}% life recovery rate	生命回复速度 {0}%
+{0}% ES recovery rate	能量护盾回复速度 {0}%
+Greed: {0}% item quantity	贪婪：物品数量 {0}%
+Greed: {0}% item rarity	贪婪：物品稀有度 {0}%
+Greed: {0}% pack size (Depth 68+)	贪婪：怪物群大小 {0}%（深度 68+）
+{0}% attack and cast speed	攻击和施法速度 {0}%
+{0}% attack, {1}% cast speed	攻击速度 {0}%，施法速度 {1}%
+Stolen	夺取
+Strand mods: {0}  (+{1}% qty, +{2}% rarity)	岩滩词缀：{0}（数量 +{1}%，稀有度 +{2}%）
+Stolen: {0}. Yours for the whole next Strand (death takes it).	已夺取：{0}。在整个下一岩滩中归你所有（死亡会失去）。
+Champion steal	夺取勇士词缀
+Champion's gift for this Strand: {0}.	本岩滩的勇士馈赠：{0}。
+Strand mods: {0}.{1?}	岩滩词缀：{0}。{1}
+Picks held: {0}.	持有抉择：{0}。
+Strand mods	岩滩词缀
+Death took your picks and stolen mods ({0}).	死亡夺走了你的抉择和夺取的词缀（{0}）。
+Strand picks	岩滩抉择
+Pick window open.	抉择窗口已打开。
+Greed pick granted ({0} waiting); window: {1}.	获得贪婪抉择（等待中：{0}）；窗口：{1}。
+Greed pick granted, window open with a Greed card.	获得抉择，窗口已打开，包含一张贪婪卡。
+Pick granted ({0} waiting); window: {1}.	获得抉择（等待中：{0}）；窗口：{1}。
+Pick granted, window open.	获得抉择，窗口已打开。
+Stolen (pending for the next Strand).	已夺取（将在下一岩滩生效）。
+Nothing to steal here.	这里没有可夺取的词缀。
+Unclaimed reward! Pick it before you enter, or it is lost	奖励尚未领取！请在进入前选择，否则将会失去
+Small	小
+Medium	中
+Large	大
+An unstable Breach boss appears	出现一个不稳定的裂隙首领
+4 Ritual Altars	4 座祭坛
++{0}% Beyond portals	超越传送门 +{0}%
+Each Shrine is guarded by a Magic pack	每座神龛都由一群魔法怪物守护
+{0}% chance: 2nd Shrine pack	{0}% 几率：神龛出现第二群守卫
+A Legion encounter	一场军团遭遇战
++{0}% pack size	怪物群大小 +{0}%
+Breaches are {0}% larger	裂隙扩大 {0}%
++{0}% large Breach chests	大型裂隙宝箱 +{0}%
++{0}% Breach unique drops	裂隙传奇掉落 +{0}%
++{0}% rare Breach packs	稀有裂隙怪物群 +{0}%
+{0}% chance: 1 more Breach	{0}% 几率：额外 1 个裂隙
+Breaches hold a large chest	裂隙中有一个大型宝箱
++{0}% Breach experience	裂隙经验 +{0}%
+Last Abyss pit has a boss	最后一个深渊裂口有首领
++{0}% Ritual rewards	祭祀奖励 +{0}%
+Deferred rewards {0}% sooner	延后的奖励提前 {0}% 出现
+{0}% Ritual Vessel chance	祭祀碑器几率 {0}%
+Essences are one tier higher	精髓提高一阶
+{0}% chance: extra Essence	{0}% 几率：额外精髓
++{0} top-tier Essence	+{0} 个最高阶精髓
++{0}% Strongbox items	保险箱物品 +{0}%
+Strongbox currency is doubled	保险箱通货加倍
++{0}% Strongbox pack loot	保险箱守卫掉落 +{0}%
++{0}% rare Strongboxes	稀有保险箱 +{0}%
+Strongbox mods {0}% stronger	保险箱词缀效果提高 {0}%
++{0}% Beyond monster loot	超越怪物掉落 +{0}%
++{0}% Beyond experience	超越经验 +{0}%
++{0}% Beyond boss chance	超越首领几率 +{0}%
+Beyond packs are {0}% bigger	超越怪物群扩大 {0}%
+Shrine buffs {0}% stronger	神龛增益提高 {0}%
+{0}% Greed Shrine chance	贪婪神龛几率 {0}%
+Uniques carry a Shrine buff	传奇怪物带有神龛增益
+Tormented spirits are rare kinds	折磨之灵为稀有种类
++{0} Graverobber spirit	+{0} 个盗墓者之灵
++{0} Heretic spirit	+{0} 个异教徒之灵
++{0} Betrayer spirit	+{0} 个背叛者之灵
++{0} shards per Harbinger	每个先驱 +{0} 个碎片
+Lucky Harbinger shards	先驱碎片幸运
+Harbingers can drop full orbs	先驱可掉落完整通货
+{0}% double Harbinger shards	{0}% 几率先驱碎片翻倍
++{0}% Legion General chance	军团将军几率 +{0}%
++{0}% Legion time	军团时间 +{0}%
+Legion chests: +1 reward	军团宝箱：+1 个奖励
++{0}% Sergeant item rarity	军士物品稀有度 +{0}%
+Legion packs are {0}% bigger	军团怪物群扩大 {0}%
++{0} Delirium reward type	+{0} 种谵妄奖励类型
++{0}% Delirium boss chance	谵妄首领几率 +{0}%
+Delirium rewards {0}% faster	谵妄奖励进度加快 {0}%
++{0}% Delirium Orb chance	谵妄玉几率 +{0}%
+already open	已经打开
+No pick window: {0}.	没有抉择窗口：{0}。
+Strand pick	岩滩抉择
+Pick waiting: the Reward button opens it. It is lost once you enter the next Strand.	有抉择在等待：点击“奖励”按钮打开。进入下一个岩滩后它就会消失。
+Only a Pact pick can be rerolled.	只有契约抉择可以重洗。
+Rerolling Pacts is locked.	契约重洗尚未解锁。
+You already rerolled this offer.	你已经重洗过这次的选项了。
+That needs {0} Fuel, your stash has {1}.	需要 {0} 燃料，你的仓库有 {1}。
+The stash changed, try again.	仓库发生了变化，请重试。
+Remove a Pact from your hideout.	请在藏身处移除契约。
+You have no {0} Pact.	你没有{0}契约。
+Removing {0} {1} needs {2} Fuel. Your stash has {3}.	移除{0} {1} 需要 {2} 燃料。你的仓库有 {3}。
+{0} Pact removed for {1} Fuel. Its slot is free.	已花费 {1} 燃料移除{0}契约。栏位已空出。
+You have {0} {1}. Its bonus lines are rerolled.	你已有{0} {1}。它的加成词条会被重洗。
+Chase juice {0} -> {1}	珍品加成 {0} -> {1}
+Takes slot {0} of {1}.	占用第 {0} / {1} 个栏位。
+Chase juice +{0}	珍品加成 +{0}
+{0} Pact {1}	{0}契约 {1}
+Upgrade from {0}	从 {0} 升级
+New	新
+You hold {0} Greed already.	你已持有 {0} 个贪婪。
+No boon for you: more loot for two curses.	没有恩赐：以两个诅咒换取更多战利品。
+Pack size joins at Depth {0}.	深度 {0} 起追加怪物群大小。
+You hold {0} already.	你已持有 {0} 个。
+You hold {0}. With this: {1}	你已持有 {0}。加上这个：{1}
+Your first {0}.	你的第一个{0}。
+instead of a pick	代替抉择
+Goes straight into your inventory	直接放入你的背包
+No boon and no curse. A full inventory drops it at your feet in the next Strand.	没有恩赐也没有诅咒。背包已满时，会在下一个岩滩掉落在你脚下。
+Already rerolled: once per offer.	已重洗：每次选项仅限一次。
+Needs {0} Fuel. Your stash has {1}.	需要 {0} 燃料。你的仓库有 {1}。
+Reroll all {0} Pacts for {1} Fuel. Once per offer.	花费 {1} 燃料重洗全部 {0} 个契约。每次选项仅限一次。
+Endless run	无尽挑战
+Next Strand: Depth {0}	下一岩滩：深度 {0}
+·  {0} picks waiting	·  {0} 个抉择等待中
+A Pact stays until you prestige. A death drops it one tier, never below I.	契约会保留到你获得声望为止。死亡会让它降低一阶，但不会低于 I。
+Every boon comes with a curse. They last until this run ends.	每个恩赐都伴随一个诅咒。它们持续到本次挑战结束。
+Every boon comes with a curse. A death wipes them all.	每个恩赐都伴随一个诅咒。死亡会清除全部。
+Choose a Pact	选择一个契约
+Choose a Boon	选择一个恩赐
+Breach	裂隙
++{0} Breach	+{0} 个裂隙
+Abyss	深渊
++{0} Abyss	+{0} 个深渊
+Ritual	祭祀
+Ritual Altars	祭坛
+monsters +{0}% attack and cast speed	怪物攻击和施法速度 +{0}%
+Essence	精髓
++{0} Essence	+{0} 个精髓
+monsters +{0}% elemental and chaos resistance	怪物元素与混沌抗性 +{0}%
+Strongbox	保险箱
++{0} Strongboxes	+{0} 个保险箱
+monsters +{0}% physical damage reduction	怪物物理伤害减免 +{0}%
+Beyond	超越
+monsters +{0}% movement speed	怪物移动速度 +{0}%
+Domination	神龛
++{0} Shrines	+{0} 座神龛
+monsters gain {0}% of life as energy shield	怪物获得等同于 {0}% 生命的能量护盾
+Torment	折磨之灵
++{0} Tormented Spirits	+{0} 个折磨之灵
+monsters have {0}% chance to ignite, freeze and shock	怪物有 {0}% 几率点燃、冰冻和感电
+Harbinger	先驱
++{0} Harbinger	+{0} 个先驱
+monster damage penetrates {0}% elemental resistances	怪物伤害穿透 {0}% 元素抗性
+Legion	军团
+Legion (+{0} Sergeants)	军团（+{0} 个军士）
+Delirium	谵妄
+Mirror, +{0}% packs	镜子，怪物群 +{0}%
+{0} Pact {1}: {2}{3}	{0}契约 {1}：{2}{3}
+{0} Pact: {1}	{0}契约：{1}
+{0} Pact	{0}契约
+Death weakened your Pacts: {0}.	死亡削弱了你的契约：{0}。
+Strand pacts	岩滩契约
+Pact pick granted; window: {0}.	获得契约抉择；窗口：{0}。
+Pact pick granted, window open.	获得契约抉择，窗口已打开。
+Repeat on: when your Focus runs out it renews for {0} more Strands, {1} Fuel from your stash.	自动续期开启：专注结束时会再续 {0} 个岩滩，从仓库扣除 {1} 燃料。
+Repeat off: your Focus ends when its Strands run out.	自动续期关闭：专注在其岩滩次数用完时结束。
+That map is gone. Pick again.	这张地图已经没有了。请重新选择。
+Needs {0} Fuel (your stash has {1}).	需要 {0} 燃料（你的仓库有 {1}）。
+Focus: {0} for your next {1} Strands (replaces {2}).	专注：接下来 {1} 个岩滩专注于{0}（替换{2}）。
+Focus: {0} for your next {1} Strands.	专注：接下来 {1} 个岩滩专注于{0}。
+Three new maps.	三张新地图。
+{0} card{1?} at your Tier	你的阶级可掉落 {0} 张
+, {0} more from Tier {1}	，阶级 {1} 起再多 {0} 张
+Focus: {0} cards (+{1}% cards), {2} more Strand{3?}	专注：{0} 命运卡（命运卡 +{1}%），还剩 {2} 个岩滩
+Focus: {0}, {1} Strand{2?} left	专注：{0}，剩余 {1} 个岩滩
+Focus: {0}, renews next Strand ({1} Fuel)	专注：{0}，下一岩滩续期（{1} 燃料）
+Focus: {0}, used up	专注：{0}，已用完
+Focus on {0} ended: Repeat needs {1} Fuel in your stash.	{0}专注已结束：自动续期需要仓库中有 {1} 燃料。
+Focus on {0} ended.	{0}专注已结束。
+Warning	警告
+Focus on {0} renewed: {1} Fuel.	{0}专注已续期：{1} 燃料。
+{0} more after this one.	本次之后还剩 {0} 个。
+Death cost your {0} Focus a Strand: {1} left after this one.	死亡让你的{0}专注少了一个岩滩：本次之后还剩 {1} 个。
+Endless Rewards	无尽奖励
+Claim Endless rewards in your hideout.	请在藏身处领取无尽奖励。
+{0} unlocks at Endless zone {1}.	{0} 在无尽区域 {1} 解锁。
+your inventory	你的背包
+a new "{0}" stash tab (your hideout reloads to show it)	新的“{0}”仓库页（藏身处会重新载入以显示它）
+your "{0}" stash tab	你的“{0}”仓库页
+{0} claimed: it's in {1}.	已领取{0}：位于{1}。
+Success	成功
++3 passives	+3 天赋点
++2 ascendancy	+2 升华点
+all done	全部完成
+Lv {0}	等级 {0}
+Strand cleared: its portals stay for your loot. Next Strand: the tracker button, Activate on the map device, or /strand next.	岩滩已通关：传送门会保留以便你拾取战利品。下一岩滩：追踪器按钮、在地图装置上点击“启动”，或输入 /strand next。
+Strand {0} is open (level {1}): 6 portals at your map device.{2?}	岩滩 {0} 已开启（等级 {1}）：地图装置处有 6 个传送门。{2}
+BOSS STRAND: {0}.	首领岩滩：{0}。
+CHAMPION STRAND.	勇士岩滩。
+Champion Strand cleared!{0?}	勇士岩滩已通关！{0}
+Kitava's curse: -30% to all resistances.	奇塔弗的诅咒：全部抗性 -30%。
+Champion Strand	勇士岩滩
+Boss Strand down: {0}!	首领岩滩已击败：{0}！
+Boss Strand	首领岩滩
+Act {0} boss down: {1}!{2?}	第 {0} 章首领已击败：{1}！{2}
+Strand cleared! Depth {0}. Next Strand or Hideout: the card at the top of your screen (or your own portal).	岩滩已通关！深度 {0}。下一岩滩或藏身处：屏幕顶部的卡片（或你自己的传送门）。
+Out of portals: the Strand is lost. Depth -{0} (now {1}). A fresh Strand opens at your map device.	传送门已用完：岩滩失败。深度 -{0}（现在为 {1}）。新的岩滩已在地图装置处开启。
+Strand lost	岩滩失败
+Endless Strand: re-roll from your hideout.	无尽岩滩：请在藏身处重置。
+Strand re-rolled: Depth -{0} (now {1}).	岩滩已重置：深度 -{0}（现在为 {1}）。
+Re-roll	重置
+Endless Strand: this Strand is still open (re-roll it for 1 Depth).	无尽岩滩：这个岩滩仍处于开启状态（可消耗 1 深度重置）。
+Endless Strand: clear the Strand first.	无尽岩滩：请先通关当前岩滩。
+{0} quest reward{1?} waiting at Lilly.	莉莉处有 {0} 个任务奖励等待领取。
+Lilly	莉莉
+Portals left: {0}.	剩余传送门：{0}。
+BOSS STRAND: {0} waits in the fort at the end.	首领岩滩：{0} 在尽头的要塞中等待。
+CHAMPION STRAND	勇士岩滩
+Endless Strand: Depth {0} (level {1}). Best: {2}.{3}{4} Next milestone: {5}.{6}	无尽岩滩：深度 {0}（等级 {1}）。最佳：{2}。{3}{4} 下一个里程碑：{5}。{6}
+Endless Strand: home is the hideout	无尽岩滩：藏身处就是你的家
+Strand {0} is still open ({1} portals left). Press Activate again within 5 s to re-roll it for {2} Depth.	岩滩 {0} 仍处于开启状态（剩余 {1} 个传送门）。5 秒内再次点击“启动”即可消耗 {2} 深度重置它。
+Endless Strand: waypoints are closed. Use your map device.	无尽岩滩：传送点已关闭。请使用地图装置。
+Favorite map: {0}. Your next Strand opens on it (Champion Strands stay on the Strand).	偏爱地图：{0}。你的下一个岩滩将在这张地图上开启（勇士岩滩仍使用致命岩滩）。
+Complete a Breach (Breach Pact) to unlock the Monastery of the Keepers.	完成一次裂隙（裂隙契约）以解锁黯焰修道院。
+Genesis Tree	创世之树
+Champion of the Strand	岩滩勇士
+a Strand champion	一名岩滩勇士
+Endless Strand: open a pinnacle portal from your hideout.	无尽岩滩：请在藏身处开启巅峰首领传送门。
+Endless Strand: {0} can't be reached.	无尽岩滩：无法前往{0}。
+A portal to {0} is open beside you.	通往{0}的传送门已在你身旁开启。
+Pinnacle	巅峰
+{0} waits here (level {1}). No Endless Strand death penalty in this arena.	{0}在此等候（等级 {1}）。在此竞技场中死亡不会受到无尽岩滩的惩罚。
+{0} is dead.	{0}已被击败。
+Gorge	峡谷
+Danger: none yet	危险：暂无
+Danger: monsters +{0}% life, +{1}% damage{2?}	危险：怪物生命 +{0}%，伤害 +{1}%{2}
+, tier {0}	，阶级 {0}
+tier {0}	阶级 {0}
+Bank: {0} currency, {1} unique{2?}{3?} (Portal Home cashes out, death loses it)	奖池：{0} 个通货，{1} 件传奇{3}（传送回家兑现，死亡则失去）
+, {0} ENDLESS	，{0} 件无尽传奇
+Bank: {0} currency, {1} unique	奖池：{0} 个通货，{1} 件传奇
+Bank: {0} currency, {1} uniques	奖池：{0} 个通货，{1} 件传奇
+{0} ENDLESS	{0} 件无尽传奇
+monsters +{0}% life, +{1}% damage	怪物生命 +{0}%，伤害 +{1}%
+monsters +{0}% life, +{1}% damage, tier {2}	怪物生命 +{0}%，伤害 +{1}%，阶级 {2}
+Monsters +{0}% life, +{1}% damage	怪物生命 +{0}%，伤害 +{1}%
+CHASE {0} {1}	珍品 {0} {1}
+ENDLESS UNIQUE	无尽传奇
+Check Your Stash For Your Endless Loot!	去仓库查看你的无尽战利品！
+Your Endless Haul is empty.	你的无尽战利品是空的。
+Nothing in the haul has a tab to go to.	战利品中没有可放入对应仓库页的物品。
+Haul collected: {0} stacks sent to their tabs.	已收取战利品：{0} 组物品已送入对应仓库页。
+Haul collected: {0} stacks sent to their tabs, {1} left in the haul.	已收取战利品：{0} 组物品已送入对应仓库页，{1} 组留在战利品中。
+Endless: type it in your hideout, or inside a test run.	无尽：请在藏身处或测试挑战中输入。
+Endless: this is a real run. Finish it first.	无尽：这是正式挑战。请先完成它。
+Endless: start a run from your hideout.	无尽：请在藏身处开始挑战。
+Endless: a run is already going.	无尽：挑战已在进行中。
+Endless: the first zone did not open.	无尽：第一个区域未能开启。
+Endless run started! Kill each zone's boss to go on. Portal Home pays the bank, death loses it.	无尽挑战开始！击杀每个区域的首领以继续前进。传送回家兑现奖池，死亡则失去奖池。
+Endless: zone {0}	无尽：区域 {0}
+Endless: home	无尽：回家
+Endless milestone! +{0} prestige tree point{1?}, kept for good.	无尽里程碑！+{0} 个声望天赋点，永久保留。
+Endless run over ({0}): {1} zone{2?} cleared.{3?}	无尽挑战结束（{0}）：通关 {1} 个区域。{3}
+New best!	新纪录！
+Best: {0}.	最佳：{0}。
+went home	已回家
+died	死亡
+Endless: the boss is down.	无尽：首领已被击败。
+Endless: kill the zone's boss to go on.	无尽：击杀区域首领以继续前进。
+Zone {0} cleared! {1}. Next (or /strand next) for zone {2}.	区域 {0} 已通关！{1}。点击“下一步”（或 /strand next）前往区域 {2}。
+Zone {0} cleared! {1}. The exit leads to zone {2}.	区域 {0} 已通关！{1}。出口通往区域 {2}。
+Take your pick, then Portal to Next (or the exit) to go on.	先做出抉择，然后通过“前往下一处”（或出口）继续。
+Endless zone {0}: {1} (level {2}). Kill the boss at the end to go on.{3?} Best run: {4} zones.	无尽区域 {0}：{1}（等级 {2}）。击杀尽头的首领以继续。{3} 最佳成绩：{4} 个区域。
+Boss chests on this one.	本区域有首领宝箱。
+{0} died	{0}阵亡
+Endless: take your pick first.	无尽：请先做出抉择。
+Endless: on to zone {0}.	无尽：前往区域 {0}。
+Portal to next	前往下一处
+Fuel	燃料
+Plenty	富足
+More of everything drops	所有掉落都更多
++{0}% item quantity	物品数量 +{0}%
+monsters have {0}% more life	怪物生命额外提高 {0}%
+Riches	财富
+Better odds of rares and uniques	稀有和传奇物品几率更高
++{0}% item rarity	物品稀有度 +{0}%
+monsters +{0}% resistances	怪物抗性 +{0}%
+Coin	钱币
+More currency, extra from the boss	更多通货，首领额外掉落
++{0}% currency	通货 +{0}%
+monsters move {0}% faster	怪物移动速度加快 {0}%
+Relics	遗物
+Boss unique (rares: a tenth of it)	首领掉落传奇（稀有怪物：十分之一）
+monsters deal {0}% more damage	怪物伤害额外提高 {0}%
+Horde	大军
+Bigger packs and more of them	怪物群更大更多
+monsters attack and cast {0}% faster	怪物攻击和施法速度加快 {0}%
+Elites	精英
+Extra packs led by a rare	额外的由稀有怪物率领的怪物群
++{0} rare packs	+{0} 个稀有怪物群
+monsters penetrate {0}% resistances	怪物穿透 {0}% 抗性
+Jackpot	大奖
+Boss roll: Exalted, Divine, unique	首领掷骰：崇高石、神圣石、传奇
++{0}% jackpot chance	大奖几率 +{0}%
+monsters deal {0}% extra chaos damage	怪物造成 {0}% 额外混沌伤害
+sealed	已封印
+Forge: {0}	熔炉：{0}
+Next Strand: {0}	下一岩滩：{0}
+the Forge is off	熔炉已关闭
+(was {0}{1})	（原为 {0}{1}）
+(Vaal: strong)	（瓦尔：强）
+(Vaal: weak)	（瓦尔：弱）
+needs {0} gold (have {1})	需要 {0} 金币（持有 {1}）
+No room in your stash. No gold spent.	仓库没有空间。未花费金币。
+Only {0} Fuel fit in your stash: {1} gold spent.	仓库只放得下 {0} 燃料：花费了 {1} 金币。
+Bought {0} Fuel for {1} gold.	用 {1} 金币购买了 {0} 燃料。
+Nothing to melt.	没有可熔炼的物品。
+Melted into {0} Fuel, but only {1} fit in your stash.	熔炼得到 {0} 燃料，但仓库只放得下 {1}。
+Melted {0} items into {1} Fuel.	熔炼了 {0} 件物品，获得 {1} 燃料。
++{0}% Xoph Breaches	索伏裂隙 +{0}%
++{0}% Tul Breaches	图尔裂隙 +{0}%
++{0}% Esh Breaches	艾许裂隙 +{0}%
++{0}% Uul-Netol Breaches	乌尔尼多裂隙 +{0}%
++{0}% Breach monsters	裂隙怪物 +{0}%
++{0} Breach hands	+{0} 只裂隙之手
+Breach timer {0}% speed	裂隙计时速度 {0}%
++{0}% Abyss monsters	深渊怪物 +{0}%
++{0}% monsters from pits	裂口怪物 +{0}%
+Leads to Abyssal Depths	通往深渊之渊
++{0} reward rerolls	+{0} 次奖励重掷
++{0}% tribute	贡品 +{0}%
++{0}% special Rituals	特殊祭祀 +{0}%
++{0} essences per monster	每个怪物 +{0} 个精髓
+Boxes are corrupted	保险箱已腐化
+Boxes at least rare	保险箱至少为稀有
++{0}% unique boxes	传奇保险箱 +{0}%
++{0} rares per box	每个保险箱 +{0} 个稀有怪物
+First box: +{0} rare monsters	第一个保险箱：+{0} 个稀有怪物
++{0}% portals from kills	击杀产生传送门 +{0}%
++{0}% shrine duration	神龛持续时间 +{0}%
+Shrines give a bonus effect	神龛提供额外效果
++{0} rares per spirit	每个折磨之灵 +{0} 个稀有怪物
++{0}% spirit duration	折磨之灵持续时间 +{0}%
++{0}% spirit speed	折磨之灵速度 +{0}%
++{0}% Harbinger cooldowns	先驱冷却 +{0}%
++{0} Harbinger fragment	+{0} 个先驱碎片
++{0} Sergeants	+{0} 个军士
+Both Generals appear	两位将军都会出现
++{0}% fog pack size	迷雾怪物群大小 +{0}%
+Strongboxes	保险箱
+Harbingers	先驱
+Needs {0} Fuel, your stash has {1}	需要 {0} 燃料，你的仓库有 {1}
+Reroll	重洗
+Swap this for a different random bonus	替换为另一个随机加成
+Vaal	瓦尔
+Swap this for a different bonus: half the time the best roll x{0}, half the time the worst	替换为另一个加成：一半几率为最佳掷骰 x{0}，一半几率为最差
+Ascended	已晋升
+Tier IV	阶级 IV
+As high as a Pact goes. A death drops it back to III	契约的最高阶级。死亡会降回 III
+Ascend	晋升
+Needs tier III	需要阶级 III
+Pick this Pact again after a Strand to raise its tier. At III it can ascend to IV	在岩滩后再次选择此契约以提升阶级。达到 III 后可晋升至 IV
+Ascend to IV	晋升至 IV
+Empowered	已强化
++{0}% to this Pact's bonuses	此契约的加成 +{0}%
+Empower {0}/{1}	强化 {0}/{1}
++{0}% to this Pact's bonuses and a better boss jackpot. Survives death	此契约的加成 +{0}%，首领大奖更好。死亡后保留
+Sealed	已封印
+Safe from one death	可抵御一次死亡
+Your next death won't drop this Pact's tier	你的下一次死亡不会降低此契约的阶级
+Seal	封印
+Forge: {0}.	熔炉：{0}。
+Empower	强化
+Remove	移除
+Upgrades	升级
++3 passive skill points	+3 天赋点
++3 passive skill points, +2 refund points	+3 天赋点，+2 洗点点数
++3 passive skill points, +3 refund points	+3 天赋点，+3 洗点点数
+Level {0} milestone: {1}.	等级 {0} 里程碑：{1}。
+Milestone	里程碑
+Level {0} milestone: +2 ascendancy points.	等级 {0} 里程碑：+2 升华点。
+Choose your Ascendancy class in your hideout (or talk to Lilly there).	在藏身处选择你的升华职业（或在那里与莉莉对话）。
+Quest rewards: {0} more waiting. Talk to Lilly again after picking.	任务奖励：还有 {0} 个等待领取。选择后请再次与莉莉对话。
+Endless Strand record: level {0} in {1}.	无尽岩滩纪录：{1} 达到 {0} 级。
+Record	纪录
+New quest reward at Lilly in your hideout ({0} waiting).	藏身处的莉莉有新的任务奖励（等待中：{0}）。
+Navali, the Chronicler	记录者娜瓦莉
+Navali	娜瓦莉
+Life	生命
+Mana	魔力
+Reach level {0}.	达到 {0} 级。
+You must be alive.	你必须处于存活状态。
+Finish your area change or build import first.	请先完成区域切换或配置导入。
++{0} maximum Life	最大生命 +{0}
++{0} maximum Mana	最大魔力 +{0}
+Past lives:	前世：
+Past lives	前世
+rank {0} Depth {1}{2?}	等级 {0} 深度 {1}{2}
+Prestige: your last retirement didn't finish. Nothing was used up; talk to Navali again.	声望：你上一次退役没有完成。没有消耗任何东西；请再次与娜瓦莉对话。
+Prestige rank {0}. Rank {1} at level {2}. {3}{4}	声望等级 {0}。等级 {2} 时可达到声望 {1}。{3}{4}
+Prestige: no reward choice is left.	声望：没有剩余的奖励选项。
+Prestige rank {0}: {1}. Talk to Navali again within 2 minutes to retire: your gear goes to a new stash tab, this life resets to level 1.	声望等级 {0}：{1}。2 分钟内再次与娜瓦莉对话以退役：你的装备会移到新的仓库页，这一世将重置为 1 级。
+Prestige stopped: {0}	声望已中止：{0}
+Navali is recording this life. Select your character again.	娜瓦莉正在记录这一世。请重新选择你的角色。
+Prestige rank {0}: a new life begins. Depth {1}.	声望等级 {0}：新的一世开始了。深度 {1}。
+Strandborn	岩滩之子
++{0}% experience	经验 +{0}%
++{0}% maximum life	最大生命 +{0}%
+Wisdom of the Tide	潮汐智慧
+Head Start	先发优势
+new lives start at Depth {0}	新的一世从深度 {0} 开始
+Steady Footing	稳固立足
+Keen Eye	慧眼
+pick window: {0} extra choice (4, not 3)	抉择窗口：额外 {0} 个选项（4 个而非 3 个）
+Charmed	魅惑
++{0}% chance of a currency choice	通货抉择几率 +{0}%
+Stubborn Fate	执拗命运
+keep your {0} biggest pick(s) when you die	死亡时保留你最大的 {0} 个抉择
+Lodestar	指路星
++{0} stolen champion affix (4, not 3)	额外夺取 {0} 个勇士词缀（4 个而非 3 个）
+Glint	闪光
++{0}% boss chase drop chance	首领珍品掉落几率 +{0}%
+Tidal Hoard	潮汐宝藏
++{0}% boss item quantity	首领物品数量 +{0}%
++{0}% milestone unique chance	里程碑传奇几率 +{0}%
+Prospector	勘探者
++{0} boss currency drop(s)	首领额外掉落 {0} 次通货
+Deep Current	深渊洪流
+every 10th Depth: chase rolls twice	每第 10 层深度：珍品掷骰两次
+failed runs cost {0} less Depth	失败的挑战少损失 {0} 深度
+keep your biggest pick when you die	死亡时保留你最大的抉择
+keep your {0} biggest picks when you die	死亡时保留你最大的 {0} 个抉择
++{0} boss currency drop	首领额外掉落 {0} 次通货
++{0} boss currency drops	首领额外掉落 {0} 次通货
++{0} stolen champion affix	额外夺取 {0} 个勇士词缀
++{0} stolen champion affixes	额外夺取 {0} 个勇士词缀
+owned with rank 1	声望等级 1 时获得
+reach prestige rank 1 or Endless zone 10	达到声望等级 1 或无尽区域 10
+needs {0} points spent	需要已花费 {0} 点
+needs {0}	需要 {0}
+not enough points	点数不足
+no nodes yet	还没有节点
++{0}% XP	经验 +{0}%
++{0}% life	生命 +{0}%
+start Depth {0}	起始深度 {0}
+lost run -{0}	失败损失 -{0}
+4 jewels	4 颗珠宝
+currency choice +{0}%	通货抉择 +{0}%
+death keeps {0} pick(s)	死亡保留 {0} 个抉择
++{0} steal	+{0} 次夺取
+chase +{0}%	珍品 +{0}%
+boss qty +{0}%	首领数量 +{0}%
+milestone unique +{0}%	里程碑传奇 +{0}%
++{0} currency roll(s)	+{0} 次通货掷骰
+double chase every 10th	每第 10 层双倍珍品
+Steady Footing: {0} Depth back (now {1}).	稳固立足：返还 {0} 深度（现在为 {1}）。
+Prestige tree	声望天赋树
+Prestige rank {0}. Rank {1} at level {2}. {3} Tree: {4}, points left {5}.{6}	声望等级 {0}。等级 {2} 时可达到声望 {1}。{3} 天赋树：{4}，剩余点数 {5}。{6}
+Orb of Regret = respec	后悔石 = 洗点
+Prophecy = retire	预言 = 退役
+Points left {0}. In order: {1}.	剩余点数 {0}。依次为：{1}。
+Prestige: {0}	声望：{0}
+Retire to rank {0}: talk to Navali again within 2 minutes. Your gear goes to a new stash tab, this life resets to level 1.	退役至声望等级 {0}：2 分钟内再次与娜瓦莉对话。你的装备会移到新的仓库页，这一世将重置为 1 级。
+Tree reset: {0} points back ({1} to spend).	天赋树已重置：返还 {0} 点（可用 {1} 点）。
+reach prestige rank 1	达到声望等级 1
