@@ -26,6 +26,8 @@ public static class Currencies
         "FcNecropolisOrb", 0xFC0B, 20, "reroll_mod_values", HoldsMod: false);
     public static readonly Currency Rune = new("rune", Folder + "RuneOrb", "Rune Orb",
         "FcRuneOrb", 0xFC0C, 20, "reroll_mod_values", HoldsMod: false);
+    public static readonly Currency Labyrinth = new("labyrinth", Folder + "LabyrinthOrb", "Labyrinth Orb",
+        "FcLabyrinthOrb", 0xFC14, 20, "labyrinth_enchant", HoldsMod: false);
     public static readonly Currency Scourge = new("scourge", Folder + "ScourgeOrb", "Scourge Orb",
         "FcScourgeOrb", 0xFC0E, 20, "reroll_mod_values", HoldsMod: false);
 
@@ -40,7 +42,7 @@ public static class Currencies
         SiphonIdentity.EmptyVisual, SiphonIdentity.EmptyHash16, 20, "remove_random_mod", HoldsMod: false);
     public static readonly Currency ChargedSiphon = new("chargedsiphon", SiphonIdentity.ChargedId, SiphonIdentity.ChargedName,
         SiphonIdentity.ChargedVisual, SiphonIdentity.ChargedHash16, 1, "remove_random_mod", HoldsMod: true);
-    public static readonly Currency[] All = [Empowerment, Awakening, ImplicitSiphoning, ChargedImplicitSiphoning, Necropolis, Rune, Scourge,
+    public static readonly Currency[] All = [Empowerment, Awakening, ImplicitSiphoning, ChargedImplicitSiphoning, Necropolis, Rune, Labyrinth, Scourge,
         UniqueSiphoning, ChargedUniqueSiphoning, Siphon, ChargedSiphon];
 
     public static Currency? Of(uint typeHash) => All.FirstOrDefault(c => c.TypeHash == typeHash);

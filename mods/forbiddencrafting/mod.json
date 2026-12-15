@@ -1,9 +1,9 @@
 {
   "id": "forbiddencrafting",
   "name": "Forbidden Crafting",
-  "description": "Crafting currencies that move, empower and add modifiers, among them unique items' modifiers, Necropolis, runesmithing and Scourge modifiers, and a Forbidden Orb of Siphoning beside Siphon Orb.",
+  "description": "Crafting currencies that move, empower and add modifiers, among them unique items' modifiers, Necropolis, runesmithing, Labyrinth enchantments and Scourge modifiers, and a Forbidden Orb of Siphoning beside Siphon Orb.",
   "author": "Gerden",
-  "version": "0.5.25",
+  "version": "0.6.0",
   "compatibleClientVersions": [
     "0.8.0-beta"
   ],
@@ -29,6 +29,7 @@
       "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedOrbOfImplicitSiphoning.it",
       "Metadata/Items/Currency/Mods/forbiddencrafting/NecropolisOrb.it",
       "Metadata/Items/Currency/Mods/forbiddencrafting/RuneOrb.it",
+      "Metadata/Items/Currency/Mods/forbiddencrafting/LabyrinthOrb.it",
       "Metadata/Items/Currency/Mods/forbiddencrafting/ScourgeOrb.it",
       "Metadata/Items/Currency/Mods/forbiddencrafting/ChargedForbiddenOrbOfSiphoning.it",
       "Metadata/Items/Currency/Mods/forbiddencrafting/ForbiddenOrbOfSiphoning.it",
@@ -42,6 +43,8 @@
       "Art/2DItems/Currency/Mods/forbiddencrafting/NecropolisOrb.dds.header",
       "Art/2DItems/Currency/Mods/forbiddencrafting/RuneOrb.dds",
       "Art/2DItems/Currency/Mods/forbiddencrafting/RuneOrb.dds.header",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/LabyrinthOrb.dds",
+      "Art/2DItems/Currency/Mods/forbiddencrafting/LabyrinthOrb.dds.header",
       "Art/2DItems/Currency/Mods/forbiddencrafting/ScourgeOrb.dds",
       "Art/2DItems/Currency/Mods/forbiddencrafting/ScourgeOrb.dds.header",
       "Art/2DItems/Currency/Mods/forbiddencrafting/OrbOfUniqueSiphoning.dds",
@@ -97,6 +100,11 @@
       },
       {
         "table": "BaseItemTypes",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/LabyrinthOrb",
+        "mode": "append"
+      },
+      {
+        "table": "BaseItemTypes",
         "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/ScourgeOrb",
         "mode": "append"
       },
@@ -142,6 +150,11 @@
       },
       {
         "table": "ItemVisualIdentity",
+        "entryId": "FcLabyrinthOrb",
+        "mode": "append"
+      },
+      {
+        "table": "ItemVisualIdentity",
         "entryId": "FcScourgeOrb",
         "mode": "append"
       },
@@ -183,6 +196,11 @@
       {
         "table": "CurrencyItems",
         "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/RuneOrb",
+        "mode": "append"
+      },
+      {
+        "table": "CurrencyItems",
+        "entryId": "Metadata/Items/Currency/Mods/forbiddencrafting/LabyrinthOrb",
         "mode": "append"
       },
       {

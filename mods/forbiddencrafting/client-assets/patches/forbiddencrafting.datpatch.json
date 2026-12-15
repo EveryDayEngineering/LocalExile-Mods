@@ -155,6 +155,31 @@
           }
         },
         {
+          "key": "fc_labyrinth_visual",
+          "cloneFromRow": 0,
+          "fields": {
+            "Id": "FcLabyrinthOrb",
+            "DDSFile": "Art/2DItems/Currency/Mods/forbiddencrafting/LabyrinthOrb.dds",
+            "AOFile": "Metadata/Items/Currency/CurrencyOrb.ao",
+            "AOFile2": "",
+            "InventorySoundEffect": 33,
+            "HASH16": 64532,
+            "MarauderSMFiles": [],
+            "RangerSMFiles": [],
+            "WitchSMFiles": [],
+            "DuelistDexSMFiles": [],
+            "TemplarSMFiles": [],
+            "ShadowSMFiles": [],
+            "ScionSMFiles": [],
+            "SMFiles": [],
+            "Pickup_AchievementItemsKeys": [],
+            "Identify_AchievementItemsKeys": [],
+            "Corrupt_AchievementItemsKeys": [],
+            "KalandraAchievement": [],
+            "HeistAchievement": []
+          }
+        },
+        {
           "key": "fc_scourge_visual",
           "cloneFromRow": 0,
           "fields": {
@@ -440,6 +465,32 @@
           }
         },
         {
+          "key": "fc_labyrinth",
+          "cloneFromId": "Metadata/Items/Currency/CurrencyRemoveMod",
+          "fields": {
+            "Id": "Metadata/Items/Currency/Mods/forbiddencrafting/LabyrinthOrb",
+            "ItemClassesKey": 30,
+            "Width": 1,
+            "Height": 1,
+            "Name": "Labyrinth Orb",
+            "InheritsFrom": "Metadata/Items/Currency/StackableCurrency",
+            "DropLevel": 1,
+            "SizeOnGround": 1,
+            "ModDomain": 43,
+            "ItemVisualIdentity": "$ref:ItemVisualIdentity:fc_labyrinth_visual",
+            "Implicit_ModsKeys": [],
+            "TagsKeys": [],
+            "VendorRecipe_AchievementItems": [],
+            "Identify_AchievementItems": [],
+            "IdentifyMagic_AchievementItems": [],
+            "Achievement1": [],
+            "Achievement2": [],
+            "TalismanEnchants": [],
+            "IsCorrupted": false,
+            "Unmodifiable": false
+          }
+        },
+        {
           "key": "fc_scourge",
           "cloneFromId": "Metadata/Items/Currency/CurrencyRemoveMod",
           "fields": {
@@ -695,6 +746,28 @@
             "Directions": "Right click this item then left click a magic, rare or unique weapon to engrave a rune enchantment on it.",
             "XBoxDirections": "Right click this item then left click a magic, rare or unique weapon to engrave a rune enchantment on it.",
             "Description": "Enchants a weapon with a random runesmithing enchantment, replacing its previous rune enchantment",
+            "Scroll": false,
+            "ChangedForHardmode": false,
+            "DescriptionHardmode": "",
+            "IsGold": false,
+            "Usage_AchievementItemsKeys": [],
+            "ModifyMapsAchievements": [],
+            "ModifyContractsAchievements": [],
+            "CombineAchievements": []
+          }
+        },
+        {
+          "key": "fc_labyrinth_currency",
+          "cloneFromId": "Metadata/Items/Currency/CurrencyLabyrinthEnchant",
+          "fields": {
+            "BaseItemTypesKey": "$ref:BaseItemTypes:fc_labyrinth",
+            "StackSize": 20,
+            "CurrencyTab_StackSize": 0,
+            "CurrencyUseType": 2,
+            "Action": "labyrinth_enchant",
+            "Directions": "Right click this item then left click a helmet, gloves, boots or belt to enchant it with a random Labyrinth enchantment.",
+            "XBoxDirections": "Right click this item then left click a helmet, gloves, boots or belt to enchant it with a random Labyrinth enchantment.",
+            "Description": "Enchants a helmet, gloves, boots or belt with a random Labyrinth enchantment, replacing its previous Labyrinth enchantment",
             "Scroll": false,
             "ChangedForHardmode": false,
             "DescriptionHardmode": "",
