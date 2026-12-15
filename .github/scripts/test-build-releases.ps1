@@ -277,6 +277,35 @@ try {
     & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -GeneratedUtc '2026-12-17T04:00:00Z' -Check
     Assert-True ($LASTEXITCODE -eq 0) '-Check passes when releases.json is current'
 
+    # The final API page can contain just one release (101, 201, ...).
+    $first = ($releasesFixture | ConvertFrom-Json)[0]
+    [IO.File]::WriteAllText($releasesJsonPath, (ConvertTo-Json -InputObject @($first) -Depth 6))
+    & $builder -Root $tempRoot -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath
+    $single = [IO.File]::ReadAllText($outputPath)
+    $rows = ($single | ConvertFrom-Json).releases
+    Assert-True ($rows.Count -eq 1 -and $rows[0].releaseId -eq 1001) 'keeps a one-release page'
+
+    # Three UTF-8 bytes per character: below 10 MiB in characters but above it on the wire.
+    $notes = ([string][char]0x754c) * 4096
+    $large = foreach ($i in 1..860) {
+        @{
+            id = $i
+            tag_name = "beta-v1.0.$i"
+            body = $notes
+            assets = @(@{ id = 2000 + $i; name = "beta-1.0.$i.zip"; digest = "sha256:$digestB"
+                          browser_download_url = "https://example.com/beta-1.0.$i.zip" })
+        }
+    }
+    [IO.File]::WriteAllText($releasesJsonPath, (ConvertTo-Json -InputObject $large -Depth 6 -Compress))
+    $rejected = $false
+    try {
+        & $builder -Root $tempRoot -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath
+    } catch {
+        if ($_.Exception.Message -notlike '*10 MiB*') { throw }
+        $rejected = $true
+    }
+    Assert-True ($rejected -and [IO.File]::ReadAllText($outputPath) -ceq $single) 'oversized UTF-8 index leaves previous snapshot intact'
+
     Write-Host 'All build-releases.ps1 offline tests passed.'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) {

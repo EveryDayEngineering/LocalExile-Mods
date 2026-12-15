@@ -139,11 +139,12 @@ function Get-GitHubJson {
     }
 }
 
-function ConvertFrom-JsonSafe([string]$json) {
-    if ($PSVersionTable.PSVersion.Major -ge 6) {
-        return ($json | ConvertFrom-Json -NoEnumerate)
+function Add-ReleasePage([string]$json, [System.Collections.Generic.List[object]]$releases) {
+    if ($json -notmatch '^\s*\[') { throw 'Expected an array of GitHub releases.' }
+    # PowerShell can unwrap a one-item array. foreach handles both a scalar and an array.
+    foreach ($item in ($json | ConvertFrom-Json)) {
+        if ($null -ne $item) { $releases.Add($item) }
     }
-    return ($json | ConvertFrom-Json)
 }
 
 function StripGeneratedUtc([string]$jsonText) {
@@ -168,7 +169,7 @@ try {
     } else {
         $repoRaw = (Get-GitHubJson -Client $httpClient -Url "https://api.github.com/repos/$Repository").Content
     }
-    $repo = ConvertFrom-JsonSafe $repoRaw
+    $repo = $repoRaw | ConvertFrom-Json
 
     if ($null -eq $repo -or $repo.private -eq $true) {
         throw "Repository '$Repository' is private or returned invalid metadata."
@@ -186,22 +187,12 @@ try {
 
     $rawReleases = New-Object System.Collections.Generic.List[object]
     if ($ReleasesJson) {
-        $parsedFixture = ConvertFrom-JsonSafe ([IO.File]::ReadAllText($ReleasesJson, [System.Text.Encoding]::UTF8))
-        if ($parsedFixture -is [System.Collections.IEnumerable] -and -not ($parsedFixture -is [string])) {
-            foreach ($item in $parsedFixture) {
-                if ($null -ne $item) { [void]$rawReleases.Add($item) }
-            }
-        }
+        Add-ReleasePage ([IO.File]::ReadAllText($ReleasesJson, [System.Text.Encoding]::UTF8)) $rawReleases
     } else {
         for ($page = 1; $page -le $MaxPages; $page++) {
             $url = "https://api.github.com/repos/$repoName/releases?per_page=100&page=$page"
             $res = Get-GitHubJson -Client $httpClient -Url $url
-            $pageItems = ConvertFrom-JsonSafe $res.Content
-            if ($pageItems -is [System.Collections.IEnumerable] -and -not ($pageItems -is [string])) {
-                foreach ($item in $pageItems) {
-                    if ($null -ne $item) { [void]$rawReleases.Add($item) }
-                }
-            }
+            Add-ReleasePage $res.Content $rawReleases
             if (-not $res.HasNext) { break }
             if ($page -eq $MaxPages) {
                 throw "Repository '$repoName' exceeded MaxPages ($MaxPages) of releases; refusing to publish a partial snapshot."
@@ -389,6 +380,10 @@ try {
     }
     [void]$sb.Append("}`n")
     $json = $sb.ToString()
+    # Match Waypoint ModRepository.MaxReleaseIndexBytes before comparing or replacing the index.
+    if ([System.Text.Encoding]::UTF8.GetByteCount($json) -gt 10MB) {
+        throw 'releases.json exceeds the Waypoint 10 MiB limit.'
+    }
 
     $existing = if (Test-Path -LiteralPath $Output -PathType Leaf) { [IO.File]::ReadAllText($Output, [System.Text.Encoding]::UTF8) } else { $null }
     $unchanged = ($null -ne $existing) -and ((StripGeneratedUtc $existing) -ceq (StripGeneratedUtc $json))
