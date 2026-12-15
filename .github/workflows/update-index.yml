@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   update:
+    if: github.repository == 'LocalExile/LocalExile-Mods'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
