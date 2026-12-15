@@ -15,12 +15,16 @@ function Assert-True([bool]$condition, [string]$message) {
 try {
     [void](New-Item -ItemType Directory -Path $tempRoot -Force)
     $modsDir = Join-Path $tempRoot 'mods'
+    [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'a-z') -Force)
+    [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'aa') -Force)
     [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'alpha') -Force)
     [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'beta') -Force)
     [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'badpng') -Force)
 
-    # Valid 1x1 PNG for alpha; bogus bytes for badpng (must be ignored); no icon for beta.
+    # Valid 1x1 PNG for a-z, aa, and alpha; bogus bytes for badpng (must be ignored); no icon for beta.
     $validPng = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==')
+    [IO.File]::WriteAllBytes((Join-Path $modsDir 'a-z/icon.png'), $validPng)
+    [IO.File]::WriteAllBytes((Join-Path $modsDir 'aa/icon.png'), $validPng)
     [IO.File]::WriteAllBytes((Join-Path $modsDir 'alpha/icon.png'), $validPng)
     [IO.File]::WriteAllText((Join-Path $modsDir 'badpng/icon.png'), 'not a png')
 
@@ -43,7 +47,8 @@ try {
 
     $digestA = 'a' * 64
     $digestB = 'b' * 64
-    $longNotes = 'x' * 5000
+    # Place an emoji (UTF-16 surrogate pair) right across the 4096-char boundary to verify safe truncation.
+    $longNotes = ('x' * 4095) + [char]::ConvertFromUtf32(0x1F525) + 'tail'
     $releasesJsonPath = Join-Path $tempRoot 'releases-input.json'
     $releasesFixture = @"
 [
@@ -179,6 +184,56 @@ try {
         "digest": "sha256:$digestA"
       }
     ]
+  },
+  {
+    "id": 1009,
+    "tag_name": "aa-v1.0.0",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "id": 2010,
+        "name": "aa-1.0.0.zip",
+        "browser_download_url": "https://github.com/LocalExile/LocalExile-Mods/releases/download/aa-v1.0.0/aa-1.0.0.zip",
+        "size": 512,
+        "digest": "sha256:$digestA"
+      }
+    ]
+  },
+  {
+    "id": 1010,
+    "tag_name": "a-z-v1.0.0",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "id": 2011,
+        "name": "a-z-1.0.0.zip",
+        "browser_download_url": "https://github.com/LocalExile/LocalExile-Mods/releases/download/a-z-v1.0.0/a-z-1.0.0.zip",
+        "size": 512,
+        "digest": "sha256:$digestA"
+      }
+    ]
+  },
+  {
+    "id": 1011,
+    "tag_name": "sidecarnourl-v1.0.0",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "id": 2012,
+        "name": "sidecarnourl-1.0.0.zip",
+        "browser_download_url": "https://github.com/LocalExile/LocalExile-Mods/releases/download/sidecarnourl-v1.0.0/sidecarnourl-1.0.0.zip",
+        "size": 512
+      },
+      {
+        "id": 2013,
+        "name": "sidecarnourl-1.0.0.zip.sha256",
+        "browser_download_url": "",
+        "size": 65
+      }
+    ]
   }
 ]
 "@
@@ -199,16 +254,19 @@ try {
     Assert-True ($doc.repositoryId -eq 1449354012 -and $doc.ownerId -eq 349515513) 'records numeric GitHub repository and owner IDs'
     Assert-True ($doc.icons.alpha -ceq $expectedIconHash) 'hashes valid PNG icons'
     Assert-True ($null -eq $doc.icons.badpng -and $null -eq $doc.icons.beta) 'ignores invalid or absent icons'
+    $iconKeys = @($doc.icons.PSObject.Properties | ForEach-Object { $_.Name })
+    Assert-True ($iconKeys[0] -ceq 'a-z' -and $iconKeys[1] -ceq 'aa' -and $iconKeys[2] -ceq 'alpha') 'sorts icon keys in locale-independent ordinal order (a-z before aa)'
 
     $rels = @($doc.releases)
-    Assert-True ($rels.Count -eq 3) 'filters drafts, prereleases, unhashed, uppercase, and reserved-name releases'
-    Assert-True ($rels[0].id -ceq 'alpha' -and $rels[0].version -ceq '1.2.0') 'sorts by mod id asc then SemVer desc (entry 0)'
-    Assert-True ($rels[1].id -ceq 'alpha' -and $rels[1].version -ceq '1.1.0') 'sorts by mod id asc then SemVer desc (entry 1)'
-    Assert-True ($rels[2].id -ceq 'beta' -and $rels[2].version -ceq '1.0.0') 'sorts by mod id asc then SemVer desc (entry 2)'
-    Assert-True ($rels[0].sha256 -ceq $digestA) 'lowercases sha256 digest'
-    Assert-True ($rels[0].notes.Length -eq 4096) 'clamps notes to 4096 characters'
-    Assert-True ($null -eq $rels[1].sha256 -and $rels[1].hashAssetId -eq 2004) 'records hashAssetId when only .sha256 sidecar exists'
-    Assert-True ($rels[2].notes -ceq "Initial beta release`nLine 2") 'normalizes CRLF in notes'
+    Assert-True ($rels.Count -eq 5) 'filters drafts, prereleases, unhashed, sidecars without download URL, uppercase, and reserved-name releases'
+    Assert-True ($rels[0].id -ceq 'a-z' -and $rels[1].id -ceq 'aa') 'sorts release mod ids in locale-independent ordinal order (a-z before aa)'
+    Assert-True ($rels[2].id -ceq 'alpha' -and $rels[2].version -ceq '1.2.0') 'sorts by mod id asc then SemVer desc (alpha 1.2.0)'
+    Assert-True ($rels[3].id -ceq 'alpha' -and $rels[3].version -ceq '1.1.0') 'sorts by mod id asc then SemVer desc (alpha 1.1.0)'
+    Assert-True ($rels[4].id -ceq 'beta' -and $rels[4].version -ceq '1.0.0') 'sorts by mod id asc then SemVer desc (beta 1.0.0)'
+    Assert-True ($rels[2].sha256 -ceq $digestA) 'lowercases sha256 digest'
+    Assert-True ($rels[2].notes.Length -eq 4095 -and -not [char]::IsHighSurrogate($rels[2].notes[$rels[2].notes.Length - 1])) 'clamps notes without splitting UTF-16 surrogate pairs'
+    Assert-True ($null -eq $rels[3].sha256 -and $rels[3].hashAssetId -eq 2004) 'records hashAssetId when only .sha256 sidecar exists'
+    Assert-True ($rels[4].notes -ceq "Initial beta release`nLine 2") 'normalizes CRLF in notes'
 
     # Re-running with a newer timestamp must NOT modify the file when content is unchanged.
     & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -GeneratedUtc '2026-12-16T04:00:00Z'

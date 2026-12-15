@@ -90,28 +90,52 @@ function Sha256Hex([byte[]]$bytes) {
 function Get-GitHubJson {
     param(
         [System.Net.Http.HttpClient]$Client,
-        [string]$Url
+        [string]$Url,
+        [int]$MaxAttempts = 3
     )
-    $response = $Client.GetAsync($Url).GetAwaiter().GetResult()
-    try {
-        if (-not $response.IsSuccessStatusCode) {
-            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-            throw "GitHub API request failed ($(([int]$response.StatusCode)) $($response.ReasonPhrase)) for ${Url}: $body"
-        }
-        $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-        $hasNext = $false
-        $linkValues = $null
-        if ($response.Headers.TryGetValues('Link', [ref]$linkValues)) {
-            foreach ($link in $linkValues) {
-                if ($link -match 'rel="next"') { $hasNext = $true; break }
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        $response = $null
+        try {
+            $response = $Client.GetAsync($Url).GetAwaiter().GetResult()
+            $statusCode = [int]$response.StatusCode
+            if (-not $response.IsSuccessStatusCode) {
+                $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $isTransient = ($statusCode -eq 429 -or $statusCode -ge 500)
+                if ($isTransient -and $attempt -lt $MaxAttempts) {
+                    $delaySeconds = [Math]::Min(30, 2 * $attempt)
+                    if ($null -ne $response.Headers.RetryAfter -and $null -ne $response.Headers.RetryAfter.Delta) {
+                        $retrySec = [int][Math]::Ceiling($response.Headers.RetryAfter.Delta.TotalSeconds)
+                        if ($retrySec -gt 0 -and $retrySec -le 30) { $delaySeconds = $retrySec }
+                    }
+                    Write-Warning "Transient GitHub API error ($statusCode $($response.ReasonPhrase)) for ${Url}; retrying in ${delaySeconds}s (attempt $attempt/$MaxAttempts)..."
+                    Start-Sleep -Seconds $delaySeconds
+                    continue
+                }
+                throw "GitHub API request failed ($statusCode $($response.ReasonPhrase)) for ${Url}: $body"
             }
+            $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $hasNext = $false
+            $linkValues = $null
+            if ($response.Headers.TryGetValues('Link', [ref]$linkValues)) {
+                foreach ($link in $linkValues) {
+                    if ($link -imatch ';\s*rel="?next"?(?:\s|,|$)') { $hasNext = $true; break }
+                }
+            }
+            return [pscustomobject]@{
+                Content = $content
+                HasNext = $hasNext
+            }
+        } catch [System.Net.Http.HttpRequestException], [System.Threading.Tasks.TaskCanceledException] {
+            if ($attempt -lt $MaxAttempts) {
+                $delaySeconds = 2 * $attempt
+                Write-Warning "Transient network error for ${Url}: $($_.Exception.Message); retrying in ${delaySeconds}s (attempt $attempt/$MaxAttempts)..."
+                Start-Sleep -Seconds $delaySeconds
+                continue
+            }
+            throw
+        } finally {
+            if ($null -ne $response) { $response.Dispose() }
         }
-        return [pscustomobject]@{
-            Content = $content
-            HasNext = $hasNext
-        }
-    } finally {
-        $response.Dispose()
     }
 }
 
@@ -123,7 +147,7 @@ function ConvertFrom-JsonSafe([string]$json) {
 }
 
 function StripGeneratedUtc([string]$jsonText) {
-    return [regex]::Replace($jsonText.Replace("`r`n", "`n"), '("generatedUtc"\s*:\s*)"[^"]*"', '$1"<TIMESTAMP>"')
+    return [regex]::Replace($jsonText.Replace("`r`n", "`n"), '(?m)^  "generatedUtc": "[^"]*"', '  "generatedUtc": "<TIMESTAMP>"')
 }
 
 $httpClient = $null
@@ -215,7 +239,7 @@ try {
 
         $releaseId = if ($null -ne $rel.id) { [long]$rel.id } else { 0L }
         $assetId = if ($null -ne $zipAsset.id) { [long]$zipAsset.id } else { 0L }
-        $hashAssetId = if ($null -ne $hashAsset -and $null -ne $hashAsset.id) { [long]$hashAsset.id } else { 0L }
+        $hashAssetId = if ($null -ne $hashAsset -and $null -ne $hashAsset.id -and -not [string]::IsNullOrEmpty([string]$hashAsset.browser_download_url)) { [long]$hashAsset.id } else { 0L }
         if ($releaseId -le 0 -or $assetId -le 0) { continue }
 
         $sha256 = $null
@@ -246,7 +270,9 @@ try {
 
         $notes = if ($null -ne $rel.body) { ([string]$rel.body).Replace("`r`n", "`n").Replace("`r", "`n") } else { '' }
         if ($notes.Length -gt $maxNotesLength) {
-            $notes = $notes.Substring(0, $maxNotesLength)
+            $cut = $maxNotesLength
+            if ([char]::IsHighSurrogate($notes[$cut - 1])) { $cut-- }
+            $notes = $notes.Substring(0, $cut)
         }
 
         [void]$parsedReleases.Add([pscustomobject]@{
@@ -272,19 +298,31 @@ try {
         throw "Release count ($($parsedReleases.Count)) exceeds Waypoint v1 limit ($maxReleases)."
     }
 
-    # Sort deterministically: mod id ascending (ordinal), then SemVer descending.
-    $sortedReleases = @($parsedReleases | Sort-Object @(
-        @{ Expression = { $_.Id }; Ascending = $true },
-        @{ Expression = { $_.Major }; Ascending = $false },
-        @{ Expression = { $_.Minor }; Ascending = $false },
-        @{ Expression = { $_.Patch }; Ascending = $false }
-    ))
+    # Sort deterministically using locale-independent ordinal comparison: mod id ascending, then SemVer descending.
+    $parsedReleases.Sort([System.Comparison[object]]{
+        param($a, $b)
+        $cmp = [StringComparer]::Ordinal.Compare($a.Id, $b.Id)
+        if ($cmp -ne 0) { return $cmp }
+        $cmp = $b.Major.CompareTo($a.Major)
+        if ($cmp -ne 0) { return $cmp }
+        $cmp = $b.Minor.CompareTo($a.Minor)
+        if ($cmp -ne 0) { return $cmp }
+        return $b.Patch.CompareTo($a.Patch)
+    })
+    $sortedReleases = $parsedReleases.ToArray()
 
     # Hash valid mods/<id>/icon.png files so Waypoint skips unchanged/absent icon HTTP requests.
     $iconEntries = New-Object System.Collections.Generic.List[string]
     $modsDir = Join-Path $Root 'mods'
     if (Test-Path -LiteralPath $modsDir -PathType Container) {
-        $folders = @(Get-ChildItem -LiteralPath $modsDir -Directory | Sort-Object { $_.Name })
+        $folders = New-Object System.Collections.Generic.List[System.IO.DirectoryInfo]
+        foreach ($dir in (Get-ChildItem -LiteralPath $modsDir -Directory)) {
+            [void]$folders.Add($dir)
+        }
+        $folders.Sort([System.Comparison[System.IO.DirectoryInfo]]{
+            param($a, $b)
+            return [StringComparer]::Ordinal.Compare($a.Name, $b.Name)
+        })
         foreach ($folder in $folders) {
             $id = $folder.Name
             if (-not (IsValidSlot $id)) { continue }
@@ -374,7 +412,21 @@ try {
         [void](New-Item -ItemType Directory -Path $parentDir -Force)
     }
     $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    [IO.File]::WriteAllText($Output, $json, $utf8NoBom)
+    $tempOutput = "$Output.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tempOutput, $json, $utf8NoBom)
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            [IO.File]::Move($tempOutput, $Output, $true)
+        } elseif (Test-Path -LiteralPath $Output -PathType Leaf) {
+            [IO.File]::Replace($tempOutput, $Output, $null)
+        } else {
+            [IO.File]::Move($tempOutput, $Output)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $tempOutput) {
+            Remove-Item -LiteralPath $tempOutput -Force -ErrorAction SilentlyContinue
+        }
+    }
     Write-Host "wrote $Output ($($sortedReleases.Count) releases, $($iconEntries.Count) icons)"
 } finally {
     if ($null -ne $httpClient) { $httpClient.Dispose() }

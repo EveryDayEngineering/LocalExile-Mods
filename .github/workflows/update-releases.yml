@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   update:
+    if: github.repository == 'LocalExile/LocalExile-Mods'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -32,30 +33,28 @@ jobs:
         with:
           ref: main
           ssh-key: ${{ secrets.INDEX_DEPLOY_KEY }}
-      - name: Regenerate releases.json
-        shell: pwsh
+      - name: Regenerate, commit, and push if changed
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./.github/scripts/build-releases.ps1
-      - name: Commit and push if changed
-        shell: bash
         run: |
           set -euo pipefail
-          if git status --porcelain -- releases.json | grep -q .; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            pwsh -NoProfile -File ./.github/scripts/build-releases.ps1
+            if ! git status --porcelain -- releases.json | grep -q .; then
+              echo "releases.json is already up to date."
+              exit 0
+            fi
             git add releases.json
             git commit -m "chore(releases): regenerate releases.json"
-            for attempt in 1 2 3; do
-              if git push origin HEAD:main; then
-                exit 0
-              fi
-              echo "Push raced with another main update (attempt $attempt); rebasing and retrying..."
-              git fetch origin main
-              git rebase origin/main
-            done
-            echo "error: failed to push releases.json after 3 attempts"
-            exit 1
-          else
-            echo "releases.json is already up to date."
-          fi
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push raced with another main update (attempt $attempt); resetting to origin/main and regenerating..."
+            git fetch origin main
+            git reset --hard origin/main
+          done
+          echo "error: failed to push releases.json after 3 attempts"
+          exit 1
