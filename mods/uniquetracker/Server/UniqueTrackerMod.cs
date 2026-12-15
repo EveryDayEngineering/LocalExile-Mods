@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
@@ -22,16 +23,26 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
     const byte MarkerMinimapComponentIndex = 2;
     const double PreviewDurationSeconds = 8.0;
 
-    sealed class Marker(uint itemId, uint? beamId, uint? iconId, double? expiresAt = null)
+    static readonly byte[] CarriedInventories =
+    [
+        PlayerInventories.MainInventory,
+        PlayerInventories.ExpandedInventory,
+        PlayerInventories.Cursor,
+    ];
+
+    sealed class Marker(uint itemId, uint? beamId, uint? iconId, double? expiresAt = null, WeakReference<Player>? only = null)
     {
         public uint ItemId => itemId;
         public uint? BeamId => beamId;
         public uint? IconId => iconId;
         public double? ExpiresAt => expiresAt;
+        public WeakReference<Player>? Only => only;
     }
 
-    sealed class Watch
+    sealed class Watch(InstanceState instance, GameArea area)
     {
+        public readonly WeakReference<InstanceState> Instance = new(instance);
+        public readonly WeakReference<GameArea> Area = new(area);
         public uint Next;
         public bool Started;
         public readonly List<Marker> Active = [];
@@ -49,13 +60,11 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
     Dictionary<string, ushort> _minimapIcons = new(StringComparer.OrdinalIgnoreCase);
     UniqueStashLayout _layout = new();
     bool _autoChinese;
-    Action<string> _log = _ => { };
 
     public void Load(IModContext mod)
     {
         string id = mod.Manifest.Id;
         _choices = mod.Settings<Choices>();
-        _log = mod.Log;
         LoadClientTables();
         _autoChinese = DetectChineseEnvironment();
         mod.Log($"loaded (beam={(_choices.Beam.Enabled ? _choices.Beam.Color : "off")}, " +
@@ -80,10 +89,60 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
 
     public void Dispose()
     {
+        List<(Player Viewer, Marker Marker)> cleanup = [];
+        foreach (var (_, watch) in _watches)
+        {
+            List<Marker>? active = null;
+            lock (watch)
+            {
+                if (watch.Active.Count > 0)
+                {
+                    active = [.. watch.Active];
+                    watch.Active.Clear();
+                }
+            }
+            if (active is null) continue;
+            Player? viewer = watch.Instance.TryGetTarget(out var instance)
+                ? instance.InGamePlayers()
+                    .FirstOrDefault(p => !p.Closed && !p.LeavingArea && ReferenceEquals(p.Instance, instance) && p.Connection.PlayerSent)
+                : null;
+            if (viewer is not null)
+            {
+                foreach (var marker in active)
+                    cleanup.Add((viewer, marker));
+            }
+            else if (watch.Area.TryGetTarget(out var area))
+            {
+                foreach (var marker in active)
+                {
+                    if (marker.Only is not null) continue;
+                    if (marker.BeamId is uint beamId)
+                        area.Objects.RecordDirect(beamId, InstanceProtocol.RemoveObject(beamId), AreaDelta.Kind.Remove, null!);
+                    if (marker.IconId is uint iconId)
+                        area.Objects.RecordDirect(iconId, InstanceProtocol.RemoveObject(iconId), AreaDelta.Kind.Remove, null!);
+                }
+            }
+        }
+
         _watches.Clear();
         _dropEffects.Clear();
         _minimapIcons.Clear();
         _layout = new();
+
+        if (cleanup.Count > 0)
+            _ = DestroyMarkersOnUnloadAsync(cleanup);
+    }
+
+    static async Task DestroyMarkersOnUnloadAsync(List<(Player Viewer, Marker Marker)> cleanup)
+    {
+        foreach (var (viewer, marker) in cleanup)
+        {
+            try
+            {
+                await DestroyMarker(viewer, marker);
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
+        }
     }
 
     void LoadClientTables()
@@ -125,18 +184,55 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
             string statDesc = Path.Combine("Client", "Metadata", "StatDescriptions", "stat_descriptions.txt");
             if (File.Exists(statDesc))
             {
-                using var reader = new StreamReader(statDesc);
-                char[] buf = new char[4096];
-                int n = reader.Read(buf, 0, buf.Length);
-                for (int i = 0; i < n; i++)
-                    if (buf[i] >= 0x4E00 && buf[i] <= 0x9FFF) return true;
+                using var stream = File.OpenRead(statDesc);
+                byte[] raw = new byte[Math.Min(stream.Length, 32768)];
+                int read = 0;
+                while (read < raw.Length)
+                {
+                    int n = stream.Read(raw, read, raw.Length - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+                string text = DecodeStatText(raw, read);
+                bool hasHan = false;
+                for (int i = 0; i < text.Length; i++)
+                {
+                    char c = text[i];
+                    if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0xAC00 && c <= 0xD7AF))
+                        return false; // Japanese Kana or Korean Hangul
+                    if (c >= 0x4E00 && c <= 0x9FFF)
+                        hasHan = true;
+                }
+                return hasHan;
             }
         }
         catch { }
         return false;
     }
 
-    bool UseChinese => _choices.Language.ToLowerInvariant() switch
+    static string DecodeStatText(byte[] raw, int length)
+    {
+        if (length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
+            return Encoding.Unicode.GetString(raw, 2, (length - 2) & ~1);
+        if (length >= 2 && raw[0] == 0xFE && raw[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(raw, 2, (length - 2) & ~1);
+        if (length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
+            return Encoding.UTF8.GetString(raw, 3, length - 3);
+        int sample = Math.Min(length, 512);
+        int evenNul = 0, oddNul = 0;
+        for (int i = 0; i + 1 < sample; i += 2)
+        {
+            if (raw[i] == 0) evenNul++;
+            if (raw[i + 1] == 0) oddNul++;
+        }
+        if (oddNul > sample / 8 && oddNul > evenNul * 2)
+            return Encoding.Unicode.GetString(raw, 0, length & ~1);
+        if (evenNul > sample / 8 && evenNul > oddNul * 2)
+            return Encoding.BigEndianUnicode.GetString(raw, 0, length & ~1);
+        return Encoding.UTF8.GetString(raw, 0, length);
+    }
+
+    bool UseChinese => (_choices.Language ?? "auto").ToLowerInvariant() switch
     {
         "zh" => true,
         "en" => false,
@@ -169,9 +265,8 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
             && owned.NameWords.SequenceEqual(candidate.NameWords);
     }
 
-    bool IsOwned(Player player, Item item, out UniqueStashLayout.Cell? cell)
+    bool IsOwned(Player player, Item item, UniqueStashLayout.Cell? cell)
     {
-        cell = _layout.Find(item);
         var stash = Game.PersonalStashOf(player);
         var scope = _choices.Collection;
 
@@ -231,7 +326,7 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
         if (scope.CheckInventory)
         {
             var inv = Game.ItemsOf(player);
-            foreach (byte row in new[] { PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory, PlayerInventories.Cursor })
+            foreach (byte row in CarriedInventories)
             {
                 var carried = inv.Items(row);
                 for (int i = 0; i < carried.Count; i++)
@@ -247,7 +342,7 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
         if (!player.Connection.PlayerSent || player.Closed || player.LeavingArea) return;
 
         var ground = player.Instance.Ground;
-        var watch = _watches.GetValue(ground, _ => new Watch());
+        var watch = _watches.GetValue(ground, _ => new Watch(player.Instance, player.Area));
         List<(uint Id, WorldItemObject Obj)>? fresh = null;
         List<Marker>? expired = null;
         double now = player.Area.Time;
@@ -293,56 +388,78 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
 
         if (fresh is null) return;
 
+        var viewers = ActiveViewers(player);
+        if (viewers.Count == 0) return;
+
         foreach (var (itemId, lying) in fresh)
         {
-            if (IsOwned(player, lying.Item, out var cell)) continue;
-            await NotifyMissingUnique(player, watch, itemId, lying, cell);
+            var (by, shared) = ground.Origin(itemId);
+            var eligible = shared ? viewers : viewers.Where(p => ReferenceEquals(p, by)).ToList();
+            if (eligible.Count == 0) continue;
+
+            var cell = _layout.Find(lying.Item);
+            List<Player>? missing = null;
+            foreach (var viewer in eligible)
+            {
+                if (!IsOwned(viewer, lying.Item, cell))
+                    (missing ??= []).Add(viewer);
+            }
+            if (missing is null) continue;
+
+            Player? only = shared ? null : eligible[0];
+            await NotifyMissingUnique(missing[0], watch, itemId, lying, cell, missing, only);
         }
     }
 
-    async Task NotifyMissingUnique(Player player, Watch watch, uint itemId, WorldItemObject lying, UniqueStashLayout.Cell? cell)
+    async Task NotifyMissingUnique(Player host, Watch watch, uint itemId, WorldItemObject lying,
+        UniqueStashLayout.Cell? cell, List<Player> missing, Player? only)
     {
         uint? beamId = null;
         uint? iconId = null;
 
         if (ResolveBeamAo() is { } ao)
-            beamId = await SpawnBeam(player, lying.GridX, lying.GridY, ao);
+            beamId = await SpawnBeam(host, lying.GridX, lying.GridY, ao, only);
 
         ushort iconWire = ResolveMinimapIconWire();
         if (iconWire != 0)
-            iconId = await SpawnMinimapIcon(player, lying.GridX, lying.GridY, iconWire);
+            iconId = await SpawnMinimapIcon(host, lying.GridX, lying.GridY, iconWire, only);
 
         if (beamId is not null || iconId is not null)
         {
-            lock (watch) watch.Active.Add(new Marker(itemId, beamId, iconId));
+            lock (watch) watch.Active.Add(new Marker(itemId, beamId, iconId, only: only is null ? null : new WeakReference<Player>(only)));
         }
 
         if (_choices.Chat.Enabled)
         {
-            string baseName = Game.ItemsFor(player).ByHash(lying.Item.TypeHash)?.Name ?? (UseChinese ? "传奇装备" : "Unique Item");
-            string? uniqueName = cell?.Name ?? Game.UniquesFor(player).NameOf(lying.Item);
+            string baseName = Game.ItemsFor(host).ByHash(lying.Item.TypeHash)?.Name ?? (UseChinese ? "传奇装备" : "Unique Item");
+            string? uniqueName = cell?.Name ?? Game.UniquesFor(host).NameOf(lying.Item);
             string display = _choices.Chat.RevealName && !string.IsNullOrWhiteSpace(uniqueName)
                 ? $"{uniqueName} ({baseName})"
                 : baseName;
             string line = UseChinese
                 ? $"★ [传奇图鉴] 未拥有传奇掉落: {display}"
                 : $"* [Unique Tracker] Unowned unique dropped: {display}";
-            await Program.PlayerOf(player).Tell(line);
+            foreach (var viewer in missing)
+            {
+                if (viewer.Closed || viewer.LeavingArea) continue;
+                try { await Program.PlayerOf(viewer).Tell(line); }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
+            }
         }
     }
 
-    static async Task<uint?> SpawnBeam(Player player, int x, int y, string ao)
+    static async Task<uint?> SpawnBeam(Player player, int x, int y, string ao, Player? only = null)
     {
         uint id = player.TakeObjectId();
         byte[] create = InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(EffectObject.TypePath),
             new EffectObject(x, y, ao).Blob());
         string log = $"uniquetracker: beam 0x{id:x} {ao} at ({x}, {y})";
         bool created = await ToViewers(player, peer => Game.SendWorldCreate(peer, id, () => create, log, awaitBirth: false,
-            afterCreation: () => [InstanceProtocol.EnterWakeZone(id), InstanceProtocol.AnimationUpdate(id, 0, 0, 1)]));
+            afterCreation: () => [InstanceProtocol.EnterWakeZone(id), InstanceProtocol.AnimationUpdate(id, 0, 0, 1)]), only);
         return created ? id : null;
     }
 
-    static async Task<uint?> SpawnMinimapIcon(Player player, int x, int y, ushort iconWire)
+    static async Task<uint?> SpawnMinimapIcon(Player player, int x, int y, ushort iconWire, Player? only = null)
     {
         uint id = player.TakeObjectId();
         var w = new BlobWriter()
@@ -354,17 +471,26 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
             .U8(0x00); // 0 tasks
         byte[] create = InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(MarkerTypePath), w.ToArray());
         string log = $"uniquetracker: minimap icon 0x{id:x} (row {iconWire}) at ({x}, {y})";
-        bool created = await ToViewers(player, peer => Game.SendWorldCreate(peer, id, () => create, log, awaitBirth: false));
+        bool created = await ToViewers(player, peer => Game.SendWorldCreate(peer, id, () => create, log, awaitBirth: false), only);
         return created ? id : null;
     }
 
     static async Task DestroyMarker(Player player, Marker marker)
     {
+        Player? only = null;
+        if (marker.Only is { } onlyRef)
+        {
+            if (!onlyRef.TryGetTarget(out only) || only.Closed || only.LeavingArea
+                || !ReferenceEquals(only.Instance, player.Instance) || !only.Connection.PlayerSent)
+                return;
+        }
+
         var area = player.Area;
         if (marker.BeamId is uint beamId)
         {
-            area.Objects.RecordDirect(beamId, InstanceProtocol.RemoveObject(beamId), AreaDelta.Kind.Remove, player);
-            await ToViewers(player, peer => Game.SendWorldDestroy(peer, beamId, $"uniquetracker: remove beam 0x{beamId:x}"));
+            await ToViewers(player, peer => Game.SendWorldDestroy(peer, beamId, $"uniquetracker: remove beam 0x{beamId:x}"), only);
+            if (only is null)
+                area.Objects.RecordDirect(beamId, InstanceProtocol.RemoveObject(beamId), AreaDelta.Kind.Remove, player);
         }
         if (marker.IconId is uint iconId)
         {
@@ -373,20 +499,29 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
             {
                 await Game.SendWorldRecord(peer, iconId, hide, $"uniquetracker: hide minimap icon 0x{iconId:x}");
                 return true;
-            });
-            area.Objects.RecordDirect(iconId, InstanceProtocol.RemoveObject(iconId), AreaDelta.Kind.Remove, player);
-            await ToViewers(player, peer => Game.SendWorldDestroy(peer, iconId, $"uniquetracker: remove minimap icon 0x{iconId:x}"));
+            }, only);
+            await ToViewers(player, peer => Game.SendWorldDestroy(peer, iconId, $"uniquetracker: remove minimap icon 0x{iconId:x}"), only);
+            if (only is null)
+                area.Objects.RecordDirect(iconId, InstanceProtocol.RemoveObject(iconId), AreaDelta.Kind.Remove, player);
         }
     }
 
-    static async Task<bool> ToViewers(Player player, Func<Player, Task<bool>> send)
+    static List<Player> ActiveViewers(Player player)
     {
         var instance = player.Instance;
-        var viewers = instance.PlayersExcept(player.Id).Prepend(player).Distinct()
+        return instance.PlayersExcept(player.Id).Prepend(player).Distinct()
             .Where(p => !p.Closed && !p.LeavingArea && ReferenceEquals(p.Instance, instance) && p.Connection.PlayerSent)
             .ToList();
+    }
+
+    static async Task<bool> ToViewers(Player player, Func<Player, Task<bool>> send, Player? only = null)
+    {
+        var instance = player.Instance;
+        List<Player> viewers = only is not null
+            ? (!only.Closed && !only.LeavingArea && ReferenceEquals(only.Instance, instance) && only.Connection.PlayerSent ? [only] : [])
+            : ActiveViewers(player);
         var savedView = Program.ViewOf.Value;
-        Program.ViewOf.Value = null;
+        Program.ViewOf.Value = only;
         bool any = false;
         try
         {
@@ -416,11 +551,12 @@ public sealed class UniqueTrackerMod : IMod, IDisposable
 
     async Task SpawnPreview(Player player)
     {
+        if (!player.Connection.PlayerSent || player.Closed || player.LeavingArea) return;
         double now = player.Area.Time;
         var pos = player.Walk.Position(now);
         int x = (int)pos.X, y = (int)pos.Y;
         var ground = player.Instance.Ground;
-        var watch = _watches.GetValue(ground, _ => new Watch());
+        var watch = _watches.GetValue(ground, _ => new Watch(player.Instance, player.Area));
         uint? beamId = ResolveBeamAo() is { } ao ? await SpawnBeam(player, x, y, ao) : null;
         ushort iconWire = ResolveMinimapIconWire();
         uint? iconId = iconWire != 0 ? await SpawnMinimapIcon(player, x, y, iconWire) : null;
