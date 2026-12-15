@@ -161,8 +161,15 @@ function Add-ReleasePage([string]$json, [System.Collections.Generic.List[object]
     }
 }
 
-function StripGeneratedUtc([string]$jsonText) {
-    return [regex]::Replace($jsonText, '(?m)^  "generatedUtc": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})"(?=,?\n)', '  "generatedUtc": "<TIMESTAMP>"')
+function TryStripGeneratedUtc([string]$jsonText) {
+    $timestampMatches = [regex]::Matches($jsonText, '(?m)^  "generatedUtc": "([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2}))"(?=,?\n)')
+    if ($timestampMatches.Count -ne 1) { return $null }
+    $m = $timestampMatches[0]
+    $parsed = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse($m.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+        return $null
+    }
+    return $jsonText.Substring(0, $m.Index) + '  "generatedUtc": "<TIMESTAMP>"' + $jsonText.Substring($m.Index + $m.Length)
 }
 
 $httpClient = $null
@@ -413,7 +420,11 @@ try {
         $hasBom = ($existingBytes.Length -ge 3 -and $existingBytes[0] -eq 0xEF -and $existingBytes[1] -eq 0xBB -and $existingBytes[2] -eq 0xBF)
         if (-not $hasBom) {
             $existing = [System.Text.Encoding]::UTF8.GetString($existingBytes)
-            $unchanged = [StringComparer]::Ordinal.Equals((StripGeneratedUtc $existing), (StripGeneratedUtc $json))
+            $strippedExisting = TryStripGeneratedUtc $existing
+            $strippedJson = TryStripGeneratedUtc $json
+            if ($null -ne $strippedExisting -and $null -ne $strippedJson) {
+                $unchanged = [StringComparer]::Ordinal.Equals($strippedExisting, $strippedJson)
+            }
         }
     }
 
@@ -455,3 +466,4 @@ try {
 } finally {
     if ($null -ne $httpClient) { $httpClient.Dispose() }
 }
+exit 0

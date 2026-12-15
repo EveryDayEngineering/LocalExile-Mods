@@ -310,6 +310,19 @@ try {
     & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -Check
     Assert-True ($LASTEXITCODE -ne 0) '-Check fails when existing generatedUtc is invalid'
 
+    [IO.File]::WriteAllText($outputPath, $rawText.Replace('"2026-12-15T20:00:00Z"', '"2026-02-30T20:00:00Z"'), $utf8NoBom)
+    & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -Check
+    Assert-True ($LASTEXITCODE -ne 0) '-Check fails when existing generatedUtc is an impossible calendar date'
+
+    [IO.File]::WriteAllText($outputPath, $rawText.Replace('"2026-12-15T20:00:00Z"', '"<TIMESTAMP>"'), $utf8NoBom)
+    & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -Check
+    Assert-True ($LASTEXITCODE -ne 0) '-Check fails when existing generatedUtc matches sentinel text'
+
+    # Normal regeneration repairs an impossible calendar date back to a valid UTC timestamp.
+    [IO.File]::WriteAllText($outputPath, $rawText.Replace('"2026-12-15T20:00:00Z"', '"2026-02-30T20:00:00Z"'), $utf8NoBom)
+    & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -GeneratedUtc '2026-12-15T20:00:00Z'
+    Assert-True ([IO.File]::ReadAllText($outputPath, [System.Text.Encoding]::UTF8) -ceq $rawText) 'repairs impossible calendar date in existing generatedUtc on normal run'
+
     [IO.File]::WriteAllText($outputPath, $rawText.Replace("`n", "`r`n"), $utf8NoBom)
     & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -Check
     Assert-True ($LASTEXITCODE -ne 0) '-Check fails when existing file uses CRLF endings'
@@ -376,3 +389,4 @@ try {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+exit 0
