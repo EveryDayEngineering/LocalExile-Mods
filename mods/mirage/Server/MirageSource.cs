@@ -873,10 +873,18 @@ static class MirageSource
     {
         foreach (var (instance, state) in States)
         {
+            TaskCompletionSource<ulong>? entering;
+            lock (state)
+            {
+                entering = state.Entering;
+                state.Entering = null;
+            }
+            entering?.TrySetResult(0);
             if (state.Initiator is { } initiator) MirageObjects.Remove(instance, initiator);
             if (state.Portal is { } portal) MirageObjects.Remove(instance, portal);
         }
         States.Clear();
+        Handover.Clear();
     }
 
     public static async Task Settle(Task task)

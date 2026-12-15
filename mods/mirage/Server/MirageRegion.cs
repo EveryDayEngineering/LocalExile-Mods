@@ -521,8 +521,35 @@ static class MirageRegion
         int Sight(int x, int y) => Closed(x, y) ? 0 : _sight!(x, y);
     }
 
-    public static void Forget(InstanceState instance)
+    /// <summary>Unwraps every live player's confined layout on its area frame and drops cached regions on unload.</summary>
+    public static void Clear()
     {
-        lock (Regions) Regions.Remove(instance);
+        foreach (var instance in global::Program.Instances.Snapshot())
+        {
+            var world = instance.World.Frames.Area;
+            void UnconfineAll()
+            {
+                var players = instance.InGamePlayers();
+                if (world is not null) players = players.Concat(instance.World.Frames.Players());
+                foreach (var player in players.Distinct())
+                {
+                    if (player.Closed || player.Layout.Walkable?.Target is not Confinement confined) continue;
+                    try
+                    {
+                        using (ProjectileMutation(player))
+                        {
+                            double now = ProjectileWorldTime(player);
+                            var at = player.Walk.Position(now);
+                            player.Use(confined.Raw);
+                            if (player.Walk.Position(now) != at) player.Walk.Place(at.X, at.Y, now);
+                        }
+                    }
+                    catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException) { }
+                }
+            }
+            if (world is not null && world.Driven && !world.Owned) world.Defer(_ => UnconfineAll());
+            else UnconfineAll();
+        }
+        lock (Regions) Regions.Clear();
     }
 }

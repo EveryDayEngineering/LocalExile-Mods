@@ -171,7 +171,7 @@ static class MirageRealm
         // inside it too, before the player moves. Whatever the Mirage placed (an older Mirage placed it anywhere) is
         // joined to it.
         byte[]? region = null;
-        if (arrival && ReturnLink.Parse(Get(instance, KeyReturn)) is { Entry: { } entry } link)
+        if (ReturnLink.Parse(Get(instance, KeyReturn)) is { Entry: { } entry } link)
         {
             var placed = new List<(int X, int Y)>();
             if (link.Exit is { } way) placed.Add(way);
@@ -179,8 +179,9 @@ static class MirageRealm
                 if (Cell(Get(instance, key)) is { } at) placed.Add(at);
             foreach (string spot in Get(instance, KeyAnomalies).Split(';', StringSplitOptions.RemoveEmptyEntries))
                 if (Cell(spot) is { } at) placed.Add(at);
-            region = MirageRegion.Message(player, instance, entry, placed);
-            if (region is not null) MirageRegion.Confine(player, instance);
+            var message = MirageRegion.Message(player, instance, entry, placed);
+            if (message is not null) MirageRegion.Confine(player, instance);
+            if (arrival) region = message;
         }
         await AreaEnvironments.Set(player, "mirage", MirageData.MirageEnvironment, 0f, "0x1cb Mirage environment");
         if (region is not null)
@@ -823,5 +824,7 @@ static class MirageRealm
             foreach (var obj in objects) MirageObjects.Remove(instance, obj);
         }
         States.Clear();
+        lock (Returning) Returning.Clear();
+        ReturnSkills.Clear();
     }
 }

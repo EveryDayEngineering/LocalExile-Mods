@@ -75,6 +75,7 @@ public sealed class MirageMod : IMod, IDisposable
         {
             MirageSource.Clear();
             MirageRealm.Clear();
+            MirageRegion.Clear();
         }));
 
         mod.Log($"Mirage: a captive djinn in {Settings.mirage_chance}% of maps; {MirageTuning.For(null)}");
