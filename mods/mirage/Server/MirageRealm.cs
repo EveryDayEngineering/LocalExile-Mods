@@ -135,6 +135,7 @@ static class MirageRealm
         {
             instance.ContentState[KeyDone] = "1";
             instance.ContentState[KeyRewards] = "0";
+            MirageWishes.Spent(instance);
             MirageMod.Log($"{CharacterName(player)}: a Mirage of {player.Layout.Id} made again; its chain is broken already");
             return;
         }
@@ -205,6 +206,9 @@ static class MirageRealm
         // What an earlier player could not finish (it left midway): a cache not made yet, the chain's removal.
         await MakeCaches(player, instance, state);
         if (state.Complete && state.Chain is { Removed: false } chain) MirageObjects.Remove(instance, chain);
+        // A wished boss that never came to the broken chain (everyone left as it broke, a restart): it comes now.
+        if (state.Complete && Cell(Get(instance, KeyChain)) is { } brokenAt)
+            _ = MirageSource.Settle(AreaFrames.Start(() => MirageWishes.ChainBroken(player, instance, brokenAt)));
         if (arrival) MirageWishes.Arrived(player, instance);
     }
 
@@ -266,7 +270,7 @@ static class MirageRealm
                         .Select(Cache.Parse).OfType<Cache>());
             await MakeCaches(player, instance, state);
             await MakeAnomalies(player, instance, state);
-            await MirageWishes.Build(player, instance, first && !state.Complete);
+            await MirageWishes.Build(player, instance, state.Complete);
         }
         catch (Exception e) when (e is not (IOException or ObjectDisposedException or OperationCanceledException))
         {
@@ -274,9 +278,6 @@ static class MirageRealm
         }
         finally { state.Gate.Release(); }
         if (breakNow) _ = MirageSource.Settle(Complete(player, instance, state));
-        // A completed Mirage whose wished bosses never came (everyone left as the chain broke, a restart): they come now.
-        else if (state.Complete && Cell(Get(instance, KeyChain)) is { } brokenAt)
-            _ = MirageSource.Settle(AreaFrames.Start(() => MirageWishes.ChainBroken(player, instance, brokenAt)));
         return state;
     }
 
@@ -541,7 +542,8 @@ static class MirageRealm
         var tuning = MirageTuning.For(instance.KeptAreaStats);
         var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ RealmSalt ^ (0x100 + anomaly.Index));
         int spawned = await MirageSource.SpawnPack(player, MirageData.ZarokhPacks[rng.Next(MirageData.ZarokhPacks.Length)], anomaly.At,
-            MirageSource.Level(player), rng, tuning.AnomalyRarity, MirageWishes.AnomalyIds(instance));
+            MirageSource.Level(player), rng, tuning.AnomalyRarity, tuning.AnomalyGoldIncreased != 0 ? MirageWishes.AnomalyIds(instance) : null);
+        if (tuning.AnomalyGoldIncreased != 0 && spawned > 0) MirageWishes.KeepAnomalies(instance);
         string? chest = null;
         if (rng.Next(100) < tuning.CacheChance)
         {
@@ -734,12 +736,15 @@ static class MirageRealm
         lock (state.Caches) hit = state.Caches.FirstOrDefault(c => c.Object is { } o && o.Id == use.TargetId);
         if (hit is not { Object: { } obj }) return false;
         if (!await MirageCaches.WalkUp(player, use, requestedAt, obj)) return true;
-        if (await MirageCaches.Open(player, obj, hit.Kind, hit.Tier))
+        // Kept opened as soon as its items are on the ground (before the show, which may fail), so it is never made again.
+        await MirageCaches.Open(player, obj, hit.Kind, hit.Tier, () =>
+        {
             lock (state.Caches)
             {
                 hit.Opened = true;
                 Save(instance, state);
             }
+        });
         return true;
     }
 

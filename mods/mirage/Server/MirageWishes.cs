@@ -67,29 +67,54 @@ static class MirageWishes
         .. Enumerable.Range(1, 19).Select(i => $"AtlasUber-Physical{i}"),
     ];
 
-    // Where the wishes' additions go in a new mirage: "kind:x,y;...".
+    // Where the wishes' additions go in a new mirage: "kind:x,y;...", and how many of them are made already.
     const string KeySpawns = "mirage.wishspawns";
+    const string KeySpawned = "mirage.wishspawned";
     const string KeyFountainUsed = "mirage.fountain";
-    const string KeyChainBroken = "mirage.chainbosses";   // Rust's and Terror's bosses came to the broken chain
+    // Rust's and Terror's bosses came to the broken chain (each kept once it stands).
+    const string KeyRustBoss = "mirage.boss.rust", KeyTerrorBoss = "mirage.boss.terror";
+    // The monsters a wish marks, kept with the instance so a reload of the mod knows them: "id,id,...".
+    const string KeyAnomalous = "mirage.anomalous", KeyReborn = "mirage.reborn";
 
     const int OasisSpots = 6, MaxRisk = 12, MaxCroaks = 10, TitanBosses = 2;
     const double OasisRadius = 12, BuffSeconds = 6, BuffEverySeconds = 2;
 
-    sealed class State
+    sealed class State(InstanceState instance)
     {
         public readonly SemaphoreSlim Gate = new(1, 1);
-        public readonly HashSet<uint> Anomalous = [];   // Zarokh's monsters (a Kelari sigil's gold)
-        public readonly HashSet<uint> Reborn = [];      // risen once already (Wish for Rebirth)
+        public readonly HashSet<uint> Anomalous = Ids(instance, KeyAnomalous);   // Zarokh's monsters (a Kelari sigil's gold)
+        public readonly HashSet<uint> Reborn = Ids(instance, KeyReborn);         // risen once already (Wish for Rebirth)
         public SharedObject? Fountain;
-        public bool Spawned;
-        public bool ChainBosses;
+        public bool Bosses;   // the chain's bosses are being made
+    }
+
+    static HashSet<uint> Ids(InstanceState instance, string key) =>
+        [.. (instance.ContentState.GetValueOrDefault(key) ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => uint.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint id) ? id : 0).Where(id => id != 0)];
+
+    static void Keep(InstanceState instance, HashSet<uint> ids, string key)
+    {
+        lock (ids) instance.ContentState[key] = string.Join(',', ids);
     }
 
     static readonly ConditionalWeakTable<InstanceState, State> States = new();
 
-    static State StateOf(InstanceState instance) => States.GetValue(instance, _ => new State());
+    static State StateOf(InstanceState instance) => States.GetValue(instance, i => new State(i));
 
-    public static void Clear() => States.Clear();
+    /// <summary>Removes the fountains; the next load makes them again from the instances' ContentState.</summary>
+    public static void Clear()
+    {
+        foreach (var (instance, state) in States)
+            if (state.Fountain is { Removed: false } fountain) MirageObjects.Remove(instance, fountain);
+        States.Clear();
+    }
+
+    /// <summary>A completed Mirage made again (its instance closed): its wishes gave their bosses already.</summary>
+    public static void Spent(InstanceState instance)
+    {
+        instance.ContentState[KeyRustBoss] = "1";
+        instance.ContentState[KeyTerrorBoss] = "1";
+    }
 
     static int Stat(InstanceState instance, uint stat) => instance.KeptAreaStats?.GetValueOrDefault(stat) ?? 0;
 
@@ -163,10 +188,13 @@ static class MirageWishes
     /// <summary>The Zarokh monsters' ids of the instance (a Kelari sigil gives them more gold).</summary>
     public static ICollection<uint> AnomalyIds(InstanceState instance) => StateOf(instance).Anomalous;
 
+    /// <summary>Keeps the Zarokh monsters' ids with the instance (after an anomaly's packs came).</summary>
+    public static void KeepAnomalies(InstanceState instance) => Keep(instance, StateOf(instance).Anomalous, KeyAnomalous);
+
     // ── Building: the wishes' monsters (once per instance) and the fountain (each load of the mod) ─────────────
 
-    /// <param name="first">The mirage is built for the first time and its chain is not broken: the monsters come.</param>
-    public static async Task Build(Player player, InstanceState instance, bool first)
+    /// <param name="complete">The mirage's chain is broken: no more monsters come.</param>
+    public static async Task Build(Player player, InstanceState instance, bool complete)
     {
         var plan = Planned(instance);
         if (plan.Count == 0) return;
@@ -174,11 +202,7 @@ static class MirageWishes
         await state.Gate.WaitAsync();
         try
         {
-            if (first && !state.Spawned)
-            {
-                state.Spawned = true;
-                await SpawnAll(player, plan);
-            }
+            if (!complete) await SpawnAll(player, instance, plan);
             if (state.Fountain is null && instance.ContentState.GetValueOrDefault(KeyFountainUsed) != "1"
                 && plan.FirstOrDefault(p => p.Kind == "fountain") is { Kind: not null } fountain)
             {
@@ -198,14 +222,23 @@ static class MirageWishes
         finally { state.Gate.Release(); }
     }
 
-    static async Task SpawnAll(Player player, List<(string Kind, (int X, int Y) At)> plan)
+    /// <summary>
+    /// The plan's monsters, from the first entry not made yet: each entry is kept made once it is spawned with the player
+    /// still here, so a mirage left midway (everyone gone, a restart, a reload) makes the rest when it is built again.
+    /// </summary>
+    static async Task SpawnAll(Player player, InstanceState instance, List<(string Kind, (int X, int Y) At)> plan)
     {
+        int start = int.TryParse(instance.ContentState.GetValueOrDefault(KeySpawned), NumberStyles.Integer, CultureInfo.InvariantCulture,
+            out int made) ? Math.Max(0, made) : 0;
+        if (start >= plan.Count) return;
         byte level = MirageSource.Level(player);
-        var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ Salt);
+        int seed = AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ Salt;
         int risk = 0, croaks = 0, titans = 0;
-        foreach (var (kind, at) in plan)
+        for (int index = start; index < plan.Count; index++)
         {
-            if (player.Closed || player.LeavingArea) return;
+            if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) break;
+            var (kind, at) = plan[index];
+            var rng = new Random(seed ^ (index * 0x9e37));
             switch (kind)
             {
                 case "risk":
@@ -229,6 +262,9 @@ static class MirageWishes
                     }
                     break;
             }
+            // Interrupted (the player left during the spawn): the entry comes again with the next build.
+            if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) break;
+            instance.ContentState[KeySpawned] = (index + 1).ToString(CultureInfo.InvariantCulture);
         }
         if (risk + croaks + titans > 0)
             MirageMod.Log($"{CharacterName(player)}: the wishes' monsters: {risk} of risk, {croaks} toads, {titans} Atlas bosses");
@@ -330,7 +366,14 @@ static class MirageWishes
             rise = rebirth > 0 && monster.Rarity != MonsterRarity.Unique && variety.Row != Volatile
                 && !state.Reborn.Contains(monster.ObjectId) && rng.Next(100) < rebirth;
         bool release = pursuit > 0 && variety.Row != Volatile && rng.Next(100) < pursuit;
-        if (!rise && !release) return;
+        if (rise || release) After(kill, instance, state, monster, variety, rise, release);
+    }
+
+    /// <summary>A kill's rise or volatile, after the kill (its own method: the closure is made only when one comes).</summary>
+    static void After(KillContext kill, InstanceState instance, State state, SpawnedMonster monster, MonsterCatalog.Variety variety,
+        bool rise, bool release)
+    {
+        var player = kill.Player;
         var at = kill.At;
         byte level = monster.Level;
         var rarity = monster.Rarity;
@@ -344,9 +387,10 @@ static class MirageWishes
                 if (rise)
                 {
                     // Kept as it is added (before it can die), so a risen monster never rises again.
-                    await SpawnMonster(player, variety, level, rarity, at.X, at.Y, log: false, alone: false, mods: mods,
+                    uint risen = await SpawnMonster(player, variety, level, rarity, at.X, at.Y, log: false, alone: false, mods: mods,
                         placement: MonsterPlacement.Established, instanceOwned: true,
                         owned: (id, _) => { lock (state.Reborn) state.Reborn.Add(id); });
+                    if (risen != 0) Keep(instance, state.Reborn, KeyReborn);
                 }
                 if (release && Monsters.Find(Volatile) is { Supported: true } opulent)
                     await SpawnMonster(player, opulent, level, MonsterRarity.Normal, at.X, at.Y, log: false, alone: false,
@@ -384,8 +428,11 @@ static class MirageWishes
     /// <summary>A mirage's chests (its caches and the map's own copied ones): the same changes as its kills.</summary>
     public static void ChestDrops(Player player, string kind, string id, List<ItemDrops.Drop> drops)
     {
-        if (!In(player, out var instance) || Change(player, instance) is not { } change) return;
-        var rng = AreaRng(player);
+        if (In(player, out var instance) && Change(player, instance) is { } change) Apply(change, AreaRng(player), drops);
+    }
+
+    static void Apply(Func<ItemDrops.Drop, Random, IEnumerable<ItemDrops.Drop>> change, Random rng, List<ItemDrops.Drop> drops)
+    {
         var changed = drops.SelectMany(d => change(d, rng)).ToList();
         drops.Clear();
         drops.AddRange(changed);
@@ -441,44 +488,69 @@ static class MirageWishes
     }
 
     /// <summary>
-    /// Rust: Ridan and his guard come at the broken chain; Terror: a pinnacle boss. Once per mirage: a completed one
-    /// whose bosses never came (everyone left first, a restart) brings them when it is built again.
+    /// Rust: Ridan and his guard come at the broken chain; Terror: a pinnacle boss. Each once per mirage, kept once it
+    /// stands: a completed mirage whose boss never came (everyone left as the chain broke, a restart, a spawn cut short)
+    /// brings it with the next arrival. A completed Mirage made again (<see cref="Spent"/>) brings none.
     /// </summary>
     public static async Task ChainBroken(Player player, InstanceState instance, (int X, int Y) at)
     {
         if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
-        bool rust = Stat(instance, Rust) > 0, terror = Stat(instance, Terror) > 0;
+        bool rust = Stat(instance, Rust) > 0 && instance.ContentState.GetValueOrDefault(KeyRustBoss) != "1";
+        bool terror = Stat(instance, Terror) > 0 && instance.ContentState.GetValueOrDefault(KeyTerrorBoss) != "1";
         if (!rust && !terror) return;
         var state = StateOf(instance);
         lock (state)
         {
-            if (state.ChainBosses || instance.ContentState.GetValueOrDefault(KeyChainBroken) == "1") return;
-            state.ChainBosses = true;
-            instance.ContentState[KeyChainBroken] = "1";
+            if (state.Bosses) return;
+            state.Bosses = true;
         }
-        byte level = MirageSource.Level(player);
-        var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ Salt ^ 0x100);
-        if (rust)
+        try
         {
-            var cell = MirageObjects.Walkable(player, (at.X + 14, at.Y));
-            await MirageSource.SpawnPack(player, RidanPack, cell, level, rng);
-            if (Monsters.Find(Ridan) is { Supported: true } ridan)
-                await SpawnMonster(player, ridan, level, MonsterRarity.Unique, cell.X, cell.Y, log: false, alone: false,
-                    placement: MonsterPlacement.Established, instanceOwned: true);
-            else Once("ridan", "Ridan is not supported");
-        }
-        if (terror)
-        {
-            var supported = Pinnacles.Select(p => Monsters.Find(p)).Where(v => v is { Supported: true }).ToList();
-            if (supported.Count > 0)
+            byte level = MirageSource.Level(player);
+            var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ Salt ^ 0x100);
+            if (rust)
             {
-                var boss = supported[rng.Next(supported.Count)]!;
-                var cell = MirageObjects.Walkable(player, (at.X - 14, at.Y));
-                await SpawnMonster(player, boss, level, MonsterRarity.Unique, cell.X, cell.Y, log: false, alone: false,
-                    placement: MonsterPlacement.Established, instanceOwned: true);
-                MirageMod.Log($"{CharacterName(player)}: the Wish for Terror brings {boss.Name}");
+                var cell = MirageObjects.Walkable(player, (at.X + 14, at.Y));
+                if (Monsters.Find(Ridan) is { Supported: true } ridan)
+                {
+                    if (await SpawnMonster(player, ridan, level, MonsterRarity.Unique, cell.X, cell.Y, log: false, alone: false,
+                            placement: MonsterPlacement.Established, instanceOwned: true) != 0)
+                    {
+                        instance.ContentState[KeyRustBoss] = "1";
+                        int guard = await MirageSource.SpawnPack(player, RidanPack, cell, level, rng);
+                        MirageMod.Log($"{CharacterName(player)}: the Wish for Rust brings Ridan and {guard} of his guard");
+                    }
+                }
+                else
+                {
+                    instance.ContentState[KeyRustBoss] = "1";
+                    Once("ridan", "Ridan is not supported");
+                }
             }
-            else Once("terror", "no pinnacle boss is supported");
+            if (terror && !player.Closed && !player.LeavingArea && ReferenceEquals(player.Instance, instance))
+            {
+                var supported = Pinnacles.Select(p => Monsters.Find(p)).Where(v => v is { Supported: true }).ToList();
+                if (supported.Count > 0)
+                {
+                    var boss = supported[rng.Next(supported.Count)]!;
+                    var cell = MirageObjects.Walkable(player, (at.X - 14, at.Y));
+                    if (await SpawnMonster(player, boss, level, MonsterRarity.Unique, cell.X, cell.Y, log: false, alone: false,
+                            placement: MonsterPlacement.Established, instanceOwned: true) != 0)
+                    {
+                        instance.ContentState[KeyTerrorBoss] = "1";
+                        MirageMod.Log($"{CharacterName(player)}: the Wish for Terror brings {boss.Name}");
+                    }
+                }
+                else
+                {
+                    instance.ContentState[KeyTerrorBoss] = "1";
+                    Once("terror", "no pinnacle boss is supported");
+                }
+            }
+        }
+        finally
+        {
+            lock (state) state.Bosses = false;
         }
     }
 

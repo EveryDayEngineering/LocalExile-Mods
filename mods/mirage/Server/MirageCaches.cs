@@ -29,8 +29,11 @@ static class MirageCaches
         return reached;
     }
 
-    /// <summary>Opens a cache once: its animation, then its items for the instance. True when this call opened it.</summary>
-    public static async Task<bool> Open(Player player, SharedObject cache, string kind, int tier)
+    /// <summary>
+    /// Opens a cache once: its animation, then its items for the instance. True when this call opened it.
+    /// <paramref name="opened"/> runs once the items are on the ground, before the animation.
+    /// </summary>
+    public static async Task<bool> Open(Player player, SharedObject cache, string kind, int tier, Action? opened = null)
     {
         lock (cache)
         {
@@ -66,6 +69,7 @@ static class MirageCaches
             }
         }
         MirageMod.Log($"{CharacterName(player)}: opens {cache.Type} ({placed.Count} item(s))");
+        opened?.Invoke();
         await PresentDrops(player, placed, ChestAnimations.ChestDropDelaySeconds, async () =>
         {
             int icon = cache.Component("MinimapIcon");
