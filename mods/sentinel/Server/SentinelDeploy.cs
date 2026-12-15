@@ -30,6 +30,16 @@ internal static class SentinelDeploy
     // Estimated drone speed in grid cells per second, and how far it may trail before it moves.
     const double FollowSpeed = 45, FollowSlack = 12;
 
+    /// <summary>Bosses that leave without dropping items, which Sentinels cannot empower: Piety in The Crematorium
+    /// (3.18.0b) and the first phases of Malachai, The Nightmare and Catarina, Master of Undeath (3.18.0e).</summary>
+    static readonly HashSet<string> Unempowerable = new(StringComparer.Ordinal)
+    {
+        "Metadata/Monsters/Axis/PietyEscape",
+        "Metadata/Monsters/Malachai/MalachaiBoss",
+        "Metadata/Monsters/Malachai/MalachaiBossGauntlet",
+        "Metadata/Monsters/LeagueBetrayal/BetrayalCatarina1",
+    };
+
     static readonly string[] Visuals = ["sentinel_tag_visual_red", "sentinel_tag_visual_blue", "sentinel_tag_visual_gold"];
     static readonly uint[] Unlocks = [Stat.SentinelDrone1Unlocked, Stat.SentinelDrone2Unlocked, Stat.SentinelDrone3Unlocked];
     static readonly string[] UnlockFlags = ["SentinelUsedController", "SentinelTutorialComplete",
@@ -435,6 +445,7 @@ internal static class SentinelDeploy
                 if (!target.Hostile || target.Dead || target.Life == 0 || target.Invulnerable || target.WorldHidden
                     || target.Effects[Stat.CannotBeTaggedBySentinel] != 0 || target.Effects[Stat.TaggedBySentinel] != 0
                     || target.TemporaryStats.ContainsKey(TagKey)
+                    || (target.Variety is { } variety && Unempowerable.Contains(variety.Id))
                     || (drone.OnlyRare && target.Rarity != MonsterRarity.Rare)
                     || (drone.OnlyRareOrUnique && target.Rarity is not (MonsterRarity.Rare or MonsterRarity.Unique))
                     || !ClientPathfinder.InReach(drone.At, target.Walk.Position(now), 0, drone.Variety.AggroRange, 0, player.Layout.Sight, 1))

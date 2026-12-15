@@ -1,8 +1,9 @@
 # Sentinel
 
-Brings back the **Sentinel (3.18.0)** league as its own league, `Sentinel`, with the Sentinels below. Its characters go
-to Standard when it ends. The client still has the league's items, models, HUD and tables, so the mod is server-only
-and needs no client patch.
+Brings back the **Sentinel** league as it stood after the 3.18.0e hotfix, as its own league, `Sentinel`, with the
+Sentinels below. Its characters go to Standard when it ends. The client still has the league's items, models, HUD and
+tables, so the mod is server-only and needs no client patch. The modifier weights and levels and the base drop levels
+match the 3.18.0 client's own tables.
 
 ## Features
 
@@ -19,8 +20,10 @@ and needs no client patch.
   ends, or when you dismiss it.
   - Stalker: one enemy at a time.
   - Pandemonium: every enemy in reach at once, then it is spent.
-  - Apex: only rare and unique enemies.
+  - Apex: only rare and unique enemies, one more of them than at launch (3.18.0e).
   - The Sentinel's modifiers add duration, enemy limit, Empowerment, item quantity and rarity, and reward chances.
+  - Sentinels cannot empower bosses that leave without dropping items: Piety in The Crematorium (3.18.0b), and
+    Malachai, The Nightmare, and Catarina, Master of Undeath, in their first phase (3.18.0e).
 - **Empowerment**: an empowered enemy recovers to full life and glows in its Sentinel's color. It gives more item
   quantity, rarity and experience, deals more damage and is tougher.
 - **Rewards**: each reward modifier is a chance for an empowered enemy to drop one extra item of that kind: currency,
@@ -53,6 +56,8 @@ GGG never published these values. Every number below is ours and may change.
 - Unique Sentinels.
 - Reward icons over empowered enemies, and the beam's visual.
 - The 14 Sentinel modifiers that the current client no longer has.
+- The extra rewards Apex Sentinels add to rare and unique enemies by their level (3.18.0e): GGG never published how
+  much.
 
 ## Other leagues
 
