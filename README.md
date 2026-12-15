@@ -66,6 +66,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [lootweights](mods/lootweights/) | Tune drop quantity, rarity, gold, maps, item kinds, map cards and scarabs, and single currencies, cards and scarabs. |
 | [mapdrop](mods/mapdrop/) | Adds configurable bonus map drops in Atlas maps and optionally in the late campaign. |
 | [mercenaries326](mods/mercenaries326/) | Hire permanent mercenaries on any class, duel to exile attribute types for ten encounters, and customize unique armour, encounter levels and Luminary bonuses. |
+| [mirage](mods/mirage/) | The Mirage league (3.28): Faridun's captive djinn, Wishes and mirage areas in maps, in every league and Standard. |
 | [necropolis](mods/necropolis/) | Core Necropolis corpse-crafting in a 2D 64-plot Morgue & Coffin Locker UI with magnetic auto-collect and Undertaker Arimor. |
 | [nessadevelopmenttabs](mods/nessadevelopmenttabs/) | Nessa sells Awakened Gems, Exceptional Gems, Maps, Originator Maps and Unique Maps in the leagues that list this mod (a league's mod) |
 | [overlay](mods/overlay/) | Dear ImGui and ImPlot in-game overlay and shared Mod-Tab Hub powered by LECE 1.5.0+ (DX12 and Vulkan). Includes live Status, Player, Entities, Mod Tabs, Console, Help command forms, World/Travel, Character tools, interactive server walkable Minimap with right-click teleport, Sync drift and Timing charts, Packet counters, Capture Checklist with click-through HUD strip, Log, and Settings. Insert toggles; /overlay prints a chat summary without LECE. |
@@ -82,6 +83,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [survivors](mods/survivors/) | The Survivors league: survive the horde; skills cast themselves, and each run level offers an upgrade (a league's mod) |
 | [thirdringslot](mods/thirdringslot/) | Gives every character the third ring slot, the stat The Unseen Hand ascendancy passive grants. |
 | [toptieronly](mods/toptieronly/) | Forces currency-crafted and/or ground-dropped modifiers to roll the highest tier allowed by the item's Item Level, grants independent perfect numeric rolls for Currency, Ground Loot, Crafting Bench, Uniques, Implicits, and Sacred Orb / Ground Base Item Defence Percentile, and excludes Maps. |
+| [uniquetracker](mods/uniquetracker/) | Highlights dropped unique items missing from your Unique Stash Tab with configurable ground beams, minimap icons, and chat alerts (English & Chinese). |
 | [vaalgemmax](mods/vaalgemmax/) | Applies customizable guaranteed outcomes (Max Level +1, 23% Quality, Vaal variant) when corrupting a Skill Gem with a Vaal Orb. |
 | [waypoint-tools](mods/waypoint-tools/) | Lets Waypoint's tools reach the game without the client control bridge: the item crafter gives its items through it. |
 | [zoom](mods/zoom/) | A wider view in normal play: the camera stands further back, and /zoom sets how far. |
