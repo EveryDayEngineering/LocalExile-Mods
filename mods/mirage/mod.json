@@ -5,7 +5,7 @@
   "author": "ShadowGhost31",
   "version": "0.1.0",
   "compatibleClientVersions": [
-    "0.8.0-beta"
+    "0.9.0-beta"
   ],
   "kind": "feature",
   "depends": [
