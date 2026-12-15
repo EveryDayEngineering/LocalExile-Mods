@@ -25,8 +25,22 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+if ($MaxPages -lt 1) {
+    throw "MaxPages must be at least 1 (got $MaxPages)."
+}
+
 if (-not $Output) {
     $Output = Join-Path $Root 'releases.json'
+}
+
+if ($GeneratedUtc) {
+    $parsedGeneratedUtc = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse($GeneratedUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedGeneratedUtc)) {
+        throw "Invalid -GeneratedUtc timestamp '$GeneratedUtc'."
+    }
+    $timestamp = $parsedGeneratedUtc.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+} else {
+    $timestamp = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
 }
 
 $maxIconBytes = 1024 * 1024
@@ -60,9 +74,9 @@ function Quote([string]$text) {
 
 function IsValidSlot([string]$id) {
     if ([string]::IsNullOrEmpty($id)) { return $false }
-    if ($id -cnotmatch '^[a-z0-9][a-z0-9_.-]{0,127}$') { return $false }
+    if ($id -cnotmatch '\A[a-z0-9][a-z0-9_.-]{0,127}\z') { return $false }
     if ($id.EndsWith('.') -or $id.Contains('..') -or $id -ieq 'mod-state.txt') { return $false }
-    if ($id -imatch '^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)') { return $false }
+    if ($id -imatch '\A(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|\z)') { return $false }
     return $true
 }
 
@@ -148,12 +162,15 @@ function Add-ReleasePage([string]$json, [System.Collections.Generic.List[object]
 }
 
 function StripGeneratedUtc([string]$jsonText) {
-    return [regex]::Replace($jsonText.Replace("`r`n", "`n"), '(?m)^  "generatedUtc": "[^"]*"', '  "generatedUtc": "<TIMESTAMP>"')
+    return [regex]::Replace($jsonText, '(?m)^  "generatedUtc": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})"(?=,?\n)', '  "generatedUtc": "<TIMESTAMP>"')
 }
 
 $httpClient = $null
 try {
     if (-not $RepoJson -or -not $ReleasesJson) {
+        if ($PSVersionTable.PSVersion.Major -lt 6) {
+            Add-Type -AssemblyName System.Net.Http
+        }
         $httpClient = New-Object System.Net.Http.HttpClient
         $httpClient.Timeout = [TimeSpan]::FromSeconds(60)
         $httpClient.DefaultRequestHeaders.UserAgent.ParseAdd('LocalExile-Mods-ReleaseIndex/1')
@@ -171,17 +188,17 @@ try {
     }
     $repo = $repoRaw | ConvertFrom-Json
 
-    if ($null -eq $repo -or $repo.private -eq $true) {
+    if ($null -eq $repo -or $repo.private -isnot [bool] -or $repo.private -ne $false) {
         throw "Repository '$Repository' is private or returned invalid metadata."
     }
     $repoName = [string]$repo.full_name
     $repoId = [long]$repo.id
     $ownerId = [long]$repo.owner.id
     $ownerLogin = [string]$repo.owner.login
-    if (-not $repoName -or $repoId -le 0 -or $ownerId -le 0 -or $repoName -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$') {
+    if (-not $repoName -or $repoId -le 0 -or $ownerId -le 0 -or $repoName -notmatch '\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}\z') {
         throw "Repository metadata failed validation (full_name='$repoName', id=$repoId, owner.id=$ownerId)."
     }
-    if ($repoName.Split('/')[0] -cne $ownerLogin) {
+    if (-not [StringComparer]::Ordinal.Equals($repoName.Split('/')[0], $ownerLogin)) {
         throw "Repository owner mismatch: full_name='$repoName', owner.login='$ownerLogin'."
     }
 
@@ -206,7 +223,7 @@ try {
     foreach ($rel in $rawReleases) {
         if ($rel.draft -eq $true -or $rel.prerelease -eq $true) { continue }
         $tag = if ($null -ne $rel.tag_name) { [string]$rel.tag_name } else { '' }
-        if ($tag -cnotmatch '^([a-z0-9][a-z0-9_.-]{0,127})-v(\d{1,9})\.(\d{1,9})\.(\d{1,9})$') { continue }
+        if ($tag -cnotmatch '\A([a-z0-9][a-z0-9_.-]{0,127})-v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})\z') { continue }
         $id = $Matches[1]
         if (-not (IsValidSlot $id)) { continue }
         $major = [int]$Matches[2]
@@ -214,7 +231,7 @@ try {
         $patch = [int]$Matches[4]
         $versionText = "$major.$minor.$patch"
         $expectedTag = "$id-v$versionText"
-        if ($tag -cne $expectedTag) { continue }
+        if (-not [StringComparer]::Ordinal.Equals($tag, $expectedTag)) { continue }
 
         $zipName = "$id-$versionText.zip"
         $assets = @()
@@ -223,8 +240,8 @@ try {
         $hashAsset = $null
         foreach ($a in $assets) {
             $name = if ($null -ne $a.name) { [string]$a.name } else { '' }
-            if ($null -eq $zipAsset -and $name -ceq $zipName) { $zipAsset = $a }
-            elseif ($null -eq $hashAsset -and $name -ceq "$zipName.sha256") { $hashAsset = $a }
+            if ($null -eq $zipAsset -and [StringComparer]::Ordinal.Equals($name, $zipName)) { $zipAsset = $a }
+            elseif ($null -eq $hashAsset -and [StringComparer]::Ordinal.Equals($name, "$zipName.sha256")) { $hashAsset = $a }
         }
         if ($null -eq $zipAsset -or [string]::IsNullOrEmpty([string]$zipAsset.browser_download_url)) { continue }
 
@@ -236,7 +253,7 @@ try {
         $sha256 = $null
         if ($null -ne $zipAsset.digest) {
             $digestText = [string]$zipAsset.digest
-            if ($digestText -match '^sha256:([0-9a-fA-F]{64})$') {
+            if ($digestText -match '\Asha256:([0-9a-fA-F]{64})\z') {
                 $sha256 = $Matches[1].ToLowerInvariant()
             }
         }
@@ -252,10 +269,17 @@ try {
         }
 
         $publishedUtc = $null
-        if ($null -ne $rel.published_at -and [string]$rel.published_at) {
-            $parsedDate = [DateTimeOffset]::MinValue
-            if ([DateTimeOffset]::TryParse([string]$rel.published_at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDate)) {
-                $publishedUtc = $parsedDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+        if ($null -ne $rel.published_at) {
+            if ($rel.published_at -is [DateTimeOffset]) {
+                $publishedUtc = $rel.published_at.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+            } elseif ($rel.published_at -is [DateTime]) {
+                $dt = if ($rel.published_at.Kind -eq [DateTimeKind]::Unspecified) { [DateTime]::SpecifyKind($rel.published_at, [DateTimeKind]::Utc) } else { $rel.published_at.ToUniversalTime() }
+                $publishedUtc = $dt.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+            } elseif ([string]$rel.published_at) {
+                $parsedDate = [DateTimeOffset]::MinValue
+                if ([DateTimeOffset]::TryParse([string]$rel.published_at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDate)) {
+                    $publishedUtc = $parsedDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+                }
             }
         }
 
@@ -327,8 +351,6 @@ try {
         }
     }
 
-    $timestamp = if ($GeneratedUtc) { $GeneratedUtc } else { [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture) }
-
     $releaseLines = New-Object System.Collections.Generic.List[string]
     foreach ($r in $sortedReleases) {
         $props = New-Object System.Collections.Generic.List[string]
@@ -385,8 +407,15 @@ try {
         throw 'releases.json exceeds the Waypoint 10 MiB limit.'
     }
 
-    $existing = if (Test-Path -LiteralPath $Output -PathType Leaf) { [IO.File]::ReadAllText($Output, [System.Text.Encoding]::UTF8) } else { $null }
-    $unchanged = ($null -ne $existing) -and ((StripGeneratedUtc $existing) -ceq (StripGeneratedUtc $json))
+    $unchanged = $false
+    if (Test-Path -LiteralPath $Output -PathType Leaf) {
+        $existingBytes = [IO.File]::ReadAllBytes($Output)
+        $hasBom = ($existingBytes.Length -ge 3 -and $existingBytes[0] -eq 0xEF -and $existingBytes[1] -eq 0xBB -and $existingBytes[2] -eq 0xBF)
+        if (-not $hasBom) {
+            $existing = [System.Text.Encoding]::UTF8.GetString($existingBytes)
+            $unchanged = [StringComparer]::Ordinal.Equals((StripGeneratedUtc $existing), (StripGeneratedUtc $json))
+        }
+    }
 
     if ($Check) {
         if (-not $unchanged) {
@@ -413,7 +442,7 @@ try {
         if ($PSVersionTable.PSVersion.Major -ge 6) {
             [IO.File]::Move($tempOutput, $Output, $true)
         } elseif (Test-Path -LiteralPath $Output -PathType Leaf) {
-            [IO.File]::Replace($tempOutput, $Output, $null)
+            [IO.File]::Replace($tempOutput, $Output, [NullString]::Value)
         } else {
             [IO.File]::Move($tempOutput, $Output)
         }

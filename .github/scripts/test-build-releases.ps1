@@ -20,13 +20,19 @@ try {
     [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'alpha') -Force)
     [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'beta') -Force)
     [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'badpng') -Force)
+    [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'badpng24') -Force)
+    [void](New-Item -ItemType Directory -Path (Join-Path $modsDir 'widepng') -Force)
 
-    # Valid 1x1 PNG for a-z, aa, and alpha; bogus bytes for badpng (must be ignored); no icon for beta.
+    # Valid 1x1 PNG for a-z, aa, and alpha; short bogus bytes, >=24-byte bogus header, and >1024-wide PNG must be ignored; no icon for beta.
     $validPng = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==')
+    $widePng = [byte[]]$validPng.Clone()
+    $widePng[16] = 0; $widePng[17] = 0; $widePng[18] = 4; $widePng[19] = 1  # width = 1025 (> 1024)
     [IO.File]::WriteAllBytes((Join-Path $modsDir 'a-z/icon.png'), $validPng)
     [IO.File]::WriteAllBytes((Join-Path $modsDir 'aa/icon.png'), $validPng)
     [IO.File]::WriteAllBytes((Join-Path $modsDir 'alpha/icon.png'), $validPng)
     [IO.File]::WriteAllText((Join-Path $modsDir 'badpng/icon.png'), 'not a png')
+    [IO.File]::WriteAllText((Join-Path $modsDir 'badpng24/icon.png'), ('x' * 32))
+    [IO.File]::WriteAllBytes((Join-Path $modsDir 'widepng/icon.png'), $widePng)
 
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { $expectedIconHash = ([BitConverter]::ToString($sha.ComputeHash($validPng)).Replace('-', '').ToLowerInvariant()) }
@@ -49,6 +55,7 @@ try {
     $digestB = 'b' * 64
     # Place an emoji (UTF-16 surrogate pair) right across the 4096-char boundary to verify safe truncation.
     $longNotes = ('x' * 4095) + [char]::ConvertFromUtf32(0x1F525) + 'tail'
+    $arabicOne = [char]0x0661
     $releasesJsonPath = Join-Path $tempRoot 'releases-input.json'
     $releasesFixture = @"
 [
@@ -57,8 +64,8 @@ try {
     "tag_name": "beta-v1.0.0",
     "draft": false,
     "prerelease": false,
-    "published_at": "2026-12-01T08:30:00Z",
-    "body": "Initial beta release\r\nLine 2",
+    "published_at": "2026-12-01T08:30:00+02:00",
+    "body": "Initial \"beta\" C:\\path\u0001\r\nLine 2",
     "assets": [
       {
         "id": 2001,
@@ -234,6 +241,21 @@ try {
         "size": 65
       }
     ]
+  },
+  {
+    "id": 1012,
+    "tag_name": "alpha-v${arabicOne}.2.3",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "id": 2014,
+        "name": "alpha-1.2.3.zip",
+        "browser_download_url": "https://github.com/LocalExile/LocalExile-Mods/releases/download/alpha-v1.2.3/alpha-1.2.3.zip",
+        "size": 512,
+        "digest": "sha256:$digestA"
+      }
+    ]
   }
 ]
 "@
@@ -253,12 +275,12 @@ try {
     Assert-True ($doc.repository -ceq 'LocalExile/LocalExile-Mods') 'preserves canonical repository name'
     Assert-True ($doc.repositoryId -eq 1449354012 -and $doc.ownerId -eq 349515513) 'records numeric GitHub repository and owner IDs'
     Assert-True ($doc.icons.alpha -ceq $expectedIconHash) 'hashes valid PNG icons'
-    Assert-True ($null -eq $doc.icons.badpng -and $null -eq $doc.icons.beta) 'ignores invalid or absent icons'
     $iconKeys = @($doc.icons.PSObject.Properties | ForEach-Object { $_.Name })
+    Assert-True ($iconKeys.Count -eq 3 -and $iconKeys -cnotcontains 'badpng' -and $iconKeys -cnotcontains 'badpng24' -and $iconKeys -cnotcontains 'widepng' -and $iconKeys -cnotcontains 'beta') 'ignores short, bad-header, >1024px, and absent icons'
     Assert-True ($iconKeys[0] -ceq 'a-z' -and $iconKeys[1] -ceq 'aa' -and $iconKeys[2] -ceq 'alpha') 'sorts icon keys in locale-independent ordinal order (a-z before aa)'
 
     $rels = @($doc.releases)
-    Assert-True ($rels.Count -eq 5) 'filters drafts, prereleases, unhashed, sidecars without download URL, uppercase, and reserved-name releases'
+    Assert-True ($rels.Count -eq 5) 'filters drafts, prereleases, unhashed, sidecars without download URL, uppercase, Unicode-digit, and reserved-name releases'
     Assert-True ($rels[0].id -ceq 'a-z' -and $rels[1].id -ceq 'aa') 'sorts release mod ids in locale-independent ordinal order (a-z before aa)'
     Assert-True ($rels[2].id -ceq 'alpha' -and $rels[2].version -ceq '1.2.0') 'sorts by mod id asc then SemVer desc (alpha 1.2.0)'
     Assert-True ($rels[3].id -ceq 'alpha' -and $rels[3].version -ceq '1.1.0') 'sorts by mod id asc then SemVer desc (alpha 1.1.0)'
@@ -266,7 +288,8 @@ try {
     Assert-True ($rels[2].sha256 -ceq $digestA) 'lowercases sha256 digest'
     Assert-True ($rels[2].notes.Length -eq 4095 -and -not [char]::IsHighSurrogate($rels[2].notes[$rels[2].notes.Length - 1])) 'clamps notes without splitting UTF-16 surrogate pairs'
     Assert-True ($null -eq $rels[3].sha256 -and $rels[3].hashAssetId -eq 2004) 'records hashAssetId when only .sha256 sidecar exists'
-    Assert-True ($rels[4].notes -ceq "Initial beta release`nLine 2") 'normalizes CRLF in notes'
+    Assert-True ($rels[4].notes -ceq "Initial `"beta`" C:\path$([char]1)`nLine 2") 'normalizes CRLF and escapes quotes, backslashes, and control characters in notes'
+    Assert-True ($rawText.Contains('"publishedUtc": "2026-12-01T06:30:00Z"')) 'converts offset-bearing published_at timestamps to UTC accurately'
 
     # Re-running with a newer timestamp must NOT modify the file when content is unchanged.
     & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -GeneratedUtc '2026-12-16T04:00:00Z'
@@ -276,6 +299,47 @@ try {
     # -Check succeeds when current even with a different timestamp.
     & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -GeneratedUtc '2026-12-17T04:00:00Z' -Check
     Assert-True ($LASTEXITCODE -eq 0) '-Check passes when releases.json is current'
+
+    # -Check fails when missing, when generatedUtc is corrupt, or when CRLF/BOM drift is introduced.
+    $missingOutput = Join-Path $tempRoot 'missing-releases.json'
+    & $builder -Root $tempRoot -Output $missingOutput -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -Check
+    Assert-True ($LASTEXITCODE -ne 0) '-Check fails when releases.json is missing'
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [IO.File]::WriteAllText($outputPath, $rawText.Replace('"2026-12-15T20:00:00Z"', '"invalid"'), $utf8NoBom)
+    & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -Check
+    Assert-True ($LASTEXITCODE -ne 0) '-Check fails when existing generatedUtc is invalid'
+
+    [IO.File]::WriteAllText($outputPath, $rawText.Replace("`n", "`r`n"), $utf8NoBom)
+    & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -Check
+    Assert-True ($LASTEXITCODE -ne 0) '-Check fails when existing file uses CRLF endings'
+
+    [IO.File]::WriteAllText($outputPath, $rawText, (New-Object System.Text.UTF8Encoding $true))
+    & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -Check
+    Assert-True ($LASTEXITCODE -ne 0) '-Check fails when existing file has a UTF-8 BOM'
+
+    # Re-running repairs corrupt format/BOM back to deterministic UTF-8 without BOM + LF.
+    & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -GeneratedUtc '2026-12-15T20:00:00Z'
+    $repairedBytes = [IO.File]::ReadAllBytes($outputPath)
+    Assert-True (-not ($repairedBytes.Length -ge 3 -and $repairedBytes[0] -eq 0xEF -and $repairedBytes[1] -eq 0xBB -and $repairedBytes[2] -eq 0xBF) -and [IO.File]::ReadAllText($outputPath, [System.Text.Encoding]::UTF8) -ceq $rawText) 'repairs BOM/CRLF/timestamp drift on normal run'
+
+    # Non-positive MaxPages, invalid GeneratedUtc, and missing private boolean fail closed without touching existing output.
+    $badPages = $false
+    try { & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -MaxPages 0 }
+    catch { $badPages = $true }
+    Assert-True ($badPages -and [IO.File]::ReadAllText($outputPath, [System.Text.Encoding]::UTF8) -ceq $rawText) 'rejects non-positive -MaxPages without touching existing snapshot'
+
+    $badGen = $false
+    try { & $builder -Root $tempRoot -Output $outputPath -RepoJson $repoJsonPath -ReleasesJson $releasesJsonPath -GeneratedUtc 'not-a-timestamp' }
+    catch { $badGen = $true }
+    Assert-True ($badGen -and [IO.File]::ReadAllText($outputPath, [System.Text.Encoding]::UTF8) -ceq $rawText) 'rejects invalid -GeneratedUtc without touching existing snapshot'
+
+    $missingPrivatePath = Join-Path $tempRoot 'repo-missing-private.json'
+    [IO.File]::WriteAllText($missingPrivatePath, '{"id":1449354012,"full_name":"LocalExile/LocalExile-Mods","owner":{"id":349515513,"login":"LocalExile"}}')
+    $badPrivate = $false
+    try { & $builder -Root $tempRoot -Output $outputPath -RepoJson $missingPrivatePath -ReleasesJson $releasesJsonPath }
+    catch { $badPrivate = $true }
+    Assert-True ($badPrivate -and [IO.File]::ReadAllText($outputPath, [System.Text.Encoding]::UTF8) -ceq $rawText) 'rejects repository metadata missing explicit private=false'
 
     # The final API page can contain just one release (101, 201, ...).
     $first = ($releasesFixture | ConvertFrom-Json)[0]
