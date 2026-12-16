@@ -133,6 +133,9 @@ internal static class SentinelAssembly
 
     static bool CanAct(Player player) => player.PlayerLife > 0 && !player.Closed && !player.LeavingArea;
 
+    /// <summary>Thrown inside the save transaction to roll an incomplete assembly back.</summary>
+    sealed class Incomplete : Exception;
+
     static Task Tell(Player player, string text) => player.Closed ? Task.CompletedTask : Program.PlayerOf(player).Tell(text);
 
     /// <summary>C→S 0x58 for a Power Core or a Recombinator (other items go on to the core's handlers).</summary>
@@ -146,12 +149,14 @@ internal static class SentinelAssembly
             || items.Items(row).FirstOrDefault(i => i.Id == request.ItemId) is not { } core
             || catalog.ByHash(core.Item.TypeHash) is not { } type || !Cores.TryGetValue(type.Id, out var kind))
             return false;
+        // Contraband is refused as every other use of it is (the core's own use handler).
+        if (core.Item.Stolen) return false;
         if (!CanAct(player)) return true;
         // The client repeats the use while the item stays under the cursor: one window per core.
         if (Sessions.TryGetValue(player, out var open) && open.CoreId == core.Id && Environment.TickCount64 - open.Opened < 1500) return true;
         if (row != PlayerInventories.MainInventory)
         {
-            await Refuse(player, core, $"{type.Name}: use it from your inventory.");
+            await Refuse(player, core, row, $"{type.Name}: use it from your inventory.");
             return true;
         }
 
@@ -159,7 +164,7 @@ internal static class SentinelAssembly
         var groups = candidates.GroupBy(c => c.Group).Where(g => g.Count() >= 2).Select(g => g.Key).ToHashSet();
         if (groups.Count == 0)
         {
-            await Refuse(player, core, $"{type.Name}: {Needs(kind)}");
+            await Refuse(player, core, row, $"{type.Name}: {Needs(kind)}");
             return true;
         }
         var session = new Session
@@ -177,7 +182,10 @@ internal static class SentinelAssembly
                 // 3.18's own window over a Power Core was "Sentinel Assembly"; a Recombinator's keeps its name.
                 w.WriteString("title", ForSentinels(kind) ? "Sentinel Assembly" : type.Name);
                 w.WriteString("description", description);
-                w.WriteString("prompt", directions);
+                // The item's own directions ("Right click this item...") are done once the window is open.
+                w.WriteString("prompt", ForSentinels(kind)
+                    ? $"Choose two Sentinels of the same kind to combine with the {type.Name}."
+                    : $"Choose two items of the same kind to combine with the {type.Name}.");
                 w.WriteStartArray("candidates");
                 foreach (var c in candidates)
                 {
@@ -213,9 +221,9 @@ internal static class SentinelAssembly
         _ => "needs two identified, non-unique Sentinels of the same type in your inventory.",
     };
 
-    static async Task Refuse(Player player, InventoryItem core, string text)
+    static async Task Refuse(Player player, InventoryItem core, byte row, string text)
     {
-        await Program.Send(player, InstanceItems.ItemUsed(core.Item.TypeHash, PlayerInventories.InventoryId(PlayerInventories.MainInventory),
+        await Program.Send(player, InstanceItems.ItemUsed(core.Item.TypeHash, PlayerInventories.InventoryId(row),
             core.Id, result: 1), "0x0263 sentinel assembly refused");
         await Tell(player, text);
     }
@@ -297,6 +305,7 @@ internal static class SentinelAssembly
         if (item.Corrupted) return "corrupted";
         if (item.Mirrored) return "mirrored";
         if (item.MercenaryLocked || item.Reservation is not null) return "reserved";
+        if (item.Stolen) return "contraband";
         if (ItemsOf(player).IsOffered(slot.Id)) return "offered in a trade";
         if (item.Sockets.Any(s => s.Gem is not null)) return "has socketed gems";
         if (item.Mods.Any(m => m.Section == ModSection.Explicit && catalog.Mods.ByHash(m.Hash) is { } d
@@ -315,7 +324,14 @@ internal static class SentinelAssembly
     static async Task Window(Player player, string type, JsonElement body)
     {
         string token = Text(body, "sessionToken");
-        if (type == nameof(SentinelAssemblyRequest)) await Assemble(player, token, Number(body, "first"), Number(body, "second"));
+        if (type == nameof(SentinelAssemblyRequest))
+        {
+            // A window left from an ended session (after a death, an area change or a reload) is told so, or it would
+            // wait on "Assembling..." for good.
+            if (Sessions.TryGetValue(player, out var session) && session.Token == token)
+                await Assemble(player, token, Number(body, "first"), Number(body, "second"));
+            else await SendResult(player, token, false, "Sentinel Assembly: this window has expired; use the core again. Nothing was spent.", close: true);
+        }
         else if (type == nameof(SentinelAssemblyCancel)) await Cancel(player, token);
     }
 
@@ -367,7 +383,11 @@ internal static class SentinelAssembly
     static async Task AssembleLocked(Player player, Session session, int first, int second)
     {
         if (!Sessions.TryGetValue(player, out var current) || current != session) return;
-        if (!CanAct(player)) return;
+        if (!CanAct(player))
+        {
+            await Answer(player, session, false, "Sentinel Assembly: not while dead or leaving the area.", close: false);
+            return;
+        }
         var catalog = ItemsFor(player);
         var items = ItemsOf(player);
         const byte main = PlayerInventories.MainInventory;
@@ -388,7 +408,7 @@ internal static class SentinelAssembly
         var core = now.FirstOrDefault(i => i.Id == session.CoreId);
         var slotA = now.FirstOrDefault(i => i.Id == a.ItemId);
         var slotB = now.FirstOrDefault(i => i.Id == b.ItemId);
-        if (core is null || core.Item.TypeHash != session.CoreHash || core.Item.StackSize < 1)
+        if (core is null || core.Item.TypeHash != session.CoreHash || core.Item.StackSize < 1 || core.Item.Stolen)
         {
             Sessions.Remove(player);
             await Answer(player, session, false, "Sentinel Assembly: the core is no longer in your inventory. Nothing was spent.", close: true);
@@ -416,13 +436,19 @@ internal static class SentinelAssembly
         var drop = keepA ? slotB : slotA;
         InventoryItem? changed = null;
         PlayerInventories.Consumption? used = null;
-        bool done = Saves.Atomically(() =>
+        // Saves.Atomically commits on any return: a step that fails throws, which rolls the others back with it.
+        bool done;
+        try
         {
-            if (items.Remove(main, drop.Id) is null) return false;
-            changed = items.Change(main, keep.Id, _ => made);
-            used = items.ConsumeOne(main, core.Id);
-            return changed is not null && used is not null;
-        });
+            done = Saves.Atomically(() =>
+            {
+                if (items.Remove(main, drop.Id) is null) throw new Incomplete();
+                changed = items.Change(main, keep.Id, _ => made) ?? throw new Incomplete();
+                used = items.ConsumeOne(main, core.Id) ?? throw new Incomplete();
+                return true;
+            });
+        }
+        catch (Incomplete) { done = false; }
         if (!done || changed is null || used is null)
         {
             Sessions.Remove(player);
