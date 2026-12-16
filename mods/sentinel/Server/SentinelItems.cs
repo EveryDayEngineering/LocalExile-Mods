@@ -215,15 +215,29 @@ internal static class SentinelItems
     /// <summary>Ours: the most the player's item quantity and party multiply the Sentinel drop chance by.</summary>
     const double MostQuantity = 20;
 
-    /// <summary><see cref="GameEvents.InventoryRefusal"/>: the Sentinel slots take Sentinels only.</summary>
-    internal static string? Refusal(Player player, byte row, Item item) =>
-        row == DroneRow && DroneOf(ItemsFor(player), item) is null ? "Only Sentinels go in the Sentinel slots." : null;
+    /// <summary><see cref="GameEvents.InventoryRefusal"/>: the Sentinel slots take identified Sentinels only (the client
+    /// also refuses an unidentified one).</summary>
+    internal static string? Refusal(Player player, byte row, Item item)
+    {
+        if (row != DroneRow) return null;
+        if (DroneOf(ItemsFor(player), item) is null) return "Only Sentinels go in the Sentinel slots.";
+        if (!item.Identified) return "Identify the Sentinel first.";
+        return SentinelDeploy.Locked(player) ? Locked : null;
+    }
+
+    const string Locked = "Sentinel Configuration locked in until next area.";
+
+    /// <summary><see cref="GameEvents.InventoryPick"/>: once a Sentinel has deployed in the area, the equipped ones stay
+    /// in their slots until the next area (the client shows the lock on the Sentinel slots too).</summary>
+    internal static Task<bool> RefusedPick(Player player, InstanceItems.PickUpItem pick) =>
+        Task.FromResult(PlayerInventories.Row(pick.InventoryId) == DroneRow && SentinelDeploy.Locked(player));
 
     /// <summary><see cref="GameEvents.InventoryPlacementRefusal"/>: each type in its own 2x2 slot.</summary>
     internal static string? PlacementRefusal(InventoryPlacement placement)
     {
         if (placement.Row != DroneRow) return null;
         if (DroneOf(ItemsFor(placement.Player), placement.Item) is not { } drone) return "Only Sentinels go in the Sentinel slots.";
+        if (!placement.Item.Identified) return "Identify the Sentinel first.";
         return placement.X == drone.Type * 2 && placement.Y == 0 ? null : "That Sentinel goes in its own slot.";
     }
 

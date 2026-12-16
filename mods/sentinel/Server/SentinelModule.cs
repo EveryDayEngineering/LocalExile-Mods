@@ -12,12 +12,18 @@ public sealed class SentinelModule : IModule
 
     sealed class Cleanup(Action clean) : IDisposable { public void Dispose() => clean(); }
 
+    /// <summary>The league category the league's areas are played in: the client's "SentinelLake" (its name table maps
+    /// Sentinel to 44 and SentinelLake to 51). The client takes a Sentinel into the Sentinel slots, and shows its
+    /// inventory's Sentinel section, only in an instance of category 51. No Topologies row and only the Sentinel Locker's
+    /// object type carry it, so the levels are the ones of category 60.</summary>
+    const int SentinelLake = 51;
+
     public void Load(IModuleContext module)
     {
         var choices = module.Settings<Choices>();
         string id = module.Manifest.Id;
         SentinelItems.DropRate = choices.DropRate;
-        SentinelDeploy.UnlockAllSlots = choices.UnlockAllSlots;
+        SentinelController.UnlockAllSlots = choices.UnlockAllSlots;
         SentinelDeploy.EmpowermentScale = choices.EmpowermentScale;
         SentinelDeploy.RewardChanceScale = choices.RewardChanceScale;
         module.Log($"Sentinel loaded (drop rate ×{choices.DropRate:0.##}, empowerment ×{choices.EmpowermentScale:0.##})");
@@ -25,13 +31,25 @@ public sealed class SentinelModule : IModule
         module.Lifetime.Own(new Cleanup(() =>
         {
             SentinelDeploy.Clear();
+            SentinelCaches.Clear();
+            SentinelController.Clear();
             SentinelItems.Clear();
         }));
+
+        InstanceEvents.LeagueCategory.Add(id, _ => SentinelLake);
 
         // Items: drops, and the Sentinel slots (inventory row 72) taking only Sentinels, each type in its own slot.
         GameEvents.Drops.Add(id, SentinelItems.Drops);
         GameEvents.InventoryRefusal.Add(id, SentinelItems.Refusal);
         GameEvents.InventoryPlacementRefusal.Add(id, SentinelItems.PlacementRefusal);
+        GameEvents.InventoryPick.Add(id, SentinelItems.RefusedPick);
+        SentinelUniques.Register(id, module);
+
+        // Sentinel Caches in the league's areas; the first one a character opens holds the Controller.
+        SentinelCaches.Register(id);
+
+        // The Sentinel Controller: its power tree, Sentinel Power and the Sentinel slots it unlocks.
+        SentinelController.Register(id, module);
 
         // Deploying: the SentinelRules HUD, the drones, empowerment and its rewards.
         SentinelDeploy.Register(id, module);
