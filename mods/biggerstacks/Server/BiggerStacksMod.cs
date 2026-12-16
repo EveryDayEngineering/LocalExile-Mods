@@ -20,14 +20,16 @@ public sealed class BiggerStacksMod : IMod, IDisposable
         var choices = mod.Settings<Choices>();
         int maxStack = Math.Clamp(choices.MaxStack, 2, ushort.MaxValue);
         int belowStack = Math.Clamp(choices.BelowStack, 2, ushort.MaxValue);
-        if (!ClientTables.Has("CurrencyItems") || !ClientTables.Has("BaseItemTypes") || !ClientTables.Has("ItemClasses"))
+        if (global::Program.Items is not { } items
+            || !ClientTables.Has("CurrencyItems") || !ClientTables.Has("BaseItemTypes") || !ClientTables.Has("ItemClasses"))
         {
             mod.Log("stacks: item tables unavailable");
             return;
         }
         var bases = ClientTables.Table("BaseItemTypes");
         var classes = ClientTables.Table("ItemClasses");
-        int count = 0;
+        // Collect all base types before calling RegisterOverlay so ItemCatalog does not rebuild its snapshot per item.
+        var pending = new List<ItemCatalog.BaseType>();
         foreach (var row in ClientTables.Table("CurrencyItems"))
         {
             if (row.LongOrNull("BaseItemTypesKey") is not long baseKey || baseKey < 0 || baseKey >= bases.Count) continue;
@@ -37,21 +39,24 @@ public sealed class BiggerStacksMod : IMod, IDisposable
             string cls = baseRow.LongOrNull("ItemClassesKey") is long classKey && classKey >= 0 && classKey < classes.Count
                 ? classes[(int)classKey].Text("Id") ?? "" : "";
             if (cls is "DivinationCard" or "Gold" or "Microtransaction" or "InstanceLocalItem") continue;
-            if (row.LongOrNull("FullStack_BaseItemTypesKey") is not null) continue;
+            if (row.BoolOrNull("IsGold") == true || row.LongOrNull("FullStack_BaseItemTypesKey") is not null) continue;
             int stock = row.Int("StackSize");
             if (stock <= 1 || stock >= belowStack) continue;
+            if (items.ById(id) is not { } type || !type.Components.Contains("Stack") || type.BecomesWhenFull) continue;
             int target = Math.Clamp(Math.Max(stock, maxStack), 1, ushort.MaxValue);
-            if (target == stock) continue;
-            if (global::Program.Items.ById(id) is not { } type) continue;
-            overlays.Add(ItemCatalog.RegisterOverlay(mod.Manifest.Id, type with { MaxStack = (ushort)target }));
-            count++;
+            if (target <= type.MaxStack) continue;
+            pending.Add(type with { MaxStack = (ushort)target });
         }
-        mod.Log($"stacks: {count} item type(s) below {belowStack} raised to {maxStack} per cell (catalog overlays)");
+        foreach (var updated in pending)
+            overlays.Add(ItemCatalog.RegisterOverlay(mod.Manifest.Id, updated));
+        mod.Log($"stacks: {pending.Count} item type(s) below {belowStack} raised to {maxStack} per cell (catalog overlays)");
     }
 
     public void Dispose()
     {
-        foreach (var overlay in overlays) overlay.Dispose();
+        if (overlays.Count == 0) return;
+        var active = overlays.ToArray();
         overlays.Clear();
+        foreach (var overlay in active) overlay.Dispose();
     }
 }
