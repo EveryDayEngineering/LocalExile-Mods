@@ -4,13 +4,13 @@
   "settings": {
     "mirage_chance": {
       "type": "integer",
-      "default": 50,
-      "min": 0,
+      "default": -1,
+      "min": -1,
       "max": 100,
-      "step": 5,
+      "step": 1,
       "unit": "%",
       "label": "Captive Djinn Chance",
-      "description": "Chance for a map to hold a captive djinn guarded by Rotheld Wardens (Varashta's Wishes and a Mirage of the map). A map's map_mirage_chance_+% increases it."
+      "description": "Chance for a map to hold a captive djinn guarded by Rotheld Wardens (Varashta's Wishes and a Mirage of the map). -1: the game's chance (3.30): 5% in the Atlas's maps, 8% in older and tierless maps, 3% in Ruthless, none in unique maps. 0 to 100: that chance in every map. A map's map_mirage_chance_+% increases it."
     },
     "wish_rounds": {
       "type": "integer",

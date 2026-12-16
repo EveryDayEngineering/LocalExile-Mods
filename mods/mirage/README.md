@@ -9,8 +9,9 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
 
 ## The encounter
 
-- **A captive djinn in maps.** Each map rolls a captive djinn (50% by default; maps only, not the campaign, not maps
-  with "no extra content"). She is held by two Rotheld Wardens with a pack of Faridun soldiers around them.
+- **A captive djinn in maps.** Each map rolls a captive djinn at the game's chance (3.30's own table: 5% in the
+  Atlas's maps, 8% in older and tierless maps, 3% in Ruthless, none in unique maps; maps only, not the campaign, not
+  maps with "no extra content"). She is held by two Rotheld Wardens with a pack of Faridun soldiers around them.
 - **Varashta and her Wishes.** Kill the wardens and Varashta, the Winter Sekhema, emerges next to the captive. Her
   dialogue opens the client's own wish window with three wishes. The choice belongs to the map: one wish per map by
   default. With more wishes (the `wish_rounds` setting, or a map stat below) a new window of other wishes opens after
@@ -136,7 +137,7 @@ None.
 
 | Setting | Default | Effect | Map stat that adds to it |
 |---|---|---|---|
-| `mirage_chance` | 50% | Chance for a map to hold a captive djinn | `map_mirage_chance_+%` (increased) |
+| `mirage_chance` | -1 (the game's: 5% / 8% / 3% Ruthless) | Chance for a map to hold a captive djinn; 0 to 100 sets it for every map | `map_mirage_chance_+%` (increased) |
 | `wish_rounds` | 1 | Wishes Varashta grants, one window each (5 at most) | `map_mirage_additional_wishes` |
 | `wish_choices` | 3 | Cards in each wish window (3 at most) | `map_mirage_additional_wish_choices` |
 | `wish_effect` | 0% | Increased effect of the wishes' percentages | `map_mirage_wish_effect_+%` |

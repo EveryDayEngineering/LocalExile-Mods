@@ -138,8 +138,12 @@ static class MirageSource
         && MapStat(player, "map_nuke_everything") == 0 && MapStat(player, "atlas_keystone_no_extra_content") == 0
         && AllowsRandomLeagueEncounters(player);
 
-    /// <summary>The roll for a captive; the chance is the setting increased by the map's stat (the Atlas's).</summary>
-    static bool Rolls(int populationSeed, MirageTuning tuning) => new Random(populationSeed ^ RollSalt).Next(100) < tuning.Chance;
+    /// <summary>
+    /// The roll for a captive; the chance is the game's for the map (or the setting's) increased by the map's stat (the
+    /// Atlas's).
+    /// </summary>
+    static bool Rolls(Player player, int populationSeed, MirageTuning tuning) =>
+        new Random(populationSeed ^ RollSalt).Next(100) < tuning.ChanceIn(MirageChance.Of(player.Layout.Id, LeagueFor(player).HardMode));
 
     // ── The area's ruleset: FaridunRules where a captive is (or will be) and in every mirage ─────────────────────
 
@@ -150,7 +154,7 @@ static class MirageSource
         string placed = Get(instance, KeyPlaced);
         if (placed == "1") return (MirageData.RulesetRow, null);
         if (placed == "0" || !CanHost(player)) return null;
-        return Rolls(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed), MirageTuning.For(MapStats(player)))
+        return Rolls(player, AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed), MirageTuning.For(MapStats(player)))
             ? (MirageData.RulesetRow, null) : null;
     }
 
@@ -162,7 +166,7 @@ static class MirageSource
         var instance = player.Instance;
         if (instance is null || IsMirage(player) || instance.ContentState.ContainsKey(KeyPlaced)) return;
         var tuning = CanHost(player) ? MirageTuning.For(MapStats(player)) : null;
-        if (tuning is null || !Rolls(area.Seed, tuning))
+        if (tuning is null || !Rolls(player, area.Seed, tuning))
         {
             instance.ContentState[KeyPlaced] = "0";
             return;

@@ -105,7 +105,8 @@ public sealed class MirageMod : IMod, IDisposable
             MirageReflection.Clear();
         }));
 
-        mod.Log($"Mirage: a captive djinn in {Settings.mirage_chance}% of maps; {MirageTuning.For(null)}; "
+        mod.Log($"Mirage: a captive djinn in {(Settings.mirage_chance == MirageTuning.GameChance
+            ? "the game's share of maps (5% of the Atlas's, 8% of older ones)" : $"{Settings.mirage_chance}% of maps")}; {MirageTuning.For(null)}; "
             + $"{Settings.empowered_chance}% of dropped maps are Empowered Mirage maps");
     }
 

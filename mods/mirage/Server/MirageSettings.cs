@@ -2,7 +2,7 @@ namespace LocalExile.Mods.Mirage;
 
 /// <summary>The mod's settings (settings.json keys): the base of every map's <see cref="MirageTuning"/>.</summary>
 public sealed record MirageSettings(
-    int mirage_chance = 50,
+    int mirage_chance = MirageTuning.GameChance,
     int wish_rounds = 1,
     int wish_choices = 3,
     int wish_effect = 0,
@@ -16,7 +16,7 @@ public sealed record MirageSettings(
 {
     public static MirageSettings Clamp(MirageSettings s) => s with
     {
-        mirage_chance = Math.Clamp(s.mirage_chance, 0, 100),
+        mirage_chance = Math.Clamp(s.mirage_chance, MirageTuning.GameChance, 100),
         wish_rounds = Math.Clamp(s.wish_rounds, 1, MirageTuning.MaxRounds),
         wish_choices = Math.Clamp(s.wish_choices, 1, MirageTuning.MaxChoices),
         wish_effect = Math.Clamp(s.wish_effect, 0, 500),

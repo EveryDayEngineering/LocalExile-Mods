@@ -19,8 +19,20 @@ sealed record MirageTuning(
     int CacheChance,
     int ChainCaches,
     bool Empowered = false,
-    int AnomalyGoldIncreased = 0)
+    int AnomalyGoldIncreased = 0,
+    int ChanceIncreased = 0)
 {
+    /// <summary><see cref="Chance"/> of the setting that stands for the game's chance in each map (<see cref="MirageChance"/>).</summary>
+    public const int GameChance = -1;
+
+    /// <summary>
+    /// The chance for a captive in a map whose own chance is <paramref name="areaChance"/>: the setting's, or the area's
+    /// with <see cref="GameChance"/>, increased by the map's stat the way the client increases a league's chance
+    /// (rounded down); an Empowered Mirage map always holds one.
+    /// </summary>
+    public int ChanceIn(int areaChance) =>
+        Empowered ? 100 : (int)Math.Clamp((Chance == GameChance ? areaChance : Chance) * (100L + ChanceIncreased) / 100, 0, 100);
+
     /// <summary>Wish windows at most, one after another.</summary>
     public const int MaxRounds = 5;
 
@@ -79,7 +91,7 @@ sealed record MirageTuning(
         // An Empowered Mirage map (map_is_overrun_by_faridun) always holds the captive djinn.
         bool empowered = MirageMaps.Empowered(stats);
         return new(
-            Chance: empowered ? 100 : Math.Clamp(Increased(settings.mirage_chance, Get(i => i.Chance)), 0, 100),
+            Chance: settings.mirage_chance,
             WishRounds: Math.Clamp(settings.wish_rounds + Get(i => i.Rounds), 1, MaxRounds),
             WishChoices: Math.Clamp(settings.wish_choices + Get(i => i.Choices), 1, MaxChoices),
             WishEffect: Math.Clamp(settings.wish_effect + Get(i => i.Effect), -100, StatBound),
@@ -88,7 +100,8 @@ sealed record MirageTuning(
             CacheChance: Math.Clamp(Increased(settings.cache_chance, Get(i => i.CacheChance)), 0, 100),
             ChainCaches: Math.Clamp(settings.chain_caches + Get(i => i.ChainCaches), 0, MaxChainCaches),
             Empowered: empowered,
-            AnomalyGoldIncreased: Math.Clamp(Get(i => i.Gold), -100, StatBound));
+            AnomalyGoldIncreased: Math.Clamp(Get(i => i.Gold), -100, StatBound),
+            ChanceIncreased: Math.Clamp(Get(i => i.Chance), -100, StatBound));
     }
 
     const int StatBound = 10_000;
@@ -102,7 +115,7 @@ sealed record MirageTuning(
     static int Increased(int value, int percent) => (int)Math.Round(value * Math.Max(0, 100 + percent) / 100.0, MidpointRounding.AwayFromZero);
 
     public override string ToString() =>
-        $"chance {Chance}%, {WishRounds} wish(es) of {WishChoices}, wish effect +{WishEffect}%, anomalies +{AnomaliesIncreased}% "
+        $"chance {(Chance == GameChance ? "the game's" : $"{Chance}%")}{(ChanceIncreased != 0 ? $" +{ChanceIncreased}%" : "")}, {WishRounds} wish(es) of {WishChoices}, wish effect +{WishEffect}%, anomalies +{AnomaliesIncreased}% "
         + $"({AnomalyRarity} or better{(AnomalyGoldIncreased != 0 ? $", {AnomalyGoldIncreased}% increased gold" : "")}), "
         + $"cache chance {CacheChance}%, {ChainCaches} chain cache(s)"
         + (Empowered ? ", empowered (the whole map)" : "");
