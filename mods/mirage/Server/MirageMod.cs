@@ -86,7 +86,7 @@ public sealed class MirageMod : IMod, IDisposable
         mod.Lifetime.Own(GameEvents.AreaTick.Add(id, player =>
         {
             var rebuild = present.TryRemove(player, out _) && (MirageSource.NeedsBuild(player) || MirageRealm.NeedsBuild(player)) ? Rebuild() : null;
-            Func<Player, double, Task>?[] work = [rebuild, MirageRealm.Watch(player), MirageWishes.Watch(player)];
+            Func<Player, double, Task>?[] work = [rebuild, MirageRealm.Watch(player), MirageWishes.Watch(player), MirageVolatiles.Watch(player)];
             var all = work.OfType<Func<Player, double, Task>>().ToArray();
             if (all.Length <= 1) return all.FirstOrDefault();
             return async (p, seconds) =>
@@ -103,6 +103,7 @@ public sealed class MirageMod : IMod, IDisposable
             MirageShockwave.Clear();
             MirageProvidence.Clear();
             MirageReflection.Clear();
+            MirageVolatiles.Clear();
         }));
 
         mod.Log($"Mirage: a captive djinn in {(Settings.mirage_chance == MirageTuning.GameChance

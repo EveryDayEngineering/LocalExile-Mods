@@ -309,8 +309,11 @@ static class MirageSource
         {
             if (player.Closed || player.LeavingArea) break;
             if (Monsters.Find(m.Variety.ToString()) is not { Supported: true } variety) continue;
-            uint id = await SpawnMonster(player, variety, level, m.Rarity < atLeast ? atLeast : m.Rarity, m.X, m.Y, log: false,
-                alone: false, placement: MonsterPlacement.Established, instanceOwned: true);
+            // An Opulent Volatile runs from the player instead of fighting (MirageVolatiles).
+            uint id = MirageVolatiles.Is(variety)
+                ? await MirageVolatiles.Spawn(player, variety, level, (m.X, m.Y))
+                : await SpawnMonster(player, variety, level, m.Rarity < atLeast ? atLeast : m.Rarity, m.X, m.Y, log: false,
+                    alone: false, placement: MonsterPlacement.Established, instanceOwned: true);
             if (id == 0) continue;
             spawned++;
             if (ids is not null) lock (ids) ids.Add(id);

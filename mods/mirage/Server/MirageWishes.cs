@@ -402,8 +402,7 @@ static class MirageWishes
                     if (risen != 0) Keep(instance, state.Reborn, KeyReborn);
                 }
                 if (release && Monsters.Find(Volatile) is { Supported: true } opulent)
-                    await SpawnMonster(player, opulent, level, MonsterRarity.Normal, at.X, at.Y, log: false, alone: false,
-                        placement: MonsterPlacement.Established, instanceOwned: true);
+                    await MirageVolatiles.Spawn(player, opulent, level, at);
                 else if (release) Once("volatile", "the Opulent Volatile is not supported");
             }));
             return Task.CompletedTask;
@@ -434,7 +433,9 @@ static class MirageWishes
             roll.Gold *= Math.Max(0, 1 + gold / 100.0);
         volatileId ??= Monsters.Find(Volatile)?.Id;
         ridanId ??= Monsters.Find(Ridan)?.Id;
-        if (volatileId is not null && roll.Monster.VarietyId == volatileId) roll.Gold *= 10;
+        // A touched volatile's pile is placed by MirageVolatiles; one killed by a skill drops its gold here.
+        if (MirageVolatiles.Cancels(player, roll.Monster.ObjectId)) roll.Cancel = true;
+        else if (volatileId is not null && roll.Monster.VarietyId == volatileId) roll.Gold *= 10;
         if (ridanId is not null && roll.Monster.VarietyId == ridanId) roll.Items.Add(BlackBarya);
         if (Change(player, instance) is { } change) roll.Changes.Add(change);
     }
