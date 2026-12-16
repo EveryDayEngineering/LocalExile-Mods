@@ -41,8 +41,19 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
   Solerai's Radiance, The Flame of Hope, The Sacred Chalice) in a Mirage. The chances are estimates.
 - **The Mirage's league encounters.** The Mirage carries 3.30's Faridun area stats, and LocalExile acts on them: two
   packs of Afarud guard each strongbox ("Guarded by 2 packs of Afarud Monsters" on a magic or rare one), a strongbox may
-  be an Opalescent Strongbox (jewels), a shrine may be an Afarud Shrine, and the map's boss is Astral-touched (the label
-  only; its spells are not cast yet).
+  be an Opalescent Strongbox (jewels), a shrine may be an Afarud Shrine, and the map's boss is Astral-touched: it casts
+  a ring nova and slowing astral mines. In the other leagues' encounters:
+  - Essence: an essence monster may also hold an Essence of Desolation.
+  - Abyss: no Abyssal Depths.
+  - Beyond: a demon portal may bring one more demon.
+  - Ritual: a favour may be an Astral Lich, Conjuror of Rot or Adherent of Zarokh corpse.
+  - Tormented spirits: a spirit may be the Tormented Deserter.
+  - Blight: one lane is the Afarud lane, with its own chest (oils and a Cord Belt).
+  - Delirium: the mirror stands by the Mirage's entrance, and the fog has more spawners of Astral monsters.
+  - Breach: Vruun is Astral-touched.
+  - Harvest: the Sacred Grove is rerolled (other crops and monsters than the map's).
+  - Legion (the Afarud faction), the Rogue Exiles of the Afarud, Expedition, Ultimatum and the rest of
+    3.30's Mirage modifiers already act in LocalExile.
 - **The way back** is a portal labelled with the map's name, where the Djinn portal stands in the map. The HUD's
   "Return to Mirage Portal" skill (F7) takes you back to the entrance from anywhere in the Mirage. Portal scrolls do not
   open in a Mirage. The map stays open while its Mirage does, however long you stay in the Mirage.
@@ -108,10 +119,13 @@ map's modifiers, so they need a map opened in the Map Device (a map entered by a
 ## Not yet
 
 - The Mirage clusters of the Atlas passive tree (needs Atlas node support in LocalExile-ClientExtender).
-- The Mirage's own versions of the other leagues' encounters beyond the strongboxes and shrines (the Rogue Exiles,
-  Breach, Expedition and the like); league encounters outside the border stay where the map put them, closed off.
+- Some of 3.30's league changes in a Mirage: the Abyss pit that opens instead of leading outside, Breach's special
+  modifiers, the Ritual favour multiplier for altars left outside, Delirium's hybrid cluster jewels, the Thaumaturgic
+  Hourglass, and the Sentinels and Beyond evocators by the entrance. League encounters outside
+  the border stay where the map put them, closed off.
 - The Ruthless and hard-mode wishes and the campaign wishes.
-- Ridan's own fight (his skills are the 3.29 client's), and the Astral-touched map boss's spells (it has the label only).
+- Ridan's own fight (his skills are the 3.29 client's). The Astral-touched boss's spells are LocalExile's estimate of
+  3.30's (their radius, timing and damage).
 - The wish window has three places, so more than three cards are not offered.
 
 ## Chat commands
