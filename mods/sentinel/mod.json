@@ -3,7 +3,7 @@
   "name": "Sentinel",
   "description": "Restore the Sentinel league (3.18.0e): Stalker, Pandemonium and Apex Sentinels that drop from monsters, deploy from the league HUD, empower enemies and grant rewards, with the Sentinel Controller, Sentinel Caches, unique Sentinels, Power Cores and Recombinators, the 3.18.0 drop levels and modifier weights, and an optional LECE plugin for the assembly window.",
   "author": "ShadowGhost31",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "compatibleClientVersions": [
     "0.8.0-beta"
   ],
@@ -28,7 +28,7 @@
     "rawAccess": false,
     "serverHalf": {
       "id": "sentinel",
-      "minVersion": "0.1.0",
+      "minVersion": "0.2.0",
       "supportsGracefulFallback": true,
       "channelName": "sentinel"
     }
