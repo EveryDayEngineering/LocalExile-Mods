@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "settings": {
+    "maxStack": {
+      "type": "integer",
+      "default": 65535,
+      "min": 2,
+      "max": 65535,
+      "label": "Max stack size",
+      "description": "Per-cell stack limit for ordinary stackable item types in the player inventory and normal stash tabs. 65535 is the wire limit."
+    },
+    "belowStack": {
+      "type": "integer",
+      "default": 1000,
+      "min": 2,
+      "max": 65535,
+      "label": "Apply below stack size",
+      "description": "Only item types whose live stack size is below this value are raised; 1,000 keeps high-cap types (Rogue's Markers, Expedition artifacts, lifeforce, gold) at their own limits. Types that turn into another item when full (shards, splinters) keep their own limit."
+    }
+  }
+}
