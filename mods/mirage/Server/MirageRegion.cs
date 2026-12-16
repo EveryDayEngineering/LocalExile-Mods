@@ -273,6 +273,7 @@ static class MirageRegion
         ("Incursion.encounter.v1", 2), ("Betrayal.encounter.v1", 3), ("Bestiary/Altar", 1), ("Bestiary/Mission", 1),
         ("Ultimatum/Trial", 1), ("HeistCache.Boxes", 3), ("Harbinger/encounters", 3), ("Torment/spirits", 3),
         ("Mercenary.Encounter", 1), ("Deepwater/encounters", 2), ("Expedition.encounter.v1", 1), ("Blight", 1),
+        ("Ritual/altars", 4),
     ];
 
     static IEnumerable<(string Key, (int X, int Y) At)> Encounters(InstanceState instance)
