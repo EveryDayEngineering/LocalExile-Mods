@@ -19,3 +19,8 @@ or digit. Avoid Windows device names. Keep your ID after publishing.
 
 Open Server/Greeting.cs and make the mod your own. Read README.md for testing,
 GitHub Desktop and release steps. Git ignores the setup files automatically.
+
+If setup stops unexpectedly, open mod.json. If its id is still replace-me,
+move any newly created project file outside the folder and retry setup.
+If the id is already yours and your renamed project exists, keep that project
+and move any leftover replace-me.csproj outside the folder before committing.
