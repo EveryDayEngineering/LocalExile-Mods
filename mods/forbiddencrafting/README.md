@@ -96,8 +96,11 @@ from the modifier rather than the item: Mageblood's does on this release.
 
 A script mod with a client half (a `.datpatch.json`, item files, icons and `forbiddencrafting.Client.dll`, the picker
 window, built from `Client/` against LECE's client SDK): install it with Waypoint
-(**Mods → Install from folder…**) so the client gets the new items, then restart the game. Its datpatch is merged after
-Siphon Orb's, so Siphon Orb's appended rows keep their places.
+(**Mods → Install from folder…**) with **LECE 1.8.0 or newer in the 1.x series** so the client gets the new items and
+completes the pre-area merged-content handshake, then restart the game. Its datpatch is merged after
+Siphon Orb's, so Siphon Orb's appended rows keep their places. If a charged orb caused a Buffer Underflow on area entry
+after updating the server mod, restart the Gateway once so previously loaded stash items pick up the restored modifier
+components.
 
 ## Necropolis Orb (0.5.2; icon 0.5.3)
 

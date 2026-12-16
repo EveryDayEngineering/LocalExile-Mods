@@ -1,3 +1,4 @@
+using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 
 namespace LocalExile.Mods.ForbiddenCrafting;
@@ -36,10 +37,7 @@ public sealed class ForbiddenCraftingMod : IMod
             mod.Log($"Empowerment: reroll modifier and percent at limit {choices.EmpowermentMaxPerItem}");
         foreach (var c in Currencies.All)
         {
-            var type = Currencies.BaseType(c);
-            if (!type.Supported || Program.Items?.ByHash(c.TypeHash) is not null)
-                throw new InvalidOperationException($"Unsupported or conflicting currency: {c.Id}");
-            ItemCatalog.RegisterOverlay(id, type, new ItemCatalog.BaseTypeOverlayOptions(VisualIdentityId: c.VisualId, CurrencyAction: c.Action));
+            RegisterCurrencyOverlay(id, c, mod.Log);
         }
         if (SiphonDrop(choices) is { } siphonDrop)
         {
@@ -179,6 +177,62 @@ public sealed class ForbiddenCraftingMod : IMod
                     await modPlayer.Tell($"Forbidden Crafting: {got}x {c.Name}" + (got == 0 ? " (no room in the inventory)" : ""));
                 }
             });
+    }
+
+    // Verify via ClientTables (not MergedContentSnapshot) so this script compiles and runs on
+    // LocalExile 0.8.0-beta as well as hosts with merged DAT catalogs.
+    static bool IsMergedCurrencyRow(ItemCatalog.BaseType type, string visualIdentityId)
+    {
+        var baseTypes = ClientTables.TableOrNull("BaseItemTypes");
+        if (baseTypes?.Row(type.Row) is not { } row
+            || !string.Equals(row.TextOrNull("Id"), type.Id, StringComparison.Ordinal)
+            || row.UIntOrNull("HASH32") != type.Hash)
+            return false;
+
+        int visualRow = row.IntOrNull("ItemVisualIdentity") ?? -1;
+        var visuals = ClientTables.TableOrNull("ItemVisualIdentity");
+        if (visuals?.Row(visualRow) is not { } visual
+            || !string.Equals(visual.TextOrNull("Id"), visualIdentityId, StringComparison.Ordinal)
+            || visual.IntOrNull("HASH16") is not int visHash
+            || (ushort)visHash != type.VisualIdentity)
+            return false;
+
+        // Stock BaseItemTypes entries are listed in item_types; merged .datpatch appends are not.
+        var itemTypes = ClientTables.TableOrNull("item_types");
+        return itemTypes is not null && itemTypes.HasColumn("type") && itemTypes.First("type", type.Id) is null;
+    }
+
+    static void RegisterCurrencyOverlay(string owner, Currency c, Action<string> log)
+    {
+        var type = Currencies.BaseType(c);
+        if (!type.Supported)
+            throw new InvalidOperationException($"Unsupported currency: {c.Id}");
+
+        ItemCatalog? items = Program.Items;
+        var byId = items?.ById(c.Id);
+        var byHash = items?.ByHash(c.TypeHash);
+        if (byId is not null || byHash is not null)
+        {
+            // A merged table can already contain our currencies cloned from a plain stack.
+            // Keep their merged rows and visuals, and restore stored-modifier components on charged orbs.
+            if (byId is null || !ReferenceEquals(byId, byHash) || byId.Id != c.Id
+                || byId.Hash != c.TypeHash || byId.Class != type.Class
+                || byId.Width != type.Width || byId.Height != type.Height
+                || byId.VisualIdentity != c.VisualHash16 || byId.MaxStack != c.MaxStack)
+                throw new InvalidOperationException($"Conflicting currency: {c.Id}");
+            if (!IsMergedCurrencyRow(byId, c.VisualId))
+                throw new InvalidOperationException($"Unverified merged currency row: {c.Id}");
+            if (byId.Components is not null && byId.Components.SequenceEqual(type.Components))
+                return;
+            var corrected = byId with { Components = type.Components };
+            ItemCatalog.RegisterOverlay(owner, corrected, new ItemCatalog.BaseTypeOverlayOptions(
+                VisualIdentityId: c.VisualId, CurrencyAction: c.Action));
+            log($"Restored {c.Name} components on merged row {byId.Row}: {string.Join(", ", type.Components)}");
+            return;
+        }
+
+        ItemCatalog.RegisterOverlay(owner, type, new ItemCatalog.BaseTypeOverlayOptions(
+            VisualIdentityId: c.VisualId, CurrencyAction: c.Action));
     }
 
     public static Empowerment.Rules EmpowermentRules(Choices c)
