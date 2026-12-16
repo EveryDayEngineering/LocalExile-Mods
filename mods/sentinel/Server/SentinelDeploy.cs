@@ -585,6 +585,15 @@ internal static class SentinelDeploy
         return true;
     }
 
+    /// <summary>The Sentinel's level requirement, its client-half affixes counted (they come from
+    /// <see cref="GameEvents.ItemExtraMods"/>, which needs the player's league).</summary>
+    static int RequiredLevel(Player player, ItemCatalog catalog, Item item)
+    {
+        using var scope = new GameEvents.ItemLeagueScope(player);
+        return item.RequiredLevel ?? (Item.LevelRequirementOf is { } req ? req(item)
+            : ItemModStats.LevelRequirement(item, catalog.ByHash(item.TypeHash)?.DropLevel ?? 0, catalog.Mods));
+    }
+
     static async Task<bool> Deploy(Player player, Deploys deploys, int type)
     {
         if (varieties[type] is not { } variety || !SentinelController.SlotUnlocked(player, type)
@@ -593,9 +602,7 @@ internal static class SentinelDeploy
         var mods = catalog.Mods;
         var item = equipped.Slot.Item;
         var drone = equipped.Drone;
-        int requiredLevel = item.RequiredLevel ?? (Item.LevelRequirementOf is { } req ? req(item)
-            : ItemModStats.LevelRequirement(item, catalog.ByHash(item.TypeHash)?.DropLevel ?? 0, mods));
-        if (player.Pools.Level < requiredLevel) return false;
+        if (player.Pools.Level < RequiredLevel(player, catalog, item)) return false;
         int left = SentinelItems.ChargesLeft(item, mods, drone);
         if (left <= 0) return false;
 
@@ -740,7 +747,15 @@ internal static class SentinelDeploy
 
     static Task UpdateDrone(Player player, Drone drone, double now) => SendWorldRecord(player, drone.Id,
         InstanceEntities.StateMachineUpdate(drone.Id, (byte)drone.Variety.StateMachineComponentIndex, States(drone, now)),
-        "Sentinel tags and lifetime");
+        "Sentinel tags and lifetime", Still(player, drone));
+
+    /// <summary>Whether the drone is still out when its record leaves: a queued record for a drone already removed
+    /// would otherwise land on a placeholder (and its id may be reused).</summary>
+    static Func<bool> Still(Player player, Drone drone)
+    {
+        var deploys = DeploysOf(player);
+        return () => deploys.Active[drone.Type] == drone;
+    }
 
     static async Task<bool> TrySpendCharge(Player player, uint itemId, SentinelItems.DroneBase drone, ModCatalog mods)
     {
@@ -888,7 +903,7 @@ internal static class SentinelDeploy
         if (distance <= FollowSlack) return;
         drone.At = spot;
         await SendWorldRecord(player, drone.Id, InstanceProtocol.MoveTo(drone.Id, spot.X, spot.Y,
-            (float)Math.Max(.1, distance / FollowSpeed), InstanceProtocol.FollowTerrain), null);
+            (float)Math.Max(.1, distance / FollowSpeed), InstanceProtocol.FollowTerrain), null, Still(player, drone));
     }
 
     /// <summary>Behind its owner's last heading and to one side, drawn in toward them where that is not open ground.</summary>
@@ -902,7 +917,9 @@ internal static class SentinelDeploy
         {
             int x = (int)Math.Round(owner.X + (-hx * Behind - hy * Beside) * scale);
             int y = (int)Math.Round(owner.Y + (-hy * Behind + hx * Beside) * scale);
-            if (player.Layout.WalkableFor(x, y, 1)) return (x, y);
+            // Without a walk map every cell counts as open ground, so the grid's edge bounds the spot as well.
+            if (x >= 0 && y >= 0 && x < player.Layout.GridW && y < player.Layout.GridH && player.Layout.WalkableFor(x, y, 1))
+                return (x, y);
         }
         return owner;
     }
@@ -1035,7 +1052,7 @@ internal static class SentinelDeploy
         if (drone.Casts && Array.Find(drawn, b => b.From == drone.Id) is { From: not 0 } aim)
             await SendWorldRecord(player, drone.Id, [.. InstanceProtocol.ActionEnded(drone.Id),
                 .. InstanceProtocol.ActionStarted(drone.Id, drone.At.X, drone.At.Y, aim.ToAt.X, aim.ToAt.Y, CastSkill,
-                    player.NextActionSequence(), player.MonsterOrderFlags, targetObjectId: aim.To)], null);
+                    player.NextActionSequence(), player.MonsterOrderFlags, targetObjectId: aim.To)], null, Still(player, drone));
         if (beams[drone.Type] is not ushort row || player.Instance is not { } instance) return;
         foreach (var (from, fromAt, to, toAt) in drawn)
         {

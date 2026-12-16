@@ -65,11 +65,61 @@ internal static class SentinelItems
     internal static DroneBase? DroneOf(ItemCatalog catalog, Item item) =>
         catalog.ByHash(item.TypeHash) is { } type && Drones.TryGetValue(type.Id, out var drone) ? drone : null;
 
+    /// <summary>The content-data key of a Sentinel's client-half affixes (<see cref="SentinelClientMods"/>), by Mods Id
+    /// and values ("SentinelAggroRadius3=55;SentinelLocalCharge1=2"). They stay out of <see cref="Item.Mods"/>, whose
+    /// unknown ids stop a login, so the item still loads without the mod or the client half and only loses them.</summary>
+    internal const string ClientModsKey = "sentinel.mods";
+
+    /// <summary>The item's modifiers, its client-half affixes after its own.</summary>
+    internal static IReadOnlyList<ItemMod> ModsOf(Item item, ModCatalog mods) =>
+        ClientMods(item, mods) is { Count: > 0 } extra ? [.. item.Mods, .. extra] : item.Mods;
+
+    /// <summary>The item's client-half affixes this server knows (<see cref="GameEvents.ItemExtraMods"/> puts them on
+    /// the wire and in its stats); null without any.</summary>
+    internal static IReadOnlyList<ItemMod>? ClientMods(Item item, ModCatalog mods)
+    {
+        if (item.ContentData?.GetValueOrDefault(ClientModsKey) is not { Length: > 0 } text) return null;
+        List<ItemMod>? result = null;
+        foreach (string entry in text.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = entry.IndexOf('=');
+            if (eq <= 0 || mods.ById(entry[..eq]) is not { } mod) continue;
+            string[] parts = entry[(eq + 1)..].Split(',');
+            var values = new int[parts.Length];
+            bool valid = parts.Length == mod.Stats.Count;
+            for (int i = 0; valid && i < parts.Length; i++)
+                valid = int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out values[i]);
+            if (valid) (result ??= []).Add(new ItemMod(ModSection.Explicit, mod.Hash, values));
+        }
+        return result;
+    }
+
+    /// <summary>The item with these modifiers: client-half affixes in its content data, the others in
+    /// <see cref="Item.Mods"/>.</summary>
+    internal static Item WithMods(Item item, IEnumerable<ItemMod> all, ModCatalog mods)
+    {
+        var own = new List<ItemMod>();
+        var client = new List<string>();
+        foreach (var m in all)
+            if (m.Section == ModSection.Explicit && mods.ByHash(m.Hash) is { } def && SentinelClientMods.Owns(def.Id))
+                client.Add(def.Id + "=" + string.Join(',', m.Values.Select(v => v.ToString(CultureInfo.InvariantCulture))));
+            else own.Add(m);
+        var data = item.ContentData;
+        if (client.Count > 0 || data?.ContainsKey(ClientModsKey) == true)
+        {
+            var copy = data is { } old ? new Dictionary<string, string>(old) : new Dictionary<string, string>();
+            if (client.Count > 0) copy[ClientModsKey] = string.Join(';', client);
+            else copy.Remove(ClientModsKey);
+            data = copy.Count > 0 ? copy : null;
+        }
+        return item with { Mods = own, ContentData = data };
+    }
+
     /// <summary>The sum of a stat over the item's active mods (implicits always; explicits only when identified).</summary>
     internal static int StatSum(Item item, ModCatalog mods, uint stat)
     {
         int sum = 0;
-        foreach (var itemMod in item.Mods)
+        foreach (var itemMod in ModsOf(item, mods))
         {
             if (!item.Identified && itemMod.Section == ModSection.Explicit) continue;
             if (mods.ByHash(itemMod.Hash) is { } mod)
@@ -117,9 +167,9 @@ internal static class SentinelItems
             ItemLevel = (byte)itemLevel,
             Rarity = rarity,
             Identified = rarity == ItemRarity.Normal,
-            Mods = [.. item.Mods, .. affixes],
             NameWords = rarity == ItemRarity.Rare ? RollsFor(player).RareName(type, rng) : [],
         };
+        item = WithMods(item, [.. item.Mods, .. affixes], catalog.Mods);
         int max = MaxCharges(item, catalog.Mods, drone);
         return WithCharges(item, max, max);
     }

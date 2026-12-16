@@ -26,7 +26,7 @@ internal static partial class SentinelModText
         var lines = new List<string>();
         ModSection[] sections = implicits ? [ModSection.Implicit, ModSection.Explicit] : [ModSection.Explicit];
         foreach (var section in sections)
-            foreach (var itemMod in item.Mods)
+            foreach (var itemMod in SentinelItems.ModsOf(item, mods))
                 if (itemMod.Section == section) lines.AddRange(Of(itemMod, mods));
         return lines;
     }

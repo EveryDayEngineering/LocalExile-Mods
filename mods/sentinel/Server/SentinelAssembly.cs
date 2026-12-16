@@ -254,7 +254,7 @@ internal static class SentinelAssembly
         if (!string.IsNullOrWhiteSpace(item.CustomName)) return item.CustomName;
         if (item.Rarity == ItemRarity.Magic)
         {
-            var defs = item.Mods.Where(m => m.Section == ModSection.Explicit).Select(m => catalog.Mods.ByHash(m.Hash)).ToList();
+            var defs = SentinelItems.ModsOf(item, catalog.Mods).Where(m => m.Section == ModSection.Explicit).Select(m => catalog.Mods.ByHash(m.Hash)).ToList();
             string? prefix = defs.FirstOrDefault(d => d?.GenerationType == 1 && !string.IsNullOrWhiteSpace(d.Name))?.Name;
             string? suffix = defs.FirstOrDefault(d => d?.GenerationType == 2 && !string.IsNullOrWhiteSpace(d.Name))?.Name;
             return string.Join(' ', new[] { prefix, baseName, suffix }.Where(w => !string.IsNullOrWhiteSpace(w)));
@@ -504,7 +504,7 @@ internal static class SentinelAssembly
         var prefixes = new List<(ItemMod Mod, ModCatalog.Mod Def, SentinelTables318.Affix Affix)>();
         var suffixes = new List<(ItemMod Mod, ModCatalog.Mod Def, SentinelTables318.Affix Affix)>();
         foreach (var item in new[] { a, b })
-            foreach (var m in item.Mods)
+            foreach (var m in SentinelItems.ModsOf(item, catalog.Mods))
             {
                 if (m.Section != ModSection.Explicit || catalog.Mods.ByHash(m.Hash) is not { } def || !Affixes.TryGetValue(def.Id, out var affix)) continue;
                 if (SentinelItems.WeightFor(affix, tags) <= 0 && Special(affix) <= 0) continue;
@@ -568,16 +568,15 @@ internal static class SentinelAssembly
         var rarity = explicits.Count == 0 ? ItemRarity.Normal
             : prefixCount <= 1 && suffixCount <= 1 ? ItemRarity.Magic : ItemRarity.Rare;
         var implicits = shell.Mods.Where(m => m.Section is ModSection.Implicit or ModSection.Enchant).ToList();
-        var made = shell with
+        var made = SentinelItems.WithMods(shell with
         {
             ItemLevel = level,
             Rarity = rarity,
             Identified = true,
-            Mods = [.. implicits, .. explicits],
             NameWords = rarity == ItemRarity.Rare ? RollsFor(player).RareName(baseType, rng) : [],
             CustomName = null,
             Note = null,
-        };
+        }, [.. implicits, .. explicits], catalog.Mods);
         int max = SentinelItems.MaxCharges(made, catalog.Mods, drone);
         return (SentinelItems.WithCharges(made, max, max), keepA, note);
     }

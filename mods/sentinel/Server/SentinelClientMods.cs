@@ -37,10 +37,26 @@ static class SentinelClientMods
         new("SentinelDroneSentinelRewardChance3", "SentinelDroneDeliriumRewardChance1", "of Mystery", 2, 80, [(31, 40), (8, 8)], "SentinelDroneSentinelRewardChance", MysteryFamily),
     ];
 
-    /// <summary>Registers the affixes the client half appended (until the mod unloads); none without its merge.</summary>
+    static readonly HashSet<string> Ids = new(Mods.Select(m => m.Id), StringComparer.Ordinal);
+
+    /// <summary>Whether this Mods id is one of the client half's affixes, which items keep in their content data
+    /// (<see cref="SentinelItems.ClientModsKey"/>).</summary>
+    internal static bool Owns(string modId) => Ids.Contains(modId);
+
+    /// <summary>Registers the affixes the client half appended (until the mod unloads); none without its merge. Items
+    /// keep them in their content data, from which <see cref="GameEvents.ItemExtraMods"/> adds them to the item.</summary>
     internal static void Register(string owner, IModuleContext module)
     {
-        if (ContentRowMap.Load() is not { } map)
+        GameEvents.ItemExtraMods.Add(owner, item => item.ContentData is { } data && data.ContainsKey(SentinelItems.ClientModsKey)
+            ? SentinelItems.ClientMods(item, Program.Items.Mods) : null);
+        ContentRowMap? map;
+        try { map = ContentRowMap.Load(); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            module.Log($"Sentinel: the client half's row map cannot be read ({ex.Message}); the 14 3.18 affixes are off");
+            return;
+        }
+        if (map is null)
         {
             module.Log("Sentinel: no client mods merged in the server's client folder; the 14 3.18 affixes are off");
             return;
@@ -50,9 +66,14 @@ static class SentinelClientMods
         foreach (var m in Mods)
         {
             if (map.Find("Mods", m.Id) is not { Hash16: ushort hash } row || row.ModId != owner) continue;
-            if (stock.ById(m.From) is not { } clone)
+            if (stock.ById(m.From) is not { } clone || clone.Stats.Count != m.Ranges.Length)
             {
-                module.Log($"Sentinel: no {m.From} in this client; {m.Id} is off");
+                module.Log($"Sentinel: no {m.From} with {m.Ranges.Length} stat(s) in this client; {m.Id} is off");
+                continue;
+            }
+            if (stock.ByHash(hash) is { } taken && taken.Id != m.Id)
+            {
+                module.Log($"Sentinel: {m.Id}'s hash {hash:x4} is {taken.Id}'s in this client; {m.Id} is off");
                 continue;
             }
             var stats = clone.Stats.Select((s, i) => s with { Min = m.Ranges[i].Min, Max = m.Ranges[i].Max });
