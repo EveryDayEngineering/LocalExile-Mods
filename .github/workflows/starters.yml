@@ -26,6 +26,7 @@ jobs:
           ref: 4006b96bc407e27e02e4e3f38cd18b81ac80270b # v0.8.0-beta
           path: LocalExile
           sparse-checkout: |
+            Modules/Core
             src/GameServer.Core
             src/GameServer.Data
             src/GameServer.Gateway
