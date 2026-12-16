@@ -66,18 +66,34 @@ static class MirageProvidence
             if (member.Closed || member.LeavingArea || !ReferenceEquals(member.Instance, instance)) continue;
             lock (member.Npcs)
                 if (member.Npcs.Values.Any(n => n.Npc.Id == seer.Id)) continue;
-            // UniqueDealerMaps.ot: spawned 1 makes him targetable and rendered (create_state_spawned_1); seen 0 shows
-            // his minimap icon. The Anomaly's Seer has seen alone.
-            var shown = seer.StateMachine is { } machine
-                ? seer with { StateMachine = machine.IndexOf("spawned") >= 0 ? machine.Set("seen", 0).Set("spawned", 1) : machine.Set("seen", 0) }
-                : seer;
-            var cell = MirageObjects.Walkable(member, (at.X, at.Y - 16));
-            uint id = await SpawnNpc(member, shown, cell.X, cell.Y, 0f);
-            if (id == 0) continue;
-            MirageMod.Log($"{CharacterName(member)}: the Wish for Providence brings the Nameless Seer at ({cell.X}, {cell.Y})");
-            // The gift taken while he came: he leaves at once.
-            if (Taken(instance)) await Depart(member);
+            // One spawn at a time per player: the chain's break and an arrival can both show him.
+            if (!Coming.TryAdd(member, Coming)) continue;
+            try
+            {
+                await ShowTo(member, instance, seer, at);
+            }
+            finally
+            {
+                Coming.Remove(member);
+            }
         }
+    }
+
+    static readonly ConditionalWeakTable<Player, object> Coming = new();
+
+    static async Task ShowTo(Player member, InstanceState instance, NpcCatalog.Npc seer, (int X, int Y) at)
+    {
+        // UniqueDealerMaps.ot: spawned 1 makes him targetable and rendered (create_state_spawned_1); seen 0 shows
+        // his minimap icon. The Anomaly's Seer has seen alone.
+        var shown = seer.StateMachine is { } machine
+            ? seer with { StateMachine = machine.IndexOf("spawned") >= 0 ? machine.Set("seen", 0).Set("spawned", 1) : machine.Set("seen", 0) }
+            : seer;
+        var cell = MirageObjects.Walkable(member, (at.X, at.Y - 16));
+        uint id = await SpawnNpc(member, shown, cell.X, cell.Y, 0f);
+        if (id == 0) return;
+        MirageMod.Log($"{CharacterName(member)}: the Wish for Providence brings the Nameless Seer at ({cell.X}, {cell.Y})");
+        // The gift taken while he came: he leaves at once.
+        if (Taken(instance)) await Depart(member);
     }
 
     /// <summary>NPCTalk "Choose Gift" on the Mirage's Seer opens the selection; otherwise the dialogue closes.</summary>

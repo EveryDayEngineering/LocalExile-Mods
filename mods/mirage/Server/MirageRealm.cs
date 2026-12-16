@@ -148,6 +148,10 @@ static class MirageRealm
         for (int i = 0; i < wished; i++)
             if (Spot() is { } s) wishSpots.Add(s);
         MirageWishes.Plan(player, instance, wishSpots);
+        // A region too small for every spot leaves the last of them out (the Afarud packs first, then the wishes').
+        if (spots.Count < anomalies || wishSpots.Count < wished)
+            MirageMod.Log($"{CharacterName(player)}: the Mirage of {player.Layout.Id} had room for {spots.Count}/{anomalies} anomalies "
+                + $"and {wishSpots.Count}/{wished} of the wishes' and Afarud's spots");
         instance.ContentState[KeyWakes] = "1";
         instance.ContentState[KeyRewards] = tuning.ChainCaches.ToString(CultureInfo.InvariantCulture);
         MirageMod.Log($"{CharacterName(player)}: a Mirage of {player.Layout.Id}: chain at "

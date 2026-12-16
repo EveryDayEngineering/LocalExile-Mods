@@ -23,7 +23,7 @@ static class MirageChance
     };
 
     // Area id → its rows' ids (normal, Ruthless), read once from the client tables.
-    static readonly Lazy<Dictionary<string, (string? Normal, string? HardMode)>> Areas = new(Load);
+    static readonly Lazy<Dictionary<string, (string? Normal, string? HardMode)>> Areas = new(Load, LazyThreadSafetyMode.PublicationOnly);
 
     /// <summary>The area's chance in percent before any stat, 0 for an area without one.</summary>
     public static int Of(string areaId, bool hardMode) =>
@@ -34,7 +34,10 @@ static class MirageChance
     {
         var areas = new Dictionary<string, (string?, string?)>(StringComparer.Ordinal);
         if (ClientTables.TableOrNull("WorldAreaLeagueChances") is not { } chances || ClientTables.TableOrNull("WorldAreas") is not { } worldAreas)
+        {
+            MirageMod.Log("Mirage: no WorldAreas/WorldAreaLeagueChances table; the game's chance is 0 in every map");
             return areas;
+        }
         List<string?> rows = [.. chances.Select(r => r.Text("Id"))];
         string? Row(int? index) => index is int i && (uint)i < (uint)rows.Count ? rows[i] : null;
         foreach (var a in worldAreas)
