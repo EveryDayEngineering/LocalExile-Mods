@@ -1,9 +1,9 @@
 # Sentinel
 
 Brings back the **Sentinel** league as it stood after the 3.18.0e hotfix, as its own league, `Sentinel`, with the
-Sentinels below. Its characters go to Standard when it ends. The client still has the league's items, models, HUD and
-tables, so the mod is server-only and needs no client patch. The modifier weights and levels and the base drop levels
-match the 3.18.0 client's own tables.
+Sentinels below. Its characters go to Standard when it ends. The client still has the league's items, models, HUD,
+Controller panel and tables, so everything but the assembly window works on a vanilla client. The modifier weights and
+levels, the base drop levels and the modifier texts match the 3.18.0 client's own tables.
 
 ## Features
 
@@ -14,7 +14,8 @@ match the 3.18.0 client's own tables.
   other item bases are. Magic and rare Sentinels drop unidentified, with 3.18.0 modifier weights and levels: magic
   ones have one or two modifiers, rare ones four to six. Normal Sentinels drop identified, with only their base's
   implicit modifiers. Item quantity applies.
-- **Sentinel slots**: the three Sentinel slots of the inventory take only Sentinels, each type in its own slot.
+- **Sentinel slots**: the three Sentinel slots of the inventory take only identified Sentinels, each type in its own
+  slot. Once a Sentinel has deployed in an area, the slots stay locked there.
 - **Deploying**: the Sentinel HUD deploys each equipped Sentinel once per area. A deployed Sentinel spends a charge,
   follows you and empowers enemies within its beam range. It stops when it reaches its enemy limit, when its duration
   ends, or when you dismiss it.
@@ -22,10 +23,27 @@ match the 3.18.0 client's own tables.
   - Pandemonium: every enemy in reach at once, then it is spent.
   - Apex: only rare and unique enemies, one more of them than at launch (3.18.0e).
   - The Sentinel's modifiers add duration, enemy limit, Empowerment, item quantity and rarity, and reward chances.
+  - Chaining Sentinels hop from an empowered enemy to the next one, and chaining range modifiers lengthen the hop.
+  - Deploying can grant the character a shrine buff, Adrenaline, Tailwind, Unholy Might or charges, and a Sentinel
+    with an aura modifier grants its level 20 aura while it stays deployed. A refresh modifier can give the Sentinel
+    another deployment in the area.
+  - An upgrade modifier can turn a Normal enemy Rare when the Sentinel empowers it.
   - Sentinels cannot empower bosses that leave without dropping items: Piety in The Crematorium (3.18.0b), and
     Malachai, The Nightmare, and Catarina, Master of Undeath, in their first phase (3.18.0e).
-- **Empowerment**: an empowered enemy recovers to full life and glows in its Sentinel's color. It gives more item
-  quantity, rarity and experience, deals more damage and is tougher.
+- **Empowerment**: an empowered enemy recovers to full life, grows larger and glows in its Sentinel's color. It gives
+  more item quantity, rarity and experience, deals more damage and is tougher.
+- **Sentinel Controller**: the first Sentinel Cache a character opens holds the Controller. Using it opens its power
+  tree (the `'` key). Empowered enemies give Sentinel Power when they die, twice as much from Apex Sentinels, and the
+  filaments power the slots and the tree's bonuses.
+- **Sentinel Caches**: league chests in the campaign's combat areas and maps, at the client's league chance. They hold
+  Sentinels.
+- **Unique Sentinels**: the 17 unique Sentinels drop only as Sentinel rewards. The Cosmic Apex ones empower only
+  their own map boss and are destroyed when they do.
+- **Power Cores and Recombinators**: drop as Sentinel rewards. Right-clicking one opens the assembly window, where you
+  choose two Sentinels of one type (Power Cores) or two items of one class (Recombinators). The result keeps modifiers
+  from both under the 3.18.0 rules. A Power Core can make a special base, raise a modifier's tier or add a modifier,
+  and the Transforming, Amplifying and Augmenting cores make their outcome likelier. A Recombinator can move a modifier
+  a tier and add a recombinator-only modifier of the item's class.
 - **Rewards**: each reward modifier is a chance for an empowered enemy to drop one extra item of that kind: currency,
   a unique, a gem, a map, a divination card, a scarab, an armour piece or another Sentinel. Reward kinds this server
   has no generator for yet (essences, fossils, league currencies and others) drop currency.
@@ -48,12 +66,23 @@ GGG never published these values. Every number below is ours and may change.
   is normal at 55%, magic at 33% and rare at 12%.
 - **Empowerment**: per point, the enemy gets 1% monster toughness, 0.5% damage, 1% item rarity, 0.5% item quantity and
   1% experience.
+- **League rewards**: a Sentinel reward is a unique Sentinel at 3%, and a Power Core or Recombinator at 35%. Among
+  those, a plain Power Core weighs 60, each specialised core 10 and each Recombinator 3.
+- **Power Cores**: a special base, a tier upgrade and an added modifier at 5% each. The Transforming core raises the
+  special base to 40%, the Amplifying core the tier upgrade and the Augmenting core the added modifier.
+- **Recombinators**: a modifier moves a tier at 10%, and a recombinator-only modifier is added at 4%.
+- **Chaining**: a chain hops 35 grid cells before chaining range modifiers.
+- **Deployment charges**: they last the character's charge duration, not the 15 seconds the modifier names, because
+  the server grants charges with one shared duration.
+
+## Assembly window
+
+The assembly window is the optional client half, `sentinel.Client.dll`, for LocalExile-ClientExtender (LECE) 1.7.0 or
+later. The 3.29 client has no Sentinel assembly window of its own. Without it, right-clicking a Power Core or a
+Recombinator lists the candidates in chat, and `/assemble <first> <second>` combines two of them.
 
 ## Not built yet
 
-- The Sentinel Controller's power tree. The slots are all powered instead.
-- Power Cores and Sentinel assembly.
-- Unique Sentinels.
 - Reward icons over empowered enemies, and the beam's visual.
 - The 14 Sentinel modifiers that the current client no longer has.
 - The extra rewards Apex Sentinels add to rare and unique enemies by their level (3.18.0e): GGG never published how
