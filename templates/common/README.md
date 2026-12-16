@@ -10,13 +10,14 @@ need to know about your mod, its commands and any settings.
 For a GitHub-only build, skip to **Publish from your own repository** and use the
 practice build before tagging. You do not need a local server checkout to package the mod.
 
-To build locally, install Git, Python 3.12 and
-the .NET 10 SDK. In a terminal **inside this mod folder**, run the following once if you
+To build locally, install Git, Python 3.12 and the .NET 10 SDK. If `python` is
+unavailable, use `py -3` on Windows or `python3` on macOS and Linux. In a terminal **inside this mod folder**, run the following once if you
 do not already have the two source checkouts alongside it.
 
 ```sh
 git clone --depth 1 --branch v0.8.0-beta https://github.com/LocalExile/LocalExile.git ../LocalExile
-git clone --depth 1 https://github.com/LocalExile/Archives.git ../Archives
+git clone https://github.com/LocalExile/Archives.git ../Archives
+git -C ../Archives checkout --detach 84752afcfb8c4eda1a137a25355130846a119ae2
 python -m pip install -r ../Archives/catalogue/requirements.txt
 ```
 
@@ -73,8 +74,9 @@ folder and ZIP. Use the new files in `out/` only after the command succeeds.
    test the attached `<id>-<version>.zip`, keep its `.zip.sha256` companion, edit the notes
    to include tested versions and publish a stable release. Drafts and prereleases stay hidden.
 5. On the repository home page, click the gear beside **About**, add the topic
-   `localexile-mod` and save. Run `python ../Archives/catalogue/discover.py check OWNER/REPO`
-   to diagnose missing listings. Review any skipped entries in the output.
+   `localexile-mod` and save. For GitHub-only builds, check the Actions log and the
+   discovery guide below. If you installed Archives locally, you can also run
+   `python ../Archives/catalogue/discover.py check OWNER/REPO` and review skipped entries.
    Discovery runs hourly and GitHub indexing can take time. Listing is public and does
    not imply endorsement.
 

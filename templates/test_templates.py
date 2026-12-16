@@ -56,12 +56,16 @@ def exercise(folder, server, archives, starters):
         setup = root / "setup_mod.py"
         run(root / "package.py", "--archives", archives, reject="personalize")
         run(setup, answers="Example\ncon\nTest\n", reject="non-reserved ID")
+        run(setup, answers="Demo\n\nAuthor\n" + "x" * 4097 + "\n", reject="4096")
+        stale = root / "mod.json.new"
+        stale.write_text("preserve")
         project = root / ("tools" if kind == "script-mod" else "Server") / f"{mod_id}.csproj"
         project.write_text("preserve")
-        run(setup, answers=f"Hello\n{mod_id}\nAuthor\n\n", reject="Setup stopped")
+        run(setup, answers=f"Hello\n{mod_id}\nAuthor\n\n", reject="Move it outside")
         assert project.read_text() == "preserve"
         project.unlink()
-        run(setup, answers=f'Hello "{kind}"\n\nTest Author\n\n')
+        run(setup, answers=f'Hello "{kind}"\ncon\n\nTest Author\n\n')
+        assert stale.read_text() == "preserve"
         run(setup, reject="Already configured")
         for file in ("Server/Greeting.cs", "package.py", "README.md", ".github/workflows/release.yml",
                      project.relative_to(root)):
@@ -73,6 +77,11 @@ def exercise(folder, server, archives, starters):
         build = [root / "package.py", "--server", server, "--archives", archives]
         run(*build, "--tag", "other-v1.0.0", reject="expected tag")
         assert not (root / "out").exists()
+        nested = root / "Server" / "Extras" / "Feature.cs"
+        nested.parent.mkdir()
+        nested.write_text("invalid code")
+        run(*build, reject="directly into Server/")
+        nested.unlink()
         payload = "Greeting.cs" if kind == "script-mod" else mod_id + ".dll"
         for version in ["1.0.0", "1.0.1"]:
             expected = {"mod.json", payload}
@@ -88,6 +97,13 @@ def exercise(folder, server, archives, starters):
                 assert sorted(z.namelist()) == sorted(expected)
                 assert z.read("mod.json") == manifest.read_bytes()
             print(f"Verified {package.name}")
+        # A failed second replace must leave the prior ZIP intact.
+        sidecar = package.with_suffix(".zip.sha256")
+        sidecar.unlink()
+        sidecar.mkdir()
+        package.write_bytes(b"previous")
+        run(*build, reject=".zip.sha256")
+        assert package.read_bytes() == b"previous"
         data["nativeClient"] = {}
         manifest.write_text(json.dumps(data), encoding="utf-8")
         run(*build, reject="nativeClient")

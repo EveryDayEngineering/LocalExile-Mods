@@ -57,7 +57,9 @@ jobs:
     if: >-
       github.repository == 'LocalExile/LocalExile-Mods' &&
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    concurrency: publish-mod-starters
+    concurrency:
+      group: publish-mod-starters
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

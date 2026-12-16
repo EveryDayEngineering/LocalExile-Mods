@@ -26,7 +26,7 @@ def build(output):
                 for name, path in sorted(files.items()):
                     text = path.read_text(encoding="utf-8")
                     if name == ".gitignore":
-                        text += "".join(f"/{file}\n" for file in SETUP)
+                        text += "/.setup-*/\n/mod.json.new\n" + "".join(f"/{file}\n" for file in SETUP)
                     if name == "Setup.cmd":
                         text = text.replace("\n", "\r\n")
                     info = ZipInfo(name)

@@ -58,6 +58,7 @@ jobs:
   draft:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: check
+    concurrency: draft-${{ github.ref }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -70,5 +71,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          # Include drafts so retrying a tag never creates another copy.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "::error::A release or draft already exists for this tag. Check Releases before retrying."
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --draft --title "$GITHUB_REF_NAME" --generate-notes package/*.zip package/*.zip.sha256

@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -37,7 +38,16 @@ def main():
         project = ROOT / "tools" / f"{mod_id}.csproj"
     if not project.is_file():
         parser.error(f"missing {project}. Keep the project filename aligned with the mod ID")
-    sources = sorted(server.glob("*.cs"))
+    # Match the project's flat compile glob on both Windows and Linux.
+    sources = []
+    for path in server.rglob("*"):
+        relative = path.relative_to(server)
+        if relative.parts[0] in {"bin", "obj"} or path.suffix.lower() != ".cs" or not path.is_file():
+            continue
+        if path.parent != server or path.suffix != ".cs":
+            parser.error(f"move {relative} directly into Server/ with a lowercase .cs extension")
+        sources.append(path)
+    sources.sort()
     if not sources:
         parser.error("put your C# files directly in Server/")
     subprocess.run(["dotnet", "build", str(project), "-c", "Release", "-p:Precompile=false",
@@ -59,8 +69,20 @@ def main():
         digest = sha256(package.read_bytes()).hexdigest()
         checksum = package.with_suffix(".zip.sha256")
         checksum.write_text(digest + "\n", encoding="ascii")
-        package.replace(output / package.name)
-        checksum.replace(output / checksum.name)
+        # Preserve the old ZIP if the sidecar cannot be replaced (e.g. a locked file).
+        destination = output / package.name
+        previous = Path(temp) / "previous.zip"
+        if destination.exists():
+            shutil.copyfile(destination, previous)
+        package.replace(destination)
+        try:
+            checksum.replace(output / checksum.name)
+        except OSError:
+            if previous.exists():
+                previous.replace(destination)
+            else:
+                destination.unlink()
+            raise
         print(f"Verified {output / package.name} and {checksum.name}")
 
 
