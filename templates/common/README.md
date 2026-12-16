@@ -23,15 +23,19 @@ python -m pip install -r ../Archives/catalogue/requirements.txt
 
 Run `python package.py` after each change. To use other checkout locations, run
 `python package.py --server "path/to/LocalExile" --archives "path/to/Archives"`.
-The script compiles against GameServer.Modding and runs the Archives checker on both the
+The script compiles against LocalExile's server libraries (`GameServer.Modding`,
+`GameServer.Gateway`, and `GameServer.Core`) and runs the Archives checker on both the
 folder and ZIP. Use the new files in `out/` only after the command succeeds.
+If a compiled mod also calls types in `Modules/Core/Game`, add a `ProjectReference` to
+`$(LocalExileRoot)/Modules/Core/Game/Game.csproj` (`Private="false"`), list `"Game"` in
+`mod.json`'s `depends`, and remove `sparse-checkout` from `.github/workflows/release.yml`.
 
 - Keep C# files directly under `Server/`. A project there produces a DLL. A project under
   `tools/` only checks compilation and the ZIP ships the loose scripts instead.
 - The ZIP contains root-level `mod.json`, optional root-level `settings.json` and the DLL
   or scripts. Extend the packager if your mod needs other files. Keep client code out.
 - Extract the ZIP into a new folder named after your ID, then install that folder with
-  Waypoint. In a local game, check `/mod`, the Gateway log for the greeting and
+  Waypoint (uninstall any previous test copy of the same ID first). In a local game, check `/mod`, the Gateway log for the greeting and
   `/mod_reload <id>` for reload errors. Test each version you list in
   `compatibleClientVersions`. The starter targets LocalExile 0.8.0-beta. To change the
   build target, update the LocalExile checkout ref in `.github/workflows/release.yml` too.
@@ -40,7 +44,8 @@ folder and ZIP. Use the new files in `out/` only after the command succeeds.
 
 1. For a downloaded starter, create an empty public repository on GitHub with no
    README, license or .gitignore. Clone it with GitHub Desktop. Copy the contents of
-   your configured starter into the clone, including `.github` and `.gitignore`.
+   your configured starter into the clone, including `.github` and `.gitignore` (on macOS
+   Finder, press `Cmd+Shift+.` first so hidden files are visible and selected).
    Keep `mod.json` at the repository root.
 
    In GitHub Desktop, check that the changes include `.github/workflows/release.yml`, enter a summary, choose **Commit to main**

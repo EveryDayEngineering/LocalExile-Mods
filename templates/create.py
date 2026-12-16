@@ -40,7 +40,8 @@ def create(template, mod_id, name, author, destination):
         "kind": "script" if script else "feature", "depends": [],
     }
     root.mkdir(parents=True, exist_ok=True)
-    for file in (".gitignore", "README.md", "package.py", "Server/Greeting.cs", ".github/workflows/release.yml"):
+    for file in (".gitignore", "Directory.Build.props", "README.md", "package.py",
+                 "Server/Greeting.cs", ".github/workflows/release.yml"):
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(HERE / "common" / file, root / file)
     (root / "mod.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
