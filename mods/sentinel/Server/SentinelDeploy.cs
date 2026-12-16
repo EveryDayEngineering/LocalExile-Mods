@@ -80,7 +80,7 @@ internal static class SentinelDeploy
     static ushort?[] beams = new ushort?[3];
 
     /// <summary>A reward-chance stat (permillage per empowered enemy) and what it drops.</summary>
-    enum Reward { Currency, Unique, Gem, Map, Card, Scarab, Armour, Sentinel }
+    enum Reward { Currency, Unique, Gem, Map, Card, Scarab, Armour, Weapon, Sentinel }
 
     static readonly (uint Stat, Reward Reward)[] RewardStats =
     [
@@ -91,7 +91,7 @@ internal static class SentinelDeploy
         (Stat.SentinelTagDivinationcardsRewardChancePermillage, Reward.Card),
         (Stat.SentinelTagScarabsRewardChancePermillage, Reward.Scarab),
         (Stat.SentinelTagArmourRewardChancePermillage, Reward.Armour),
-        (Stat.SentinelTagWeaponRewardChancePermillage, Reward.Armour),
+        (Stat.SentinelTagWeaponRewardChancePermillage, Reward.Weapon),
         (Stat.SentinelTagSentinelRewardChancePermillage, Reward.Sentinel),
         // League rewards this server has no dedicated generator for yet drop currency.
         (Stat.SentinelTagEssenceRewardChancePermillage, Reward.Currency),
@@ -224,6 +224,8 @@ internal static class SentinelDeploy
         public required double Until;
         public int TagsLeft;
         public double NextPulse, NextFollow;
+        /// <summary>It has empowered all it will and leaves on its next pulse.</summary>
+        public bool Done;
         public (int X, int Y) At;
         /// <summary>Where its owner was at the last catch-up and which way they last went (a unit grid vector).</summary>
         public (int X, int Y) OwnerAt;
@@ -437,7 +439,8 @@ internal static class SentinelDeploy
             }
         }
         catch (ObjectDisposedException) { }
-        owner.Area.Objects.RecordDirect(id, InstanceProtocol.RemoveObject(id), AreaDelta.Kind.Remove, owner);
+        // The instance's own area: the owner may be in another one by now, whose object ids overlap.
+        instance.World.Area.Objects.RecordDirect(id, InstanceProtocol.RemoveObject(id), AreaDelta.Kind.Remove, owner);
     }
 
     internal static void Register(string id, IModuleContext module)
@@ -574,7 +577,8 @@ internal static class SentinelDeploy
         {
             if (payload.Span[0] == 1)
             {
-                if (deploys.Active[type] is { } active) await Expire(player, deploys, active, dismissed: true);
+                // A spent drone waiting for its last beams is not dismissed (a dismissed Apex may deploy again).
+                if (deploys.Active[type] is { Done: false } active) await Expire(player, deploys, active, dismissed: true);
                 else await State(player, deploys);
                 return true;
             }
@@ -821,7 +825,7 @@ internal static class SentinelDeploy
                     if (now >= drone.NextFollow) await Follow(player, drone, now);
                     continue;
                 }
-                if (!CanAct(player) || now >= drone.Until || (drone.TagsLeft <= 0 && !drone.Passive))
+                if (!CanAct(player) || now >= drone.Until || drone.Done || (drone.TagsLeft <= 0 && !drone.Passive))
                 {
                     await Expire(player, deploys, drone);
                     continue;
@@ -833,13 +837,14 @@ internal static class SentinelDeploy
                 if (Empower(player, deploys, drone, now) is { } upgrades) await Upgrade(player, deploys, drone, upgrades);
                 await Beam(player, drone);
                 if (drone.TagsLeft != before) await UpdateDrone(player, drone, now);
-                if (drone.Destroyed)
+                if (drone.Destroyed) await Destroy(player, drone.Type);
+                // A spent drone (a Pandemonium empowers everything in reach with one burst) goes once its last beams,
+                // which leave from its core, have shown: on its next pulse, above.
+                if (drone.Destroyed || drone.TagsLeft <= 0 || (drone.Burst && drone.TagsLeft != before))
                 {
-                    await Destroy(player, drone.Type);
-                    await Expire(player, deploys, drone);
+                    drone.Done = true;
+                    drone.NextPulse = Math.Max(drone.NextPulse, now + BeamSeconds[drone.Type]);
                 }
-                // Pandemonium empowers everything in reach with one burst.
-                else if (drone.TagsLeft <= 0 || (drone.Burst && drone.TagsLeft != before)) await Expire(player, deploys, drone);
             }
         }
         finally { deploys.Gate.Release(); }
@@ -959,8 +964,7 @@ internal static class SentinelDeploy
                 candidates.RemoveAt(pick);
                 landed.Add((id, at));
                 count++;
-                if (target.Rarity == MonsterRarity.Normal && target.Variety is not null && drone.UpgradeToRare > 0
-                    && Random.Shared.Next(100) < drone.UpgradeToRare)
+                if (drone.UpgradeToRare > 0 && Upgradable(target) && Random.Shared.Next(100) < drone.UpgradeToRare)
                 {
                     (upgrades ??= []).Add(new(id, target, at, from.Id, from.At));
                     continue;
@@ -1015,28 +1019,67 @@ internal static class SentinelDeploy
     /// and a Rare of its kind and level takes its place (a create carries the rarity), empowered by the drone.</summary>
     static async Task Upgrade(Player player, Deploys deploys, Drone drone, List<Upgrading> upgrades)
     {
+        // The enemies this pulse replaced, by their old id: a beam that hopped on from one leaves from its Rare.
+        var moved = new Dictionary<uint, uint>();
         foreach (var (id, old, at, from, fromAt) in upgrades)
         {
-            bool removed = false;
-            using (ProjectileMutation(player))
-                lock (player.Area.Monsters)
-                    if (!old.Dead && ReferenceEquals(player.Area.Monsters.GetValueOrDefault(id), old))
-                        removed = player.Area.Monsters.Remove(id);
-            if (!removed) continue;
-            player.Instance?.World.MonsterOrigins.TryRemove(id, out _);
-            await SendWorldRemoval(player, id, $"0x02bd Sentinel upgrades 0x{id:x} to Rare");
+            if (!Alive(player, id, old)) continue;
+            uint source = moved.GetValueOrDefault(from, from);
             uint rare = await SpawnMonster(player, old.Variety!, old.Level, MonsterRarity.Rare, at.X, at.Y, log: false,
                 unrisen: false, alone: true, placement: MonsterPlacement.Established);
-            if (rare == 0) continue;
+            bool removed = false;
+            if (rare != 0)
+                using (ProjectileMutation(player))
+                    lock (player.Area.Monsters)
+                        if (Alive(player, id, old)) removed = player.Area.Monsters.Remove(id);
+            if (rare != 0 && !removed)
+            {
+                // The Normal died meanwhile: its Rare goes again.
+                using (ProjectileMutation(player))
+                    lock (player.Area.Monsters) player.Area.Monsters.Remove(rare);
+                player.Instance?.World.MonsterOrigins.TryRemove(rare, out _);
+                await SendWorldRemoval(player, rare, null);
+                continue;
+            }
             double now = AreaTime(player);
+            if (rare == 0)
+            {
+                // No Rare could be placed: the beam empowers the Normal as it is.
+                lock (player.Area.Monsters)
+                    if (Alive(player, id, old))
+                    {
+                        Tag(player, deploys, drone, id, old, now);
+                        drone.Beams.Add((source, fromAt, id, at));
+                    }
+                continue;
+            }
+            player.Instance?.World.MonsterOrigins.TryRemove(id, out _);
+            await SendWorldRemoval(player, id, $"0x02bd Sentinel upgrades 0x{id:x} to Rare 0x{rare:x}");
+            moved[id] = rare;
             lock (player.Area.Monsters)
                 if (player.Area.Monsters.GetValueOrDefault(rare) is { } target)
                 {
                     Tag(player, deploys, drone, rare, target, now);
-                    drone.Beams.Add((from, fromAt, rare, at));
+                    drone.Beams.Add((source, fromAt, rare, at));
                 }
         }
+        if (moved.Count > 0)
+            for (int i = 0; i < drone.Beams.Count; i++)
+                if (moved.TryGetValue(drone.Beams[i].From, out uint rare))
+                    drone.Beams[i] = (rare, drone.Beams[i].FromAt, drone.Beams[i].To, drone.Beams[i].ToAt);
     }
+
+    static bool Alive(Player player, uint id, SpawnedMonster monster)
+    {
+        lock (player.Area.Monsters)
+            return !monster.Dead && ReferenceEquals(player.Area.Monsters.GetValueOrDefault(id), monster);
+    }
+
+    /// <summary>Only the area's own population is replaced by a Rare: a summoned, scripted or encounter monster is
+    /// tracked by its id, which an upgrade would take away without a kill.</summary>
+    static bool Upgradable(SpawnedMonster target) =>
+        target.Rarity == MonsterRarity.Normal && target.Variety is not null && target.PackId != 0
+        && target.OwnerId is null && target.SummonerId is null && !target.Scripted;
 
     /// <summary>The drone's core, which its beams leave from (Drone1-3.ao's <c>sourcearcgroup</c> bone).</summary>
     const string SourceBone = "aux_attach_jntBnd";
@@ -1210,6 +1253,7 @@ internal static class SentinelDeploy
                 Reward.Card => drops.Card(rng, level, roll.Weights)?.Item,
                 Reward.Scarab => drops.Scarab(rng, level)?.Item,
                 Reward.Armour => drops.RollRareArmour(level, roll.Monster.Rarity, rng)?.Item,
+                Reward.Weapon => RareWeapon(player, level, rng),
                 // The Sentinel reward icon drops Sentinels, Power Cores and Recombinators (the wiki's Sentinel league
                 // page); the split between them is an estimate.
                 Reward.Sentinel when rng.NextDouble() < CraftingRewardChance
@@ -1221,6 +1265,27 @@ internal static class SentinelDeploy
                 _ => null,
             };
         }
+    }
+
+    static readonly HashSet<string> WeaponClasses = new(StringComparer.Ordinal)
+    {
+        "One Hand Sword", "Thrusting One Hand Sword", "One Hand Axe", "One Hand Mace", "Sceptre", "Dagger", "Rune Dagger",
+        "Claw", "Wand", "Two Hand Sword", "Two Hand Axe", "Two Hand Mace", "Staff", "Warstaff", "Bow",
+    };
+
+    /// <summary>The Weapon symbol's reward: an unidentified Rare weapon of a base the area's level drops (as the Armour
+    /// symbol's Rare armour), from the bases within 20 levels of it.</summary>
+    static Item? RareWeapon(Player player, int level, Random rng)
+    {
+        var catalog = ItemsFor(player);
+        var bases = catalog.All.Where(t => WeaponClasses.Contains(t.Class) && ItemDrops.Droppable(t) && t.CanBeMirrored
+            && t.DropLevel <= level).ToList();
+        if (bases.Count == 0) return null;
+        var recent = bases.Where(t => t.DropLevel >= level - 20).ToList();
+        var type = (recent.Count > 0 ? recent : bases)[rng.Next(recent.Count > 0 ? recent.Count : bases.Count)];
+        var (sockets, links) = catalog.DropSockets(type, level, rng);
+        var item = ItemCatalog.Create(type, sockets, links, random: rng) with { ItemLevel = (byte)Math.Clamp(level, 1, 100) };
+        return RollsFor(player).Roll(item, ItemRarity.Rare, rng) with { Identified = false };
     }
 
     /// <summary>Registers a monster type with the area and its clients (S→C 0x20) before a create of that type, as

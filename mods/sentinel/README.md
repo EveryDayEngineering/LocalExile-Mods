@@ -28,7 +28,8 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
   - Deploying can grant the character a shrine buff, Adrenaline, Tailwind, Unholy Might or charges for the modifier's
     duration, and a Sentinel with an aura modifier grants its level 20 aura while it stays deployed. A refresh
     modifier can give the Sentinel another deployment in the area.
-  - An upgrade modifier can turn a Normal enemy Rare when the Sentinel empowers it.
+  - An upgrade modifier can turn a Normal enemy Rare when the Sentinel empowers it. Only the area's own monsters
+    are upgraded, not summoned or encounter monsters.
   - Sentinels cannot empower bosses that leave without dropping items: Piety in The Crematorium (3.18.0b), and
     Malachai, The Nightmare, and Catarina, Master of Undeath, in their first phase (3.18.0e).
 - **Empowerment**: a beam in the Sentinel's color strikes the enemy, which recovers to full life, grows larger and
@@ -39,6 +40,7 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
   filaments power the slots and the tree's bonuses.
 - **Sentinel Caches**: league chests in the campaign's combat areas and maps, at the client's league chance. They hold
   Sentinels.
+- **Unmodifiable**: Sentinels drop unidentified, and currency other than identification does not work on them.
 - **Unique Sentinels**: the 17 unique Sentinels drop only as Sentinel rewards. The Cosmic Apex ones empower only
   their own map boss and are destroyed when they do.
 - **Power Cores and Recombinators**: drop as Sentinel rewards. Right-clicking one opens the assembly window, where you
@@ -47,8 +49,8 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
   and the Transforming, Amplifying and Augmenting cores make their outcome likelier. A Recombinator can move a modifier
   a tier and add a recombinator-only modifier of the item's class.
 - **Rewards**: each reward modifier is a chance for an empowered enemy to drop one extra item of that kind: currency,
-  a unique, a gem, a map, a divination card, a scarab, an armour piece or another Sentinel. Reward kinds this server
-  has no generator for yet (essences, fossils, league currencies and others) drop currency.
+  a unique, a gem, a map, a divination card, a scarab, a Rare armour piece or weapon, or another Sentinel. Reward
+  kinds this server has no generator for yet (essences, fossils, league currencies and others) drop currency.
 
 ## Settings
 
@@ -90,7 +92,9 @@ The client half is optional and needs LocalExile-ClientExtender (LECE) 1.7.0 or 
 - **The 14 Sentinel modifiers the 3.29 client no longer has** (`patches/sentinel.datpatch.json`), with their 3.18.0
   values: Hostile, Insistent and Combative (aggro radius), Ample to Capacious (+1 to +10 charges), of Reprieve, of
   Solace and of Serenity (reduced Empowerment), and of Mystery (Sentinel reward chance). The server rolls them only
-  when its own client has the patch merged; then every player needs the client half.
+  when its own client has the patch merged; then every player needs the client half. A Sentinel keeps these
+  modifiers apart from its others, so it still loads without the mod or the patch and only lacks them until both
+  return.
 
 ## Other leagues
 

@@ -43,6 +43,7 @@ public sealed class SentinelModule : IModule
         // Items: drops, and the Sentinel slots (inventory row 72) taking only Sentinels, each type in its own slot.
         GameEvents.Drops.Add(id, SentinelItems.Drops);
         GameEvents.InventoryRefusal.Add(id, SentinelItems.Refusal);
+        GameEvents.CurrencyRefusal.Add(id, SentinelItems.CurrencyRefusal);
         GameEvents.InventoryPlacementRefusal.Add(id, SentinelItems.PlacementRefusal);
         GameEvents.InventoryPick.Add(id, SentinelItems.RefusedPick);
         SentinelUniques.Register(id, module);

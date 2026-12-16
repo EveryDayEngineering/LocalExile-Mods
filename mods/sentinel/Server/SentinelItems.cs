@@ -308,6 +308,16 @@ internal static class SentinelItems
 
     const string Locked = "Sentinel Configuration locked in until next area.";
 
+    /// <summary><see cref="GameEvents.CurrencyRefusal"/>: "Sentinels drop as unidentified and are Unmodifiable"
+    /// (poewiki.net/wiki/Sentinel), which the 3.29 bases no longer flag: only identifying them takes currency (Power
+    /// Cores and Recombinators combine them in the assembly window).</summary>
+    internal static string? CurrencyRefusal(Player player, Item target, uint currency)
+    {
+        var catalog = ItemsFor(player);
+        if (DroneOf(catalog, target) is null) return null;
+        return catalog.ByHash(currency)?.Id == "Metadata/Items/Currency/CurrencyIdentification" ? null : "Sentinels are Unmodifiable.";
+    }
+
     /// <summary><see cref="GameEvents.InventoryPick"/>: once a Sentinel has deployed in the area, the equipped ones stay
     /// in their slots until the next area (the client shows the lock on the Sentinel slots too).</summary>
     internal static Task<bool> RefusedPick(Player player, InstanceItems.PickUpItem pick) =>

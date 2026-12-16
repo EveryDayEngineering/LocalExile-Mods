@@ -62,10 +62,23 @@ static class SentinelClientMods
             return;
         }
         var stock = Program.Items.Mods;
+        // The rows another mod already holds: a stale row map must not put one of ours over them.
+        var held = new Dictionary<int, string>();
+        foreach (var x in stock.All)
+            if (!Ids.Contains(x.Id)) held[x.Row] = x.Id;
         int added = 0;
         foreach (var m in Mods)
         {
-            if (map.Find("Mods", m.Id) is not { Hash16: ushort hash } row || row.ModId != owner) continue;
+            if (map.Find("Mods", m.Id) is not { Hash16: ushort hash } row || row.ModId != owner)
+            {
+                module.Log($"Sentinel: {m.Id} is not in the client half's row map; it is off");
+                continue;
+            }
+            if (held.TryGetValue(row.RowIndex, out string? holder))
+            {
+                module.Log($"Sentinel: {m.Id}'s row {row.RowIndex} is {holder}'s in this client; {m.Id} is off");
+                continue;
+            }
             if (stock.ById(m.From) is not { } clone || clone.Stats.Count != m.Ranges.Length)
             {
                 module.Log($"Sentinel: no {m.From} with {m.Ranges.Length} stat(s) in this client; {m.Id} is off");
