@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
 
@@ -147,13 +148,27 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         _affixService = null;
     }
 
-    // Keep the no-existing-row path usable on hosts that predate merged catalogs.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool IsMergedOrbRow(string owner, ItemCatalog.BaseType type)
+    // Verify via ClientTables (not MergedContentSnapshot) so this assembly compiles and passes
+    // ModLoadContext.Precompile on LocalExile 0.8.0-beta as well as hosts with merged catalogs.
+    private static bool IsMergedOrbRow(ItemCatalog.BaseType type, string visualIdentityId)
     {
-        var table = MergedContentSnapshot.Current?.Map.Tables.GetValueOrDefault("BaseItemTypes");
-        return table is not null && type.Row >= table.StockRowCount
-            && table.Entries.Values.Any(e => e.ModId == owner && e.RowIndex == type.Row && e.Hash32 == type.Hash);
+        var baseTypes = ClientTables.TableOrNull("BaseItemTypes");
+        if (baseTypes?.Row(type.Row) is not { } row
+            || !string.Equals(row.TextOrNull("Id"), type.Id, StringComparison.Ordinal)
+            || row.UIntOrNull("HASH32") != type.Hash)
+            return false;
+
+        int visualRow = row.IntOrNull("ItemVisualIdentity") ?? -1;
+        var visuals = ClientTables.TableOrNull("ItemVisualIdentity");
+        if (visuals?.Row(visualRow) is not { } visual
+            || !string.Equals(visual.TextOrNull("Id"), visualIdentityId, StringComparison.Ordinal)
+            || visual.IntOrNull("HASH16") is not int visHash
+            || (ushort)visHash != type.VisualIdentity)
+            return false;
+
+        // Stock BaseItemTypes entries are listed in item_types; merged .datpatch appends are not.
+        var itemTypes = ClientTables.TableOrNull("item_types");
+        return itemTypes is not null && itemTypes.HasColumn("type") && itemTypes.First("type", type.Id) is null;
     }
 
     private void RegisterCatalogOverlay(
@@ -179,8 +194,8 @@ public sealed class SiphonOrbMod : IMod, IDisposable
                 || byId.Width != 1 || byId.Height != 1 || byId.VisualIdentity != visualHash16
                 || byId.MaxStack != maxStack)
                 throw new InvalidOperationException($"Conflicting Siphon Orb base: {baseItemTypeId}");
-            if (byId.Components.SequenceEqual(components)) return;
-            if (!IsMergedOrbRow(owner, byId))
+            if (byId.Components is not null && byId.Components.SequenceEqual(components)) return;
+            if (!IsMergedOrbRow(byId, visualIdentityId))
                 throw new InvalidOperationException($"Unverified Siphon Orb row: {baseItemTypeId}");
             var corrected = byId with { Components = components };
             _handles.Add(ItemCatalog.RegisterOverlay(owner, corrected, new ItemCatalog.BaseTypeOverlayOptions(
