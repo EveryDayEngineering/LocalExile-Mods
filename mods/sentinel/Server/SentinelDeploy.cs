@@ -263,8 +263,8 @@ internal static class SentinelDeploy
     static MonsterCatalog.Variety?[] varieties = new MonsterCatalog.Variety?[3];
     static ushort[] visuals = new ushort[3];
 
-    /// <summary>Unload or reload: drones still out leave the world, since nothing would tick or remove them, and the
-    /// enemies they empowered lose their stats and glow.</summary>
+    /// <summary>Unload or reload: drones still out leave the world, since nothing would tick or remove them, the
+    /// enemies they empowered lose their stats and glow, and the characters lose the deployment buffs and auras.</summary>
     internal static void Clear()
     {
         ushort[] glows = [.. visuals.Where(row => row != 0)];
@@ -282,8 +282,14 @@ internal static class SentinelDeploy
                     }
             if (all.Area is { } area)
             {
-                if (area.Driven && !area.Owned) area.Defer(a => Unempower(a, glows));
-                else Unempower(area, glows);
+                var players = instance.PlayersSnapshot;
+                void Undo(GameArea a)
+                {
+                    Unempower(a, glows);
+                    foreach (var player in players) RemoveBuffs(player);
+                }
+                if (area.Driven && !area.Owned) area.Defer(Undo);
+                else Undo(area);
             }
         }
         instances.Clear();
@@ -303,6 +309,13 @@ internal static class SentinelDeploy
         }
         catch (Exception) { }
         await RemoveDrone(owner, instance, id, "Sentinel removed as its mod unloads");
+    }
+
+    /// <summary>Ends the timed buffs a deployment gave (<see cref="BuffOf"/>'s "sentinel." ids), in the area's frame.</summary>
+    static void RemoveBuffs(Player player)
+    {
+        foreach (var (_, template) in DeployBuffs) RemoveTimedBuffLocked(player, "sentinel." + template);
+        foreach (var (_, template) in DroneAuras) RemoveTimedBuffLocked(player, "sentinel." + template);
     }
 
     static void Unempower(GameArea area, ushort[] glows)
