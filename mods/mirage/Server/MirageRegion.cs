@@ -269,7 +269,7 @@ static class MirageRegion
     /// </summary>
     static readonly (string Key, int Most)[] EncounterKeys =
     [
-        ("Ambush/boxes", 64), ("Essence/monoliths", 64), ("Legion", 3), ("Breach.Encounter", 3), ("Abyss.Pits", 1),
+        ("Ambush/boxes", 64), ("Essence/monoliths", 64), ("Legion", 3), ("Breach.Encounter", 3), ("Abyss.Pits", 16),
         ("Incursion.encounter.v1", 2), ("Betrayal.encounter.v1", 3), ("Bestiary/Altar", 1), ("Bestiary/Mission", 1),
         ("Ultimatum/Trial", 1), ("HeistCache.Boxes", 3), ("Harbinger/encounters", 3), ("Torment/spirits", 3),
         ("Mercenary.Encounter", 1), ("Deepwater/encounters", 2), ("Expedition.encounter.v1", 1), ("Blight", 1),
@@ -321,6 +321,34 @@ static class MirageRegion
             if (property.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array) Points(property.Value, found, depth + 1);
     }
 
+    /// <summary>
+    /// The sub-areas a league module builds inside the map's grid and reaches through a transition, not on foot: a Hive
+    /// Fortress (Breach.Fortress). Each is put whole in the region, so the client does not close it off; its entrance on
+    /// the map side (the stalk) is returned as a point to join.
+    /// </summary>
+    static List<(int X, int Y)> SubAreas(InstanceState instance, Region region)
+    {
+        var entrances = new List<(int X, int Y)>();
+        if (instance.ContentState.GetValueOrDefault("Breach.Fortress") is not { Length: > 0 } saved) return entrances;
+        try
+        {
+            using var json = JsonDocument.Parse(saved);
+            var fortress = json.RootElement;
+            int Get(string name) =>
+                fortress.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) ? n : 0;
+            if (fortress.TryGetProperty("WholeArea", out var whole) && whole.ValueKind == JsonValueKind.True) return entrances;
+            int i0 = Math.Max(0, Get("SubX0") * 2 / Tile), j0 = Math.Max(0, Get("SubY0") * 2 / Tile);
+            int i1 = Math.Min(region.W - 1, (Get("SubX1") * 2 + Tile - 1) / Tile);
+            int j1 = Math.Min(region.H - 1, (Get("SubY1") * 2 + Tile - 1) / Tile);
+            for (int j = j0; j <= j1; j++)
+                for (int i = i0; i <= i1; i++)
+                    region.In[j * region.W + i] = true;
+            if (Get("StalkX") > 0 && Get("StalkY") > 0) entrances.Add((Get("StalkX"), Get("StalkY")));
+        }
+        catch (JsonException) { }
+        return entrances;
+    }
+
     /// <summary>The op 0 message for the instance: its region joined to the encounters it holds now (once).</summary>
     public static byte[]? Message(Player player, InstanceState instance, (int X, int Y) point, IEnumerable<(int X, int Y)> also)
     {
@@ -330,7 +358,8 @@ static class MirageRegion
             if (!region.Joined)
             {
                 var encounters = Encounters(instance).ToList();
-                var points = encounters.Select(e => e.At).Concat(also).ToList();
+                var entrances = SubAreas(instance, region);
+                var points = encounters.Select(e => e.At).Concat(entrances).Concat(also).ToList();
                 Join(region, points);
                 region.Joined = true;
                 int count = region.In.Count(b => b);
