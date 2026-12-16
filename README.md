@@ -59,6 +59,7 @@ works with. The maintainers publish the releases of the mods in this repository.
 | [afflictionrelics](mods/afflictionrelics/) | Brings back Affliction's That Which Was Taken and Wildwood charms as natural drops (charm sockets come with the Wildwood Primalist). |
 | [autoidentify](mods/autoidentify/) | Magic, rare and unique items drop already identified; pick which rarities in the settings. |
 | [backpack](mods/backpack/) | An optional native 20-slot extra backpack for every character class. |
+| [biggerstacks](mods/biggerstacks/) | Raises per-cell stack limits in the player inventory and normal stash tabs for ordinary stackable item types. |
 | [crucible](mods/crucible/) | Restore the Crucible league with weapon and shield passive trees, league drops, Geodes, Remnants, the Forge of the Titans combining bench and furnaces, and an optional LECE plugin for the native Forge interface (a league's mod) |
 | [currencyaura](mods/currencyaura/) | Auto-loots currency, and optionally divination cards, scarabs and fragments, near you like gold, with an optional delay so you still see the drops land. |
 | [currencyloot](mods/currencyloot/) | Adds configurable bonus rolls for specific currencies on monster kills. |
