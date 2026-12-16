@@ -2,8 +2,9 @@
 import argparse
 import json
 from pathlib import Path
-import re
 import shutil
+
+from setup_mod import validate
 
 HERE = Path(__file__).resolve().parent
 
@@ -16,21 +17,24 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--author", required=True)
     args = parser.parse_args()
-    if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.id)
-            or re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", args.id)):
-        parser.error("use a non-reserved ID of 1-64 lowercase letters, digits, _ or -, starting with a letter or digit")
-    for label, value in (("name", args.name), ("author", args.author)):
-        if not value.strip() or len(value.strip()) > 256 or not value.strip().isprintable():
-            parser.error(f"{label} must be 1-256 printable characters")
-    root = args.destination.resolve()
-    if root.is_relative_to(HERE.parent):
+    try:
+        validate(args.id, args.name, args.author)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.destination.resolve().is_relative_to(HERE.parent):
         parser.error("choose a destination outside LocalExile-Mods")
-    if root.exists() and (not root.is_dir() or any(item.name != ".git" for item in root.iterdir())):
-        parser.error("choose a new folder or an empty clone so existing work stays intact")
+    create(args.template, args.id, args.name.strip(), args.author.strip(), args.destination)
+    print(f"Created {args.destination.resolve()}. Open README.md there to build and test your mod.")
 
-    script = args.template == "script-mod"
+
+def create(template, mod_id, name, author, destination):
+    root = destination.resolve()
+    if root.exists() and (not root.is_dir() or any(item.name != ".git" for item in root.iterdir())):
+        raise SystemExit("choose a new folder or an empty clone so existing work stays intact")
+
+    script = template == "script-mod"
     manifest = {
-        "id": args.id, "name": args.name.strip(), "author": args.author.strip(),
+        "id": mod_id, "name": name, "author": author,
         "description": "Writes a greeting to the Gateway log when loaded.",
         "version": "1.0.0", "compatibleClientVersions": ["0.8.0-beta"],
         "kind": "script" if script else "feature", "depends": [],
@@ -41,10 +45,9 @@ def main():
         shutil.copyfile(HERE / "common" / file, root / file)
     (root / "mod.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     # A project under Server would cause discovery to classify a script as a compiled mod.
-    project = root / ("tools" if script else "Server") / f"{args.id}.csproj"
+    project = root / ("tools" if script else "Server") / f"{mod_id}.csproj"
     project.parent.mkdir(exist_ok=True)
     shutil.copyfile(HERE / "Mod.csproj.in", project)
-    print(f"Created {root}. Open README.md there to build and test your mod.")
 
 
 if __name__ == "__main__":

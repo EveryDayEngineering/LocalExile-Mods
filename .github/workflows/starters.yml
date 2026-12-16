@@ -1,0 +1,95 @@
+name: Mod starter downloads
+
+on:
+  pull_request:
+    paths: ['templates/**', '.github/workflows/starters.yml']
+  push:
+    branches: [main]
+    paths: ['templates/**', '.github/workflows/starters.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: collection
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LocalExile/LocalExile
+          ref: 4006b96bc407e27e02e4e3f38cd18b81ac80270b # v0.8.0-beta
+          path: LocalExile
+          sparse-checkout: src/GameServer.Modding
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LocalExile/Archives
+          ref: 84752afcfb8c4eda1a137a25355130846a119ae2
+          path: Archives
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: >-
+          python -m pip install --ignore-installed --only-binary=:all: --require-hashes
+          -r Archives/catalogue/requirements-ci.txt
+      - name: Build and test the exact downloads
+        run: |
+          python collection/templates/build_starters.py --out starters
+          python collection/templates/test_templates.py --server LocalExile --archives Archives --starters starters
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: starters
+          path: starters/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      github.repository == 'LocalExile/LocalExile-Mods' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    concurrency: publish-mod-starters
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: starters
+          path: starters
+      - name: Refresh the dedicated starter prerelease
+        working-directory: starters
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          # Allow unrelated index commits, but never let an older template build win.
+          template_tree() {
+            gh api "repos/$GH_REPO/git/trees/$1" --jq '.tree[] | select(.path == "templates") | .sha'
+          }
+          built=$(template_tree "$GITHUB_SHA")
+          current=$(template_tree main)
+          [[ -n "$built" && "$built" == "$current" ]] || { echo "Stale starter build"; exit 1; }
+          assets=(script-mod.zip server-mod.zip SHA256SUMS.txt)
+          if gh release view mod-starters --json isPrerelease,isDraft,isImmutable > release.json; then
+            jq -e '.isPrerelease and (.isDraft | not) and (.isImmutable | not)' release.json
+            gh release upload mod-starters "${assets[@]}" --clobber
+          else
+            gh release create mod-starters --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "LocalExile mod starters" \
+              --notes "Download script-mod.zip or server-mod.zip and open START-HERE.txt. These assets follow main. Ignore the automatic source archives." \
+              "${assets[@]}"
+          fi

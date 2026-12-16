@@ -1,0 +1,21 @@
+START HERE
+
+Extract the whole ZIP into a new folder. Keep the hidden .github folder.
+This is a starter project for authors. Do not install the starter ZIP in Waypoint.
+
+Choose one way to set up your project.
+
+  1. With Python 3.12, open a terminal in this folder and run
+     python setup_mod.py
+     On Windows you can double-click Setup.cmd instead.
+
+  2. Without Python, edit mod.json in a text editor. Replace the id, name,
+     author and description. Rename replace-me.csproj in Server (compiled)
+     or tools (script) to match the id. For example, use better-stash.csproj
+     for the id better-stash. Keep the .csproj extension.
+
+Use 1-64 lowercase letters, digits, _ or - for your ID. Start with a letter
+or digit. Avoid Windows device names. Keep your ID after publishing.
+
+Open Server/Greeting.cs and make the mod your own. Read README.md for testing,
+GitHub Desktop and release steps. Git ignores the setup files automatically.

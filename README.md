@@ -17,8 +17,18 @@ A mod is a folder with a `mod.json` and either C# scripts (`.cs` files), which t
 loads them, or a C# project, whose built `.dll` is published in the mod's releases. Most mods run in every league; one
 that is a league's own content runs only in the leagues that list it, and may bring that league with it.
 
-Want to host a server mod in your own GitHub repository? The optional [author templates](templates/README.md)
-include a working example, packaging checks and a draft release workflow for community discovery.
+## Create your own mod
+
+Host a server mod in your own GitHub repository and list it in Waypoint through Archives.
+Choose a starter, extract it and open `START-HERE.txt`. Each includes a working example and
+a GitHub workflow that checks your package and drafts releases.
+
+| Starter | Best for |
+| --- | --- |
+| [Download Script Mod](https://github.com/LocalExile/LocalExile-Mods/releases/download/mod-starters/script-mod.zip) | Loose C# scripts compiled by the Gateway |
+| [Download Server Mod](https://github.com/LocalExile/LocalExile-Mods/releases/download/mod-starters/server-mod.zip) | A compiled C# project that ships a DLL |
+
+[Getting started](templates/README.md) · [SHA-256 checksums](https://github.com/LocalExile/LocalExile-Mods/releases/download/mod-starters/SHA256SUMS.txt)
 
 ## To install a mod
 Use **Waypoint**, LocalExile's launcher. Its Browse panel lists this repository's mods and installs one with a click:

@@ -26,6 +26,8 @@ def main():
     manifest = ROOT / "mod.json"
     data = json.loads(manifest.read_text(encoding="utf-8-sig"))
     mod_id, version = data["id"], data["version"]
+    if mod_id == "replace-me":
+        parser.error("personalize your starter first. See START-HERE.txt")
     if args.tag is not None and args.tag != f"{mod_id}-v{version}":
         parser.error(f"expected tag {mod_id}-v{version}")
     server = ROOT / "Server"

@@ -37,9 +37,13 @@ folder and ZIP. Use the new files in `out/` only after the command succeeds.
 
 ## Publish from your own repository
 
-1. If you generated into an empty clone, open GitHub Desktop, check that the changes
-   include `.github/workflows/release.yml`, enter a summary, choose **Commit to main**
-   and **Publish branch** or **Push origin**. Skip the commands below.
+1. For a downloaded starter, create an empty public repository on GitHub with no
+   README, license or .gitignore. Clone it with GitHub Desktop. Copy the contents of
+   your configured starter into the clone, including `.github` and `.gitignore`.
+   Keep `mod.json` at the repository root.
+
+   In GitHub Desktop, check that the changes include `.github/workflows/release.yml`, enter a summary, choose **Commit to main**
+   and **Publish branch** or **Push origin**. Continue at step 2.
 
    For a new local folder, create an empty public GitHub repository. In the mod folder,
    replace OWNER and REPO and run

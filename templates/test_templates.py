@@ -10,17 +10,21 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 
-def run(*args, reject=None):
-    result = subprocess.run([sys.executable, *args], capture_output=True, text=True)
+def run(*args, reject=None, answers=""):
+    result = subprocess.run([sys.executable, *args], input=answers, capture_output=True, text=True)
     output = result.stdout + result.stderr
     if (not reject and result.returncode) or (reject and (not result.returncode or reject not in output)):
         raise RuntimeError(f"Unexpected result for {args}:\n{output}")
 
 
-def exercise(folder, server, archives):
+def exercise(folder, server, archives, starters):
     # Copy the templates alone so accidental dependencies on the collection fail.
     templates = folder / "collection" / "templates"
     shutil.copytree(Path(__file__).resolve().parent, templates)
+    rebuilt = folder / "rebuilt"
+    run(templates / "build_starters.py", "--out", rebuilt)
+    starters = starters or rebuilt
+    checksums = (starters / "SHA256SUMS.txt").read_text().splitlines()
     create = templates / "create.py"
     identity = ["--name", 'Hello "World"', "--author", "Test Author"]
     for invalid in ["../escape", "con", "Upper"]:
@@ -40,9 +44,32 @@ def exercise(folder, server, archives):
         run(*command, reject="choose a new folder")
         assert (root / ".github/workflows/release.yml").is_file()
         assert (root / "README.md").is_file() and (root / ".gitignore").is_file()
+        # Exercise the actual downloadable project, including setup and a second release.
+        cli = root
+        root = folder / f"download {kind}"
+        starter = starters / f"{kind}.zip"
+        assert starter.read_bytes() == (rebuilt / starter.name).read_bytes()
+        assert f"{sha256(starter.read_bytes()).hexdigest()}  {starter.name}" in checksums
+        with ZipFile(starter) as z:
+            assert {"Setup.cmd", "START-HERE.txt", "setup_mod.py"} <= set(z.namelist())
+            z.extractall(root)
+        setup = root / "setup_mod.py"
+        run(root / "package.py", "--archives", archives, reject="personalize")
+        run(setup, answers="Example\ncon\nTest\n", reject="non-reserved ID")
+        project = root / ("tools" if kind == "script-mod" else "Server") / f"{mod_id}.csproj"
+        project.write_text("preserve")
+        run(setup, answers=f"Hello\n{mod_id}\nAuthor\n\n", reject="Setup stopped")
+        assert project.read_text() == "preserve"
+        project.unlink()
+        run(setup, answers=f'Hello "{kind}"\n\nTest Author\n\n')
+        run(setup, reject="Already configured")
+        for file in ("Server/Greeting.cs", "package.py", "README.md", ".github/workflows/release.yml",
+                     project.relative_to(root)):
+            assert (root / file).read_text(encoding="utf-8") == (cli / file).read_text(encoding="utf-8")
         manifest = root / "mod.json"
         data = json.loads(manifest.read_bytes())
-        assert data["name"] == 'Hello "World"' and data["id"] == mod_id
+        assert data["name"] == f'Hello "{kind}"' and data["id"] == mod_id
+        assert json.loads((cli / "mod.json").read_bytes()) == dict(data, name='Hello "World"')
         build = [root / "package.py", "--server", server, "--archives", archives]
         run(*build, "--tag", "other-v1.0.0", reject="expected tag")
         assert not (root / "out").exists()
@@ -70,6 +97,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--archives", type=Path, required=True)
+    parser.add_argument("--starters", type=Path, help="also verify the exact ZIPs to publish")
     args = parser.parse_args()
     with TemporaryDirectory() as work:
-        exercise(Path(work), args.server.resolve(), args.archives.resolve())
+        exercise(Path(work), args.server.resolve(), args.archives.resolve(), args.starters)
