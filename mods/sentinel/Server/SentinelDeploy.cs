@@ -843,7 +843,8 @@ internal static class SentinelDeploy
                 if (drone.Destroyed || drone.TagsLeft <= 0 || (drone.Burst && drone.TagsLeft != before))
                 {
                     drone.Done = true;
-                    drone.NextPulse = Math.Max(drone.NextPulse, now + BeamSeconds[drone.Type]);
+                    // From now: the beams were sent after this tick's upgrades and spawns.
+                    drone.NextPulse = Math.Max(drone.NextPulse, AreaTime(player) + BeamSeconds[drone.Type]);
                 }
             }
         }
@@ -1021,6 +1022,7 @@ internal static class SentinelDeploy
     {
         // The enemies this pulse replaced, by their old id: a beam that hopped on from one leaves from its Rare.
         var moved = new Dictionary<uint, uint>();
+        bool recount = false;
         foreach (var (id, old, at, from, fromAt) in upgrades)
         {
             if (!Alive(player, id, old)) continue;
@@ -1031,12 +1033,16 @@ internal static class SentinelDeploy
             if (rare != 0)
                 using (ProjectileMutation(player))
                     lock (player.Area.Monsters)
-                        if (Alive(player, id, old)) removed = player.Area.Monsters.Remove(id);
+                        if (Alive(player, id, old) && player.Area.Monsters.Remove(id)) removed = Despawned(old);
+            // The Rare's spawn counted both it and the Normal still standing: the client's remaining count is resent
+            // once the pulse is done.
+            recount |= rare != 0;
             if (rare != 0 && !removed)
             {
                 // The Normal died meanwhile: its Rare goes again.
                 using (ProjectileMutation(player))
-                    lock (player.Area.Monsters) player.Area.Monsters.Remove(rare);
+                    lock (player.Area.Monsters)
+                        if (player.Area.Monsters.Remove(rare, out var gone)) Despawned(gone);
                 player.Instance?.World.MonsterOrigins.TryRemove(rare, out _);
                 await SendWorldRemoval(player, rare, null);
                 continue;
@@ -1067,6 +1073,17 @@ internal static class SentinelDeploy
             for (int i = 0; i < drone.Beams.Count; i++)
                 if (moved.TryGetValue(drone.Beams[i].From, out uint rare))
                     drone.Beams[i] = (rare, drone.Beams[i].FromAt, drone.Beams[i].To, drone.Beams[i].ToAt);
+        if (recount) await SendRemainingMonsters(player);
+    }
+
+    /// <summary>A monster taken out of the area without a kill, marked as core's silent despawns do, so an action, damage
+    /// over time or petrification still holding it neither runs on nor kills it.</summary>
+    static bool Despawned(SpawnedMonster monster)
+    {
+        monster.Dead = true;
+        monster.Life = 0;
+        monster.ActionGeneration++;
+        return true;
     }
 
     static bool Alive(Player player, uint id, SpawnedMonster monster)
@@ -1076,10 +1093,13 @@ internal static class SentinelDeploy
     }
 
     /// <summary>Only the area's own population is replaced by a Rare: a summoned, scripted or encounter monster is
-    /// tracked by its id, which an upgrade would take away without a kill.</summary>
+    /// tracked by its id, which an upgrade would take away without a kill. The population numbers its packs from 1 up;
+    /// an encounter's packs (a Heist cache's guards, counted until they die) come from the top of the range.</summary>
     static bool Upgradable(SpawnedMonster target) =>
-        target.Rarity == MonsterRarity.Normal && target.Variety is not null && target.PackId != 0
+        target.Rarity == MonsterRarity.Normal && target.Variety is not null && target.PackId is > 0 and < EncounterPacks
         && target.OwnerId is null && target.SummonerId is null && !target.Scripted;
+
+    const int EncounterPacks = int.MaxValue / 2;
 
     /// <summary>The drone's core, which its beams leave from (Drone1-3.ao's <c>sourcearcgroup</c> bone).</summary>
     const string SourceBone = "aux_attach_jntBnd";
@@ -1252,8 +1272,8 @@ internal static class SentinelDeploy
                 Reward.Map => drops.Map(level, roll.Monster.Rarity, Math.Clamp(level - 67, 0, 16), rng, chanceFactor: 1000)?.Item,
                 Reward.Card => drops.Card(rng, level, roll.Weights)?.Item,
                 Reward.Scarab => drops.Scarab(rng, level)?.Item,
-                Reward.Armour => drops.RollRareArmour(level, roll.Monster.Rarity, rng)?.Item,
-                Reward.Weapon => RareWeapon(player, level, rng),
+                Reward.Armour => drops.RollRareArmour(level, roll.Monster.Rarity, rng, inMap: MapRunOf(player) is not null)?.Item,
+                Reward.Weapon => RareWeapon(player, level, roll.Monster.Rarity, rng),
                 // The Sentinel reward icon drops Sentinels, Power Cores and Recombinators (the wiki's Sentinel league
                 // page); the split between them is an estimate.
                 Reward.Sentinel when rng.NextDouble() < CraftingRewardChance
@@ -1273,18 +1293,22 @@ internal static class SentinelDeploy
         "Claw", "Wand", "Two Hand Sword", "Two Hand Axe", "Two Hand Mace", "Staff", "Warstaff", "Bow",
     };
 
-    /// <summary>The Weapon symbol's reward: an unidentified Rare weapon of a base the area's level drops (as the Armour
-    /// symbol's Rare armour), from the bases within 20 levels of it.</summary>
-    static Item? RareWeapon(Player player, int level, Random rng)
+    /// <summary>The Weapon symbol's reward: an unidentified Rare weapon rolled as the Armour symbol's Rare armour
+    /// (<see cref="ItemDrops.RollRareArmour"/>): a base the area's level drops, weighted by level, Atlas bases only in
+    /// maps, the monster's item level bonus, sockets and natural quality.</summary>
+    static Item? RareWeapon(Player player, int level, MonsterRarity rarity, Random rng)
     {
         var catalog = ItemsFor(player);
+        bool inMap = MapRunOf(player) is not null;
         var bases = catalog.All.Where(t => WeaponClasses.Contains(t.Class) && ItemDrops.Droppable(t) && t.CanBeMirrored
-            && t.DropLevel <= level).ToList();
+            && t.DropLevel <= level && (inMap || !t.Tags.Contains("atlas_base_type"))).ToList();
         if (bases.Count == 0) return null;
-        var recent = bases.Where(t => t.DropLevel >= level - 20).ToList();
-        var type = (recent.Count > 0 ? recent : bases)[rng.Next(recent.Count > 0 ? recent.Count : bases.Count)];
-        var (sockets, links) = catalog.DropSockets(type, level, rng);
-        var item = ItemCatalog.Create(type, sockets, links, random: rng) with { ItemLevel = (byte)Math.Clamp(level, 1, 100) };
+        var type = ItemDrops.PickLevelWeighted(bases, level, rng);
+        int itemLevel = Math.Clamp(level + ItemDrops.ItemLevelBonus(rarity), 1, 100);
+        var (sockets, links) = catalog.DropSockets(type, itemLevel, rng);
+        byte quality = type.Components.Contains("Quality") && rng.NextDouble() < SystemSettings.Default.DropNaturalQualityChancePct / 100.0
+            ? (byte)Math.Clamp(1 + (int)(Math.Pow(rng.NextDouble(), 1.5) * 20), 1, 20) : (byte)0;
+        var item = ItemCatalog.Create(type, sockets, links, random: rng) with { ItemLevel = (byte)itemLevel, Quality = quality };
         return RollsFor(player).Roll(item, ItemRarity.Rare, rng) with { Identified = false };
     }
 
