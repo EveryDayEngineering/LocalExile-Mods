@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Modding;
 
@@ -66,7 +67,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         _bridge = new NativeBridgeProtocol(HandleBridgeSelectAffixAsync, HandleBridgeCancelPickerAsync);
 
         // 1. Register both custom currencies into LocalExile's shared ItemCatalog runtime overlays.
-        RegisterCatalogOverlayIfAbsent(
+        RegisterCatalogOverlay(
             owner,
             SiphonProtocol.EmptyOrbBaseId,
             SiphonProtocol.EmptyOrbDisplayName,
@@ -77,7 +78,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             StandardCurrencyComponents,
             mod.Log);
 
-        RegisterCatalogOverlayIfAbsent(
+        RegisterCatalogOverlay(
             owner,
             SiphonProtocol.ChargedOrbBaseId,
             SiphonProtocol.ChargedOrbDisplayName,
@@ -147,7 +148,30 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         _affixService = null;
     }
 
-    private void RegisterCatalogOverlayIfAbsent(
+    // Verify via ClientTables (not MergedContentSnapshot) so this assembly compiles and passes
+    // ModLoadContext.Precompile on LocalExile 0.8.0-beta as well as hosts with merged catalogs.
+    private static bool IsMergedOrbRow(ItemCatalog.BaseType type, string visualIdentityId)
+    {
+        var baseTypes = ClientTables.TableOrNull("BaseItemTypes");
+        if (baseTypes?.Row(type.Row) is not { } row
+            || !string.Equals(row.TextOrNull("Id"), type.Id, StringComparison.Ordinal)
+            || row.UIntOrNull("HASH32") != type.Hash)
+            return false;
+
+        int visualRow = row.IntOrNull("ItemVisualIdentity") ?? -1;
+        var visuals = ClientTables.TableOrNull("ItemVisualIdentity");
+        if (visuals?.Row(visualRow) is not { } visual
+            || !string.Equals(visual.TextOrNull("Id"), visualIdentityId, StringComparison.Ordinal)
+            || visual.IntOrNull("HASH16") is not int visHash
+            || (ushort)visHash != type.VisualIdentity)
+            return false;
+
+        // Stock BaseItemTypes entries are listed in item_types; merged .datpatch appends are not.
+        var itemTypes = ClientTables.TableOrNull("item_types");
+        return itemTypes is not null && itemTypes.HasColumn("type") && itemTypes.First("type", type.Id) is null;
+    }
+
+    private void RegisterCatalogOverlay(
         string owner,
         string baseItemTypeId,
         string displayName,
@@ -159,8 +183,26 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         Action<string> log)
     {
         ItemCatalog? items = Program.Items;
-        if (items is not null && (items.ById(baseItemTypeId) is not null || items.ByHash(typeHash) is not null))
+        var byId = items?.ById(baseItemTypeId);
+        var byHash = items?.ByHash(typeHash);
+        if (byId is not null || byHash is not null)
+        {
+            // A merged table can already contain our currency cloned from a plain stack.
+            // Keep its row and visuals, but include the stored modifier on charged orbs.
+            if (byId is null || !ReferenceEquals(byId, byHash) || byId.Id != baseItemTypeId
+                || byId.Hash != typeHash || byId.Class != SiphonProtocol.StackableCurrencyClassName
+                || byId.Width != 1 || byId.Height != 1 || byId.VisualIdentity != visualHash16
+                || byId.MaxStack != maxStack)
+                throw new InvalidOperationException($"Conflicting Siphon Orb base: {baseItemTypeId}");
+            if (byId.Components is not null && byId.Components.SequenceEqual(components)) return;
+            if (!IsMergedOrbRow(byId, visualIdentityId))
+                throw new InvalidOperationException($"Unverified Siphon Orb row: {baseItemTypeId}");
+            var corrected = byId with { Components = components };
+            _handles.Add(ItemCatalog.RegisterOverlay(owner, corrected, new ItemCatalog.BaseTypeOverlayOptions(
+                VisualIdentityId: visualIdentityId, CurrencyAction: SiphonProtocol.MagicOrRareTargetAction)));
+            log($"[siphon-orb] Restored {displayName} components on merged row {byId.Row}: {string.Join(", ", components)}");
             return;
+        }
 
         var baseType = new ItemCatalog.BaseType(
             Row: -1,

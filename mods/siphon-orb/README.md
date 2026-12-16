@@ -68,3 +68,5 @@ Editable in Waypoint or `data/mods/siphon-orb.json`:
 ## Compatibility
 
 Targets LocalExile **0.8.0-beta** and requires **LECE 1.6.11 or newer in the 1.x series** through Waypoint. The release build compiles against the SDK 1.5.0 package available in the release workflow. The runtime requirement covers the native UI and bridge features used by the picker.
+
+If a charged orb caused a Buffer Underflow on area entry, restart the Gateway once after updating the server mod. A hot reload updates the catalog, but the Gateway can still hold previously loaded stash items with the old component list. The stored modifiers stay in the save.
