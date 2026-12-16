@@ -3,7 +3,7 @@
   "name": "Phrecia ascendancies",
   "description": "Legacy of Phrecia's alternate ascendancy classes and the Phrecia league, which also needs the idols mod.",
   "author": "shimonshi",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "compatibleClientVersions": [
     "0.7.0-beta",
     "0.7.1-beta",
@@ -15,5 +15,25 @@
   "leagues": "listed",
   "depends": [
     "Game"
-  ]
+  ],
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.7.0 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "payloadDir": "client-assets",
+    "overlays": [],
+    "replaces": [
+      "Metadata/AlternateSkillGraphs/CustomAscendancyPassiveSkillGraph.psg"
+    ],
+    "rawAccess": false,
+    "serverHalf": {
+      "id": "phreciaascendancies",
+      "minVersion": "1.4.0",
+      "supportsGracefulFallback": true,
+      "channelName": "phreciaascendancies"
+    }
+  }
 }

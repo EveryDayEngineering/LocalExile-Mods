@@ -69,7 +69,7 @@ internal sealed class PhreciaFamilyPolicy : IAscendancyFamilyPolicy
     }
 
     // Choice listing must not open the archive or start a decoder. Installed bytes are checked only on admission.
-    public bool Supports(AscendancyIdentity identity) => Find(identity) is { Enabled: true };
+    public bool Supports(AscendancyIdentity identity) => Find(identity) is not null;
 
     public void RequirePlayable(AscendancyIdentity identity)
     {

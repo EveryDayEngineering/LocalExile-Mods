@@ -1,9 +1,9 @@
 namespace GameServer.Modules.PhreciaAscendancies.Classes.Harbinger;
 
-// Deliberately not in ImplementedClasses until the parent integrates the runtime after Whisperer.
+/// <summary>The Phrecia Occultist; its companion runtime is owned by the PhreciaAscendancies module.</summary>
 internal static class HarbingerClass
 {
-    internal static PhreciaClass Descriptor { get; } = new("Occultist", "Harbinger", "Game_VERIFIED_HARBINGER",
+    internal static PhreciaClass Descriptor { get; } = new("Occultist", "Harbinger",
         () => VerifiedPhreciaGraph.RequireInstalled("Harbinger"));
 
     internal static bool Matches(AscendancyIdentity identity) => Descriptor.Matches(identity);
