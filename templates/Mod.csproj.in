@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>$(MSBuildProjectName)</AssemblyName>
+    <LocalExileRoot Condition="'$(LocalExileRoot)' == ''">$(MSBuildThisFileDirectory)../../LocalExile</LocalExileRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Net.Http" />
+    <Using Include="GameServer.Modding" />
+    <Compile Include="../Server/*.cs" />
+    <ProjectReference Include="$(LocalExileRoot)/src/GameServer.Modding/GameServer.Modding.csproj" Private="false" />
+    <ProjectReference Include="$(LocalExileRoot)/src/GameServer.Gateway/GameServer.Gateway.csproj" Private="false" />
+    <ProjectReference Include="$(LocalExileRoot)/src/GameServer.Core/GameServer.Core.csproj" Private="false" />
+  </ItemGroup>
+</Project>
