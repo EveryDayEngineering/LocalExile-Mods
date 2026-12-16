@@ -245,9 +245,12 @@ public sealed class SentinelClientMod : IClientMod
         {
             var c = Candidate(_page * Rows + i);
             bool shown = c is not null;
+            bool named = c is not null && c.BaseType.Length > 0 && c.BaseType != c.Name;
             SetVisible($"cand_row_{i}", shown);
             SetVisible($"cand_btn_{i}", shown);
-            SetVisible($"cand_name_{i}", shown);
+            SetVisible($"cand_name_{i}", shown && !named);
+            SetVisible($"cand_title_{i}", named);
+            SetVisible($"cand_base_{i}", named);
             SetVisible($"cand_detail_{i}", shown);
             SetVisible($"cand_state_{i}", shown);
             if (c is null)
@@ -262,9 +265,12 @@ public sealed class SentinelClientMod : IClientMod
             SetVisible($"cand_sel_bg_{i}", chosen);
             SetVisible($"cand_sel_border_{i}", chosen);
             SetVisible($"cand_lock_bg_{i}", locked);
-            SetLabel($"cand_name_{i}", c.Name);
-            SetColour($"cand_name_{i}", locked ? 0x8A8A8AFFu : RarityColour(c.Rarity));
-            SetLabel($"cand_detail_{i}", Join(c.BaseType == c.Name ? "" : c.BaseType, c.Detail));
+            uint colour = locked ? 0x8A8A8AFFu : RarityColour(c.Rarity);
+            string name = named ? $"cand_title_{i}" : $"cand_name_{i}";
+            SetLabel(name, c.Name);
+            SetColour(name, colour);
+            SetLabel($"cand_base_{i}", named ? c.BaseType : "");
+            SetLabel($"cand_detail_{i}", c.Detail);
             SetLabel($"cand_state_{i}", c.Index == _first ? "FIRST" : c.Index == _second ? "SECOND" : locked ? "OTHER KIND" : "");
         }
 
@@ -284,7 +290,11 @@ public sealed class SentinelClientMod : IClientMod
     {
         SetLabel($"{slot}_name", c?.Name ?? empty);
         SetColour($"{slot}_name", c is null ? 0x8A8A8AFFu : RarityColour(c.Rarity));
-        SetLabel($"{slot}_detail", c is null ? "" : Join(c.BaseType == c.Name ? "" : c.BaseType, c.Detail));
+        bool named = c is not null && c.BaseType.Length > 0 && c.BaseType != c.Name;
+        SetLabel($"{slot}_base", named ? c!.BaseType : "");
+        SetVisible($"{slot}_base", named);
+        SetLabel($"{slot}_detail", c?.Detail ?? "");
+        SetVisible($"{slot}_detail", c is not null);
         var mods = c?.Mods ?? [];
         for (int i = 0; i < ModLines; i++)
         {
@@ -295,8 +305,6 @@ public sealed class SentinelClientMod : IClientMod
             SetVisible($"{slot}_mod_{i}", text.Length > 0);
         }
     }
-
-    static string Join(string a, string b) => a.Length == 0 ? b : b.Length == 0 ? a : $"{a}  ·  {b}";
 
     /// <summary>The item name colours of the game's item headers (normal, magic, rare, unique).</summary>
     static uint RarityColour(int rarity) => rarity switch
