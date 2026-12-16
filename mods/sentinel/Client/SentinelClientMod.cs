@@ -17,6 +17,8 @@ public sealed class SentinelClientMod : IClientMod
 {
     const int Rows = SentinelAssemblyProtocol.Rows;
     const int ModLines = SentinelAssemblyProtocol.ModLines;
+    /// <summary>UI units kept free left of the window for its frame, which the .ui draws outside its rectangle.</summary>
+    const float BorderRoom = 40;
 
     IClientContext? _context;
     IUiWindow? _window;
@@ -90,6 +92,30 @@ public sealed class SentinelClientMod : IClientMod
         if (_window.Find<IButton>("confirm_button") is { } confirm) confirm.Text = "Assemble";
         if (_window.Find<IButton>("cancel_button") is { } cancel) cancel.Text = "Cancel";
         Refresh();
+        Dock(_window);
+    }
+
+    /// <summary>Centres the window in the room left of the open inventory, as 3.18's Sentinel Assembly panel sat, so it
+    /// never covers the items it lists (the core's stack among them). Without an open inventory it stays centred.</summary>
+    void Dock(IUiWindow window)
+    {
+        if (_context is not { } context) return;
+        try
+        {
+            window.UpdateLayout();
+            var rect = window.Rect;
+            var view = context.Game.Camera.GetState();
+            if (rect.Width <= 0 || view.ViewportWidth <= 0 || view.ViewportHeight <= 0) return;
+            float width = 1600f * view.ViewportWidth / view.ViewportHeight;  // UI units: the screen is 1600 high
+            float right = context.Game.Screens.GetPanelControl(GamePanel.Inventory) is { Visible: true } inventory
+                && inventory.Rect is { Width: > 0 } panel ? panel.X : width;
+            float x = Math.Max(BorderRoom, (right - rect.Width) / 2);
+            if (Math.Abs(rect.X - x) > 1f) window.MoveTo(x, rect.Y);
+        }
+        catch (Exception ex)
+        {
+            Log($"placing the assembly window failed: {ex.Message}", warn: true);
+        }
     }
 
     void HandleResult(SentinelAssemblyResult result)
@@ -99,6 +125,7 @@ public sealed class SentinelClientMod : IClientMod
         SetLabel("status_label", result.Message);
         SetColour("status_label", result.Success ? 0x7DE17DFFu : 0xFF7A6AFFu);
         if (result.Close) HideWindow();
+        else SetReady();
     }
 
     void EnsureWindowLoaded()
@@ -173,6 +200,7 @@ public sealed class SentinelClientMod : IClientMod
             return false;
         }
         _busy = true;
+        SetReady();
         SetStatus("Assembling...");
         _context.Net.Send(new SentinelAssemblyRequest(_active.SessionToken, _first, _second));
         return true;
@@ -284,6 +312,13 @@ public sealed class SentinelClientMod : IClientMod
 
         if (_first != 0 && _second != 0) SetStatus("Assemble the two items: they are consumed, and the result goes to your inventory.");
         else SetStatus(_first == 0 ? "Choose the first item." : "Choose the second item.");
+        SetReady();
+    }
+
+    /// <summary>ASSEMBLE responds only with two items chosen and no assembly under way.</summary>
+    void SetReady()
+    {
+        if (_window?.Find<IButton>("confirm_button") is { } confirm) confirm.Enabled = _first != 0 && _second != 0 && !_busy;
     }
 
     void ShowCard(string slot, SentinelAssemblyCandidate? c, string empty)

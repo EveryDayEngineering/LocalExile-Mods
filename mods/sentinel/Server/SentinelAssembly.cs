@@ -174,7 +174,8 @@ internal static class SentinelAssembly
             await SentinelBridge.Send(player, nameof(SentinelAssemblyOpen), w =>
             {
                 w.WriteString("sessionToken", session.Token);
-                w.WriteString("title", type.Name);
+                // 3.18's own window over a Power Core was "Sentinel Assembly"; a Recombinator's keeps its name.
+                w.WriteString("title", ForSentinels(kind) ? "Sentinel Assembly" : type.Name);
                 w.WriteString("description", description);
                 w.WriteString("prompt", directions);
                 w.WriteStartArray("candidates");
@@ -437,7 +438,9 @@ internal static class SentinelAssembly
         await Program.Send(player, InstanceItems.ItemUsed(core.Item.TypeHash, PlayerInventories.InventoryId(main), core.Id),
             "0x0263 sentinel assembly used");
         string name = NameOf(player, made);
-        string text = $"Sentinel Assembly: created {name} ({catalog.ByHash(made.TypeHash)?.Name}){(note is null ? "" : " — " + note)}.";
+        string? baseName = catalog.ByHash(made.TypeHash)?.Name;
+        string named = baseName is null || baseName == name ? name : $"{name} ({baseName})";
+        string text = $"Sentinel Assembly: created {named}{(note is null ? "" : " — " + note)}.";
         await Answer(player, session, true, text, close: true);
     }
 
@@ -467,7 +470,7 @@ internal static class SentinelAssembly
                 shell = ItemCatalog.Create(specialType, random: rng) with { Quality = chosen.Quality };
                 baseType = specialType;
                 drone = special;
-                note = $"a special base, {specialType.Name}";
+                note = "a special base";
             }
         }
         string[] tags = SentinelItems.TagsOf(baseType.Id) ?? ["default"];
