@@ -3,7 +3,7 @@
   "name": "Orb of Siphoning",
   "description": "Adds Orb of Siphoning and Charged Orb of Siphoning custom currencies with a native Recombinator-style modifier picker UI to steal an explicit modifier from one Magic or Rare item and imbue it onto another.",
   "author": "mrnamwen",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "compatibleClientVersions": [
     "0.8.0-beta"
   ],
@@ -15,7 +15,7 @@
   "enabled": true,
   "nativeClient": {
     "required": true,
-    "sdkVersionRange": ">=1.6.11 <2.0.0",
+    "sdkVersionRange": ">=1.8.0 <2.0.0",
     "supportedBuilds": [
       "3.29.3d",
       "3.29.3c"

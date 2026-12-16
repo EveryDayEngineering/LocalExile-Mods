@@ -3,7 +3,7 @@
   "name": "3.26 Mercenaries",
   "description": "Hire permanent mercenaries on any class, duel to exile attribute types for ten encounters, and customize unique armour, encounter levels and Luminary bonuses.",
   "author": "mrnamwen",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "compatibleClientVersions": [
     "0.8.0-beta"
   ],
