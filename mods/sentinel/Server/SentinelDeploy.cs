@@ -33,11 +33,11 @@ internal static class SentinelDeploy
         Stat.FromLeagueItemRarityPlusPctPermyriad, Stat.MonsterSlainExperiencePlusPct,
     ];
 
-    /// <summary>A Sentinel's own stats that go onto the enemies it empowers: its tag modifier's (the Cosmic Apex's
-    /// map-boss Sentinel Power and life) and the unique Sentinels' effects on the death.</summary>
+    /// <summary>A Sentinel's own stats that go onto the enemies it empowers: its tag modifier's (the larger size, the
+    /// Cosmic Apex's map-boss Sentinel Power and life) and the unique Sentinels' effects on the death.</summary>
     static readonly uint[] Carried =
     [
-        Stat.TaggedBySentinelUnique, Stat.MonsterSentinelExperiencePlusPct, Stat.ArchnemesisMonsterLifePlusPctFinal,
+        Stat.BaseActorScalePlusPct, Stat.TaggedBySentinelUnique, Stat.MonsterSentinelExperiencePlusPct, Stat.ArchnemesisMonsterLifePlusPctFinal,
         Stat.SentinelTagNoDrops, Stat.SentinelTaggedSentinelExperiencePlusPct, Stat.SentinelMapQuantityAppliesToRewards,
         Stat.SentinelMonsterGivesModsToKillerChancePct,
         Stat.SentinelTaggedMonstersDropXCurrencyRewards, Stat.SentinelTaggedMonstersDropXUniqueRewards,
@@ -93,6 +93,9 @@ internal static class SentinelDeploy
         (Stat.SentinelTagRitualRewardChancePermillage, Reward.Currency),
         (Stat.SentinelTagDeliriumRewardChancePermillage, Reward.Currency),
     ];
+
+    /// <summary>How often a Sentinel reward is a Power Core or Recombinator instead of a Sentinel (an estimate).</summary>
+    const double CraftingRewardChance = 0.35;
 
     /// <summary>The Cosmic Apex's rewards: so many of a kind from every enemy it empowers.</summary>
     static readonly (uint Stat, Reward Reward)[] FixedRewards =
@@ -219,8 +222,16 @@ internal static class SentinelDeploy
                 monster.RemoveTemporaryStats(PetrifyKey);
                 if (!monster.RemoveTemporaryStats(TagKey)) continue;
                 foreach (ushort row in glows) area.Buffs.ClearRow(id, row);
+                Resize(area, id, monster);
             }
     }
+
+    /// <summary>Shows the clients the size an enemy's stats give it, once they are added up again: the tag modifiers
+    /// make empowered enemies larger (base_actor_scale_+%), and unloading the mod shrinks them back.</summary>
+    static void Resize(GameArea area, uint id, SpawnedMonster monster) =>
+        monster.AfterStatsRebuild((_, after) => area.Stats.Set(id, Stat.ActorScalePlusPct,
+            ActorScale.Derive(after.ActorScalePct, after[Stat.CappedActorScalePlusPct],
+                after[Stat.MetamorphosisBossActorScalePlusPctPermyriad], after[Stat.ActorScalePlusPctLimit])));
 
     /// <summary>Removes a drone from the world through a player still in the instance. The owner may be leaving or gone
     /// (a shared record from them is refused), so with nobody left only the area's retained create is dropped, which
@@ -641,11 +652,16 @@ internal static class SentinelDeploy
                     || (drone.OnlyRareOrUnique && target.Rarity is not (MonsterRarity.Rare or MonsterRarity.Unique))
                     || (drone.SkipNormal && target.Rarity == MonsterRarity.Normal)
                     || (drone.SkipRare && target.Rarity == MonsterRarity.Rare)
+                    // Apex Sentinels "only target Rare and Unique monsters" (poewiki.net/wiki/Sentinel).
+                    || (drone.Type == 2 && target.Rarity is not (MonsterRarity.Rare or MonsterRarity.Unique))
                     // A Cosmic Apex empowers only its one map boss, from its level.
                     || (drone.Specific is ushort hash && (target.Variety?.Hash16 != hash || target.Level < drone.SpecificLevel))
                     || !ClientPathfinder.InReach(drone.At, target.Walk.Position(now), 0, range, 0, player.Layout.Sight, 1))
                     continue;
-                target.SetTemporaryStats(TagKey, Escalated(drone));
+                var stats = new Dictionary<uint, int>(Escalated(drone));
+                foreach (var stat in TagMod(player, drone, target)) stats[stat.Id] = stats.GetValueOrDefault(stat.Id) + stat.Min;
+                target.SetTemporaryStats(TagKey, stats);
+                if (stats.ContainsKey(Stat.BaseActorScalePlusPct)) Resize(player.Area, id, target);
                 taggedBy.AddOrUpdate(target, new(drone.Type));
                 // The setter publishes the life change.
                 target.Life = target.MaxLife;
@@ -661,6 +677,14 @@ internal static class SentinelDeploy
             }
         drone.TagsLeft -= count;
     }
+
+    /// <summary>The monster mod an empowered enemy gets from the client's Mods (Domain 3): SentinelTag{rarity}Drone{1-3}
+    /// grows it (base_actor_scale_+% 20 Stalker / 15 Pandemonium / 30 Apex), marks it tagged_by_sentinel and, from an Apex,
+    /// gives 100% more Sentinel Power; a Cosmic Apex's map boss gets SentinelTagUniqueDroneMapBossUnique1 (500%, 150% more
+    /// life).</summary>
+    static IReadOnlyList<ModCatalog.ModStat> TagMod(Player player, Drone drone, SpawnedMonster target) =>
+        ItemsFor(player).Mods.ById(drone.Specific is not null ? "SentinelTagUniqueDroneMapBossUnique1"
+            : $"SentinelTag{target.Rarity}Drone{drone.Type + 1}")?.Stats ?? [];
 
     static double Distance((int X, int Y) a, (int X, int Y) b) => Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2);
 
@@ -777,6 +801,10 @@ internal static class SentinelDeploy
                 Reward.Card => drops.Card(rng, level, roll.Weights)?.Item,
                 Reward.Scarab => drops.Scarab(rng, level)?.Item,
                 Reward.Armour => drops.RollRareArmour(level, roll.Monster.Rarity, rng)?.Item,
+                // The Sentinel reward icon drops Sentinels, Power Cores and Recombinators (the wiki's Sentinel league
+                // page); the split between them is an estimate.
+                Reward.Sentinel when rng.NextDouble() < CraftingRewardChance
+                    && SentinelItems.PickCurrency(ItemsFor(player), level, rng) is { } currency => currency,
                 Reward.Sentinel => rng.NextDouble() < SentinelUniques.RewardChance
                         && SentinelUniques.Roll(player, level, rng) is { } unique ? unique
                     : SentinelItems.PickBase(ItemsFor(player), level, rng) is { } baseId

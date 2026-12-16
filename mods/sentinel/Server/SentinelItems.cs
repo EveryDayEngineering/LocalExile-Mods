@@ -190,6 +190,34 @@ internal static class SentinelItems
         return ItemRarity.Normal;
     }
 
+    /// <summary>The league's crafting currency (BaseItemTypes 4727-4733) with drop weights. The client keeps only the
+    /// drop levels (Power Core 1, Transforming 45, Amplifying and Augmenting 60, Recombinators 68); the weights are
+    /// estimates: the plain Power Core the common one, its variants and the Recombinators rarer.</summary>
+    static readonly (string Id, int Weight)[] Currencies =
+    [
+        ("Metadata/Items/Currency/SentinelCurrencyBasic", 60),
+        ("Metadata/Items/Currency/SentinelCurrencyMutate", 10),
+        ("Metadata/Items/Currency/SentinelCurrencyUpgradeMod", 10),
+        ("Metadata/Items/Currency/SentinelCurrencyAddMod", 10),
+        ("Metadata/Items/Currency/SentinelCurrencyArmour", 4),
+        ("Metadata/Items/Currency/SentinelCurrencyWeapon", 3),
+        ("Metadata/Items/Currency/SentinelCurrencyJewellery", 3),
+    ];
+
+    /// <summary>One Power Core or Recombinator a monster of this level can drop, or null when none can.</summary>
+    internal static Item? PickCurrency(ItemCatalog catalog, int level, Random rng)
+    {
+        var eligible = new List<(ItemCatalog.BaseType Type, int Weight)>();
+        foreach (var (id, weight) in Currencies)
+            if (catalog.Find(id) is { Supported: true } type && type.DropLevel <= level)
+                eligible.Add((type, weight));
+        if (eligible.Count == 0) return null;
+        int pick = rng.Next(eligible.Sum(e => e.Weight));
+        foreach (var (type, weight) in eligible)
+            if ((pick -= weight) < 0) return ItemCatalog.Create(type);
+        return null;
+    }
+
     /// <summary><see cref="GameEvents.Drops"/>: a Sentinel now and then from hostile monsters in areas that allow league
     /// encounters (maps and the campaign's combat areas; not unique maps, 3.18.0e). Quantity applies.</summary>
     internal static void Drops(DropRoll roll)

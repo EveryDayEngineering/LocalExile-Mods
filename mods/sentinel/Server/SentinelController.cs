@@ -524,15 +524,14 @@ internal static class SentinelController
         return true;
     }
 
-    /// <summary>Sentinel Power from an empowered enemy's experience: Apex-empowered rare and unique enemies give twice
-    /// as much (monster_sentinel_experience_+% 100, a Cosmic Apex's map boss 500), and the tree's and the Sentinel's
+    /// <summary>Sentinel Power from an empowered enemy's experience: the tag mod's monster_sentinel_experience_+% (100
+    /// for Apex-empowered rare and unique enemies, 500 for a Cosmic Apex's map boss), and the tree's and the Sentinel's
     /// tagged-Sentinel-experience bonuses add to it.</summary>
     internal static async Task Gain(Player player, int type, MonsterInfo monster, uint experience,
         IReadOnlyDictionary<uint, int>? tag = null)
     {
         if (experience == 0 || Layout() is not { } t) return;
         int monsterPct = tag?.GetValueOrDefault(Stat.MonsterSentinelExperiencePlusPct) ?? 0;
-        if (monsterPct == 0 && type == 2 && monster.Rarity is MonsterRarity.Rare or MonsterRarity.Unique) monsterPct = 100;
         double more = 1 + monsterPct / 100.0;
         more *= 1 + (Drone(player, type, Stat.SentinelTaggedSentinelExperiencePlusPct)
             + (tag?.GetValueOrDefault(Stat.SentinelTaggedSentinelExperiencePlusPct) ?? 0)) / 100.0;
