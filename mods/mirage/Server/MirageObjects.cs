@@ -125,8 +125,12 @@ static class MirageObjects
         return SendWorldRecord(player, obj.Id, InstanceEntities.StateMachineUpdate(obj.Id, (byte)index, machine), log);
     }
 
-    /// <summary>Removes the object for everyone in the instance on its area frame.</summary>
-    public static void Remove(InstanceState instance, SharedObject obj)
+    /// <summary>
+    /// Removes the object for everyone in the instance on its area frame. <paramref name="destroy"/>: first S→C 0x1a8
+    /// DestroyObject, as retail breaks the chain and its beams (R15), so the client runs the object's OnDestroy (its end
+    /// effects) while it is awake; otherwise the quiet 0x2bd alone.
+    /// </summary>
+    public static void Remove(InstanceState instance, SharedObject obj, bool destroy = false)
     {
         if (obj.Removed || obj.Id == 0) return;
         obj.Removed = true;
@@ -135,6 +139,8 @@ static class MirageObjects
         void Run(GameArea current)
         {
             foreach (var member in instance.World.Frames.Players()) member.RemoveBlocker(id);
+            if (destroy && current.Objects.Has(id))
+                current.Delta.Add(id, InstanceProtocol.DestroyObject(id, InstanceProtocol.WorldOrderKey(id), 0x2000));
             current.Delta.RemoveSharedObject(id, InstanceProtocol.RemoveObject(id));
         }
         if (world.Driven && !world.Owned) world.Defer(Run);
