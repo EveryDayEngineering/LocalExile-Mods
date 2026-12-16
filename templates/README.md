@@ -80,6 +80,7 @@ automatic source archives contain the collection at the original tag.
 
 Before enabling the rolling downloads, confirm that the repository permits mutable
 releases. If the first upload stops with an unpublished draft, inspect it in Releases
-and remove only the unfinished starter draft before retrying. Asset replacement is
-sequential. If a download fails or a checksum differs, rerun **Mod starter downloads**
+and remove only the unfinished starter draft before retrying. `gh release upload --clobber`
+deletes existing assets before re-uploading them, so download links briefly return 404
+during a refresh. If an upload fails or a checksum differs, rerun **Mod starter downloads**
 on main and verify both ZIPs against the new checksums before sharing.

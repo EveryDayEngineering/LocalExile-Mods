@@ -89,10 +89,18 @@ jobs:
           }
           built=$(template_tree "$GITHUB_SHA")
           current=$(template_tree main)
-          [[ -n "$built" && "$built" == "$current" ]] || { echo "Stale starter build"; exit 1; }
+          if [[ -z "$built" || -z "$current" ]]; then
+            echo "::error::Could not resolve the templates tree for $GITHUB_SHA or main"
+            exit 1
+          fi
+          if [[ "$built" != "$current" ]]; then
+            echo "::notice::Skipping stale starter build; main moved to a newer templates tree."
+            exit 0
+          fi
           assets=(script-mod.zip server-mod.zip SHA256SUMS.txt)
           if gh release view mod-starters --json isPrerelease,isDraft,isImmutable > release.json; then
-            jq -e '.isPrerelease and (.isDraft | not) and (.isImmutable | not)' release.json
+            jq -e '.isPrerelease and (.isDraft | not) and (.isImmutable | not)' release.json \
+              || { echo "::error::mod-starters release must be a published, mutable prerelease"; exit 1; }
             gh release upload mod-starters "${assets[@]}" --clobber
           else
             gh release create mod-starters --target "$GITHUB_SHA" --prerelease --latest=false \

@@ -8,6 +8,7 @@
     <LocalExileRoot Condition="'$(LocalExileRoot)' == ''">$(MSBuildThisFileDirectory)../../LocalExile</LocalExileRoot>
   </PropertyGroup>
   <ItemGroup>
+    <Using Include="GameServer.Modding" />
     <Compile Include="../Server/*.cs" />
     <ProjectReference Include="$(LocalExileRoot)/src/GameServer.Modding/GameServer.Modding.csproj" Private="false" />
     <ProjectReference Include="$(LocalExileRoot)/src/GameServer.Gateway/GameServer.Gateway.csproj" Private="false" />
