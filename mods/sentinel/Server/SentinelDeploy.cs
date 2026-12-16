@@ -46,10 +46,13 @@ internal static class SentinelDeploy
         Stat.SentinelTaggedMonstersDropXSentinelRewards,
     ];
     const byte Ready = 0, Deployed = 1, Spent = 2;
-    // Stalker and Apex beam one enemy per pulse; the drone catches up with its owner on the same pulse.
-    const double PulseSeconds = .5;
-    // Estimated drone speed in grid cells per second, and how far it may trail before it moves.
-    const double FollowSpeed = 45, FollowSlack = 12;
+    /// <summary>Seconds between a drone's beams: its beam skill's cast time (SentinelTagBeamDrone1-3, 300/800/1200 ms).
+    /// Stalker and Apex beam one enemy per pulse; a Pandemonium bursts once.</summary>
+    static readonly double[] PulseSeconds = [.3, .8, 1.2];
+    // Estimated: the drone's speed in grid cells per second, how often it catches up with its owner, how far from its
+    // spot it may drift before it moves, and the spot itself (cells behind and beside its owner's heading, about two
+    // character widths away, as in 3.18).
+    const double FollowSpeed = 45, FollowSeconds = .25, FollowSlack = 3, Behind = 9, Beside = 5;
     // Estimated base distance in grid cells a chaining beam hops between enemies (3.18 does not publish it).
     const double ChainSpacing = 35;
 
@@ -215,8 +218,11 @@ internal static class SentinelDeploy
         public required int Duration;
         public required double Until;
         public int TagsLeft;
-        public double NextPulse;
+        public double NextPulse, NextFollow;
         public (int X, int Y) At;
+        /// <summary>Where its owner was at the last catch-up and which way they last went (a unit grid vector).</summary>
+        public (int X, int Y) OwnerAt;
+        public (double X, double Y) Heading = (.7071, .7071);
         /// <summary>This pulse's beams, drawn once the enemies are empowered: from the drone (or, chaining, the enemy the
         /// beam hopped from) to each enemy.</summary>
         public readonly List<(uint From, (int X, int Y) FromAt, uint To, (int X, int Y) ToAt)> Beams = [];
@@ -386,6 +392,9 @@ internal static class SentinelDeploy
             }
     }
 
+    // The reward symbols' size (% of their row's scale) and raise: estimates matched to the 3.18 league footage.
+    const uint IconSize = 60, IconRaise = 35;
+
     /// <summary>The symbols of an empowered enemy's rewards over it, side by side (one display buff each, Tag = index + 1,
     /// as Legion's): the area writes them to every client, replays them to one that joins later, and <see cref="Killed"/>
     /// ends them. The client's generic_league_reward_display reads its list as [GenericLeagueRewardTypeVisuals row, size
@@ -397,7 +406,7 @@ internal static class SentinelDeploy
             .Select(s => symbols[s.Stat]).Distinct().Take(8).ToArray();
         area.Buffs.ClearRow(id, rewardDisplay);
         for (int i = 0; i < shown.Length; i++)
-            area.Buffs.Set(id, new Buff(rewardDisplay, List: [shown[i], 100, 0, (uint)i, (uint)shown.Length], Tag: (ushort)(i + 1)));
+            area.Buffs.Set(id, new Buff(rewardDisplay, List: [shown[i], IconSize, IconRaise, (uint)i, (uint)shown.Length], Tag: (ushort)(i + 1)));
     }
 
     /// <summary>Shows the clients the size an enemy's stats give it, once they are added up again: the tag modifiers
@@ -601,11 +610,11 @@ internal static class SentinelDeploy
         var active = new Drone
         {
             Type = type, Id = player.TakeObjectId(), Variety = variety, Duration = duration, Until = now + duration,
-            TagsLeft = tags, At = at,
+            TagsLeft = tags, At = at, OwnerAt = at,
             Burst = type == 1 || Sum(Stat.LocalSentinelOnlyOneUse) != 0,
             OnlyRare = Sum(Stat.LocalSentinelOnlyTagRare) != 0,
             OnlyRareOrUnique = Sum(Stat.LocalSentinelOnlyTagRareOrUnique) != 0,
-            Pulse = PulseSeconds / Math.Max(.1, 1 + Tree(Stat.BaseCastSpeedPlusPct) / 100.0),
+            Pulse = PulseSeconds[type] / Math.Max(.1, 1 + Tree(Stat.BaseCastSpeedPlusPct) / 100.0),
             Range = variety.AggroRange * Math.Max(.1, 1 + (Sum(Stat.MonsterAggroRadiusPlusPct) + Tree(Stat.MonsterAggroRadiusPlusPct)) / 100.0),
             PerPulse = Math.Clamp((1 + Tree(Stat.SentinelTagBeamNumberOfBeams)) * (1 + Tree(Stat.NumberOfChains)), 1, 50),
             SkipNormal = Tree(Stat.SentinelACannotTagNormal) != 0,
@@ -634,6 +643,7 @@ internal static class SentinelDeploy
         foreach (var (stat, template) in DroneAuras)
             if (Sum(stat) > 0) { active.Aura = template; break; }
         active.NextPulse = now + active.Pulse;
+        active.NextFollow = now + FollowSeconds;
         await RegisterMonsterType(player, (ushort)variety.Row, level, "Sentinel drone type");
         var body = new MonsterObject(at.X, at.Y, 1, variety.ComponentsOrBase, StateMachine: States(active, now), Team: 0,
             Stats: [(Stat.MaximumLife, 1), (Stat.HideMiniLifeBar, 1)])
@@ -763,7 +773,7 @@ internal static class SentinelDeploy
         double now = AreaTime(player);
         bool due = deploys.Petrified.Count > 0 || deploys.EndedAuras.Count > 0;
         foreach (var d in deploys.Active)
-            if (d is not null && (now >= d.NextPulse || now >= d.Until || Giving(d))) due = true;
+            if (d is not null && (now >= d.NextPulse || now >= d.NextFollow || now >= d.Until || Giving(d))) due = true;
         if (!due || !deploys.Gate.Wait(0)) return;
         try
         {
@@ -776,7 +786,12 @@ internal static class SentinelDeploy
             for (int type = 0; type < 3; type++)
             {
                 if (deploys.Active[type] is { } giving && Giving(giving)) Give(player, giving, now);
-                if (deploys.Active[type] is not { } drone || (now < drone.NextPulse && now < drone.Until)) continue;
+                if (deploys.Active[type] is not { } drone) continue;
+                if (now < drone.NextPulse && now < drone.Until)
+                {
+                    if (now >= drone.NextFollow) await Follow(player, drone, now);
+                    continue;
+                }
                 if (!CanAct(player) || now >= drone.Until || (drone.TagsLeft <= 0 && !drone.Passive))
                 {
                     await Expire(player, deploys, drone);
@@ -850,14 +865,32 @@ internal static class SentinelDeploy
             "Sentinel destroyed on empowering its monster");
     }
 
+    /// <summary>The drone keeps to its spot behind and beside its owner, trailing as they move.</summary>
     static async Task Follow(Player player, Drone drone, double now)
     {
-        var owner = player.Walk.Position(now);
-        double distance = Math.Sqrt(Math.Pow(owner.X - drone.At.X, 2) + Math.Pow(owner.Y - drone.At.Y, 2));
+        drone.NextFollow = now + FollowSeconds;
+        var spot = Spot(player, drone, player.Walk.Position(now));
+        double distance = Math.Sqrt(Distance(spot, drone.At));
         if (distance <= FollowSlack) return;
-        drone.At = owner;
-        await SendWorldRecord(player, drone.Id, InstanceProtocol.MoveTo(drone.Id, owner.X, owner.Y,
+        drone.At = spot;
+        await SendWorldRecord(player, drone.Id, InstanceProtocol.MoveTo(drone.Id, spot.X, spot.Y,
             (float)Math.Max(.1, distance / FollowSpeed), InstanceProtocol.FollowTerrain), null);
+    }
+
+    /// <summary>Behind its owner's last heading and to one side, drawn in toward them where that is not open ground.</summary>
+    static (int X, int Y) Spot(Player player, Drone drone, (int X, int Y) owner)
+    {
+        double dx = owner.X - drone.OwnerAt.X, dy = owner.Y - drone.OwnerAt.Y, moved = Math.Sqrt(dx * dx + dy * dy);
+        if (moved >= 2) drone.Heading = (dx / moved, dy / moved);
+        drone.OwnerAt = owner;
+        var (hx, hy) = drone.Heading;
+        foreach (double scale in (ReadOnlySpan<double>)[1, .5])
+        {
+            int x = (int)Math.Round(owner.X + (-hx * Behind - hy * Beside) * scale);
+            int y = (int)Math.Round(owner.Y + (-hy * Behind + hx * Beside) * scale);
+            if (player.Layout.WalkableFor(x, y, 1)) return (x, y);
+        }
+        return owner;
     }
 
     /// <summary>One pulse: the drone's beams empower the nearest enemies in reach, a chaining beam hopping on from each

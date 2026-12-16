@@ -75,6 +75,9 @@ GGG never published these values. Every number below is ours and may change.
 - **Chaining**: a chain hops 35 grid cells before chaining range modifiers.
 - **Apex level rewards** (3.18.0e): Apex Sentinels give rare and unique enemies 0.4% more rewards per monster level.
 - **Beams**: a beam shows for 0.5 seconds from a Stalker, 0.8 from a Pandemonium and 1.2 from an Apex Sentinel.
+- **Drones**: a Stalker beams every 0.3 seconds, a Pandemonium bursts after 0.8 seconds and an Apex beams every 1.2
+  seconds (their beam skills' cast times). A drone keeps 9 grid cells behind you and 5 to the side.
+- **Reward symbols**: 60% of the client's size and raised above the enemy, matched to 3.18 league footage.
 
 ## Client half
 
