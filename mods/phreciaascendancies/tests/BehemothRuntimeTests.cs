@@ -23,14 +23,6 @@ public sealed class BehemothRuntimeTests
         public void Invalidate() => Active = false;
     }
 
-    sealed class OptIn : IDisposable
-    {
-        const string Name = "Game_VERIFIED_BEHEMOTH";
-        readonly string? previous = Environment.GetEnvironmentVariable(Name);
-        public void Set(bool enabled) => Environment.SetEnvironmentVariable(Name, enabled ? "1" : "0");
-        public void Dispose() => Environment.SetEnvironmentVariable(Name, previous);
-    }
-
     static Player PlayerOf(params string[] modules) => new(new(1, "behemoth", 300, 300, 100, 100, null, []), 1, 1)
     {
         PlayerLife = 100, PlayerMana = 80, Instance = new(),
@@ -46,13 +38,12 @@ public sealed class BehemothRuntimeTests
         Assert.Equal((byte)1, definition.BaseClass); // Characters row0 is the Marauder (IntegerId1).
         Assert.Equal((byte)2, definition.ClassNo);
         var identity = definition.Identity;
-        using var optIn = new OptIn(); optIn.Set(true);
         var moduleAssembly = typeof(GameServer.Modules.PhreciaAscendancies.PhreciaAscendanciesModule).Assembly;
         var policy = (IAscendancyFamilyPolicy)Activator.CreateInstance(
             moduleAssembly.GetType("GameServer.Modules.PhreciaAscendancies.PhreciaFamilyPolicy", throwOnError: true)!,
             nonPublic: true)!;
         Assert.True(policy.Supports(identity));
-        Assert.False(policy.Supports(identity with { Id = "Juggernaut" }));
+        Assert.False(policy.Supports(identity with { Id = "not-a-phrecia-class" }));
         var player = PlayerOf("PhreciaAscendancies");
         var game = new ModuleLifetime("Game");
         var owner = new ModuleLifetime("PhreciaAscendancies");
@@ -66,9 +57,6 @@ public sealed class BehemothRuntimeTests
         var rampager = definition.Nodes[49937];
         Assert.Contains(AscendancyPolicies.NodeStats(player, definition, rampager.Id, rampager.Stats),
             stat => stat.Key == Stat.MeleeHitsGrantRampageStacks && stat.Value != 0);
-        optIn.Set(false);
-        Assert.Null(AscendancyPolicies.SourceOwner(player)); Assert.False(AscendancyPolicies.Available(player, identity));
-        optIn.Set(true);
         AscendancyPolicies.SelectionChanged(player);
         var work = new OwnedWork(); player.OwnedCombatState = work;
         player.RampageBuff = 7;

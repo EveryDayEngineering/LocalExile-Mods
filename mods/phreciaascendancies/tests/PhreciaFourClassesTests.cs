@@ -7,19 +7,19 @@ namespace GameServer.Gateway.Tests;
 
 public sealed class PhreciaFourClassesTests
 {
-    // Ancestral Commander, Paladin, Polytheist and Surfcaster: each is a Phrecia class of the catalog, played only with its
-    // own opt-in, and its nodes' stats reach the player once the PhreciaAscendancies module owns the selection.
+    // Ancestral Commander, Paladin, Polytheist and Surfcaster: each is a Phrecia class of the catalog, enabled when the
+    // PhreciaAscendancies module owns the selection, and its nodes' stats reach the player.
     // The family's choices are its module's own: the catalog has them only while a provider is registered.
     internal static AscendancyTree PhreciaTree() => ((IAscendancyFamilyPolicy)Activator.CreateInstance(
         typeof(GameServer.Modules.PhreciaAscendancies.PhreciaAscendanciesModule).Assembly
             .GetType("GameServer.Modules.PhreciaAscendancies.PhreciaFamilyPolicy", throwOnError: true)!, nonPublic: true)!).Tree;
 
     [Theory]
-    [InlineData("Ancestral Commander", "Juggernaut", "Game_VERIFIED_ANCESTRAL_COMMANDER")]
-    [InlineData("Paladin", "Champion", "Game_VERIFIED_PALADIN")]
-    [InlineData("Polytheist", "Guardian", "Game_VERIFIED_POLYTHEIST")]
-    [InlineData("Surfcaster", "Saboteur", "Game_VERIFIED_SURFCASTER")]
-    public void Each_class_is_admitted_with_its_own_opt_in(string name, string id, string optIn)
+    [InlineData("Ancestral Commander", "Juggernaut")]
+    [InlineData("Paladin", "Champion")]
+    [InlineData("Polytheist", "Guardian")]
+    [InlineData("Surfcaster", "Saboteur")]
+    public void Each_class_is_admitted_without_a_developer_opt_in(string name, string id)
     {
         var definition = Assert.Single(PhreciaFourClassesTests.PhreciaTree().Definitions,
             candidate => candidate.Name == name);
@@ -27,17 +27,9 @@ public sealed class PhreciaFourClassesTests
         var policy = (IAscendancyFamilyPolicy)Activator.CreateInstance(
             typeof(GameServer.Modules.PhreciaAscendancies.PhreciaAscendanciesModule).Assembly
                 .GetType("GameServer.Modules.PhreciaAscendancies.PhreciaFamilyPolicy", throwOnError: true)!, nonPublic: true)!;
-        string? previous = Environment.GetEnvironmentVariable(optIn);
-        try
-        {
-            Environment.SetEnvironmentVariable(optIn, "0");
-            Assert.False(policy.Supports(definition.Identity));
-            Environment.SetEnvironmentVariable(optIn, "1");
-            Assert.True(policy.Supports(definition.Identity));
-            var node = definition.Nodes.Values.First(n => n.Stats.Count > 0);
-            Assert.Equal(node.Stats, policy.NodeStats(definition, node.Id, node.Stats));
-        }
-        finally { Environment.SetEnvironmentVariable(optIn, previous); }
+        Assert.True(policy.Supports(definition.Identity));
+        var node = definition.Nodes.Values.First(n => n.Stats.Count > 0);
+        Assert.Equal(node.Stats, policy.NodeStats(definition, node.Id, node.Stats));
     }
 
     // "+# to Maximum Power and Frenzy Charges" is only this family's: its module gives the game the two maximums, and
@@ -45,32 +37,25 @@ public sealed class PhreciaFourClassesTests
     [Fact]
     public void The_Whisperers_combined_charge_maximum_reaches_the_rules_as_the_two_maximums()
     {
-        const string optIn = "Game_VERIFIED_WHISPERER";
         var definition = Assert.Single(PhreciaTree().Definitions, candidate => candidate.Name == "Whisperer");
         var policy = (IAscendancyFamilyPolicy)Activator.CreateInstance(
             typeof(GameServer.Modules.PhreciaAscendancies.PhreciaAscendanciesModule).Assembly
                 .GetType("GameServer.Modules.PhreciaAscendancies.PhreciaFamilyPolicy", throwOnError: true)!, nonPublic: true)!;
-        string? previous = Environment.GetEnvironmentVariable(optIn);
-        try
-        {
-            Environment.SetEnvironmentVariable(optIn, "1");
-            var node = Assert.Single(definition.Nodes.Values, n => n.Stats.Any(s => s.Key == Stat.MaximumPowerAndFrenzyChargesPlus));
-            int combined = node.Stats.Single(s => s.Key == Stat.MaximumPowerAndFrenzyChargesPlus).Value;
-            Assert.True(combined > 0);
-            var given = policy.NodeStats(definition, node.Id, node.Stats);
-            Assert.DoesNotContain(given, s => s.Key == Stat.MaximumPowerAndFrenzyChargesPlus);
-            Assert.Contains((Stat.MaxFrenzyCharges, combined), given);
-            Assert.Contains((Stat.MaxPowerCharges, combined), given);
-            // Every other stat of the node passes as it is, in its place.
-            Assert.Equal(node.Stats.Where(s => s.Key != Stat.MaximumPowerAndFrenzyChargesPlus),
-                given.Where(s => s.Key != Stat.MaxFrenzyCharges && s.Key != Stat.MaxPowerCharges));
-            var sums = given.GroupBy(s => s.Key).ToDictionary(g => g.Key, g => g.Sum(s => s.Value));
-            var maximums = ChargePanelStats.Compute(key => sums.GetValueOrDefault(key)).ToDictionary(r => r.Stat, r => r.Value);
-            Assert.Equal(ChargePanelStats.BaseMaximumCharges + combined, maximums[Stat.VirtualMaximumFrenzyCharges]);
-            Assert.Equal(ChargePanelStats.BaseMaximumCharges + combined, maximums[Stat.VirtualMaximumPowerCharges]);
-            Assert.Equal(ChargePanelStats.BaseMaximumCharges, maximums[Stat.VirtualMaximumEnduranceCharges]);
-        }
-        finally { Environment.SetEnvironmentVariable(optIn, previous); }
+        var node = Assert.Single(definition.Nodes.Values, n => n.Stats.Any(s => s.Key == Stat.MaximumPowerAndFrenzyChargesPlus));
+        int combined = node.Stats.Single(s => s.Key == Stat.MaximumPowerAndFrenzyChargesPlus).Value;
+        Assert.True(combined > 0);
+        var given = policy.NodeStats(definition, node.Id, node.Stats);
+        Assert.DoesNotContain(given, s => s.Key == Stat.MaximumPowerAndFrenzyChargesPlus);
+        Assert.Contains((Stat.MaxFrenzyCharges, combined), given);
+        Assert.Contains((Stat.MaxPowerCharges, combined), given);
+        // Every other stat of the node passes as it is, in its place.
+        Assert.Equal(node.Stats.Where(s => s.Key != Stat.MaximumPowerAndFrenzyChargesPlus),
+            given.Where(s => s.Key != Stat.MaxFrenzyCharges && s.Key != Stat.MaxPowerCharges));
+        var sums = given.GroupBy(s => s.Key).ToDictionary(g => g.Key, g => g.Sum(s => s.Value));
+        var maximums = ChargePanelStats.Compute(key => sums.GetValueOrDefault(key)).ToDictionary(r => r.Stat, r => r.Value);
+        Assert.Equal(ChargePanelStats.BaseMaximumCharges + combined, maximums[Stat.VirtualMaximumFrenzyCharges]);
+        Assert.Equal(ChargePanelStats.BaseMaximumCharges + combined, maximums[Stat.VirtualMaximumPowerCharges]);
+        Assert.Equal(ChargePanelStats.BaseMaximumCharges, maximums[Stat.VirtualMaximumEnduranceCharges]);
     }
 
     // One action-speed bucket (main) with Changing Seasons and the base-speed ceiling (this PR): a reversed 20% chill
