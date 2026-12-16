@@ -46,6 +46,7 @@ public sealed class SentinelModule : IModule
         GameEvents.InventoryPlacementRefusal.Add(id, SentinelItems.PlacementRefusal);
         GameEvents.InventoryPick.Add(id, SentinelItems.RefusedPick);
         SentinelUniques.Register(id, module);
+        SentinelClientMods.Register(id, module);
 
         // Sentinel Caches in the league's areas; the first one a character opens holds the Controller.
         SentinelCaches.Register(id);

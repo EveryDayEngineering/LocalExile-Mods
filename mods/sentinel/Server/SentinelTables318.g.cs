@@ -3,8 +3,8 @@
 // (github.com/brather1ng/RePoE, commit efe5aab20e, 2022-05-16): data/mods.json and data/base_items.json.
 // Checked against the 3.18.0 client's own Mods and BaseItemTypes (Steam depot 238961, manifest 3090089118614540992,
 // 2022-05-13): every level, weight and drop level matches.
-// Only rows that still exist in the 3.29 client's Mods table are listed; the client rows supply stats and values.
-// 3.18.0 affixes missing from 3.29 (not rollable without a client Mods row): SentinelAggroRadius1, SentinelAggroRadius2, SentinelAggroRadius3, SentinelDroneSentinelRewardChance1, SentinelDroneSentinelRewardChance2, SentinelDroneSentinelRewardChance3, SentinelLocalCharge1, SentinelLocalCharge2, SentinelLocalCharge3, SentinelLocalCharge4, SentinelLocalCharge5, SentinelReducedDifficulty1, SentinelReducedDifficulty2, SentinelReducedDifficulty3.
+// The client rows supply stats and values. The last 14 are missing from the 3.29 client's Mods table: the client half
+// appends them (SentinelClientMods), and without it they are not in the catalog and do not roll.
 // </auto-generated>
 
 namespace GameServer.Mods.Sentinel;
@@ -189,6 +189,20 @@ static class SentinelTables318
         new("SentinelSentinelResonatingOnUse1", false, 68, [("special_sentinel_mod", 0), ("default", 100)]),
         new("SentinelSentinelResonatingOnUse2", false, 75, [("special_sentinel_mod", 0), ("default", 100)]),
         new("SentinelSentinelResonatingOnUse3", false, 82, [("special_sentinel_mod", 0), ("default", 100)]),
+        new("SentinelAggroRadius1", true, 1, [("special_sentinel_mod", 0), ("default", 0)]),
+        new("SentinelAggroRadius2", true, 45, [("special_sentinel_mod", 0), ("default", 0)]),
+        new("SentinelAggroRadius3", true, 60, [("special_sentinel_mod", 0), ("default", 0)]),
+        new("SentinelLocalCharge1", true, 1, [("special_sentinel_mod", 0), ("default", 1400)]),
+        new("SentinelLocalCharge2", true, 7, [("special_sentinel_mod", 0), ("default", 1400)]),
+        new("SentinelLocalCharge3", true, 29, [("special_sentinel_mod", 0), ("default", 1400)]),
+        new("SentinelLocalCharge4", true, 55, [("special_sentinel_mod", 0), ("default", 1400)]),
+        new("SentinelLocalCharge5", true, 75, [("special_sentinel_mod", 0), ("default", 200)]),
+        new("SentinelReducedDifficulty1", false, 1, [("special_sentinel_mod", 0), ("default", 0)]),
+        new("SentinelReducedDifficulty2", false, 45, [("special_sentinel_mod", 0), ("default", 0)]),
+        new("SentinelReducedDifficulty3", false, 60, [("special_sentinel_mod", 0), ("default", 0)]),
+        new("SentinelDroneSentinelRewardChance1", false, 24, [("special_sentinel_mod", 0), ("sentinel_c", 0), ("default", 200)]),
+        new("SentinelDroneSentinelRewardChance2", false, 68, [("special_sentinel_mod", 0), ("sentinel_c", 0), ("default", 200)]),
+        new("SentinelDroneSentinelRewardChance3", false, 80, [("special_sentinel_mod", 0), ("sentinel_c", 0), ("default", 67)]),
     ];
 
     /// <summary>3.18.0 Sentinel bases: drop level and tags (BaseItemTypes ids under Metadata/Items/Sentinel/).</summary>

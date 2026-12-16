@@ -156,7 +156,7 @@ internal static class SentinelDeploy
         (Stat.SentinelDronePlayerGainsEvolutionShrineOnSummonMs, "SentinelEvolution"),
     ];
 
-    /// <summary>The charges a deployment fills to their maximum.</summary>
+    /// <summary>The charges a deployment fills to their maximum, for the stat's milliseconds ("for 15 seconds").</summary>
     static readonly (uint Stat, ChargeType Type)[] DeployCharges =
     [
         (Stat.SentinelDronePlayerGainsEnduranceChargeOnSummonMs, ChargeType.Endurance),
@@ -237,7 +237,7 @@ internal static class SentinelDeploy
         /// <summary>What the deployment gives its character, handed out on the area's next frame (timed buffs and
         /// charges change there): the buffs for so many milliseconds and the charges to fill.</summary>
         public List<(string Template, int Ms)>? Gifts;
-        public List<ChargeType>? Charges;
+        public List<(ChargeType Type, int Ms)>? Charges;
         /// <summary>The aura it uses while deployed (a BuffTemplates Id), and whether its character has it yet.</summary>
         public string? Aura;
         public bool AuraOn;
@@ -606,7 +606,7 @@ internal static class SentinelDeploy
             OnlyRare = Sum(Stat.LocalSentinelOnlyTagRare) != 0,
             OnlyRareOrUnique = Sum(Stat.LocalSentinelOnlyTagRareOrUnique) != 0,
             Pulse = PulseSeconds / Math.Max(.1, 1 + Tree(Stat.BaseCastSpeedPlusPct) / 100.0),
-            Range = variety.AggroRange * Math.Max(.1, 1 + Tree(Stat.MonsterAggroRadiusPlusPct) / 100.0),
+            Range = variety.AggroRange * Math.Max(.1, 1 + (Sum(Stat.MonsterAggroRadiusPlusPct) + Tree(Stat.MonsterAggroRadiusPlusPct)) / 100.0),
             PerPulse = Math.Clamp((1 + Tree(Stat.SentinelTagBeamNumberOfBeams)) * (1 + Tree(Stat.NumberOfChains)), 1, 50),
             SkipNormal = Tree(Stat.SentinelACannotTagNormal) != 0,
             SkipRare = Tree(Stat.SentinelCCannotTagRare) != 0,
@@ -630,7 +630,7 @@ internal static class SentinelDeploy
         foreach (var (stat, template) in DeployBuffs)
             if (Sum(stat) is int ms and > 0) (active.Gifts ??= []).Add((template, ms));
         foreach (var (stat, charge) in DeployCharges)
-            if (Sum(stat) > 0) (active.Charges ??= []).Add(charge);
+            if (Sum(stat) is int ms and > 0) (active.Charges ??= []).Add((charge, ms));
         foreach (var (stat, template) in DroneAuras)
             if (Sum(stat) > 0) { active.Aura = template; break; }
         active.NextPulse = now + active.Pulse;
@@ -816,8 +816,8 @@ internal static class SentinelDeploy
         {
             drone.Charges = null;
             var session = ChargesOf(player);
-            foreach (var type in charges)
-                session.Enqueue(new ChargeEvent.Grant(type, session.Limits(type).Maximum, "Sentinel deployed"));
+            foreach (var (type, ms) in charges)
+                session.Enqueue(new ChargeEvent.Grant(type, session.Limits(type).Maximum, "Sentinel deployed") { DurationMs = ms });
         }
         if (drone.Aura is { } aura && !drone.AuraOn)
         {

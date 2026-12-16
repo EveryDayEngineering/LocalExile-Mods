@@ -24,6 +24,9 @@
     "overlays": [
       "Metadata/UI/Mods/sentinel/SentinelAssembly.ui"
     ],
+    "datPatches": [
+      "patches/sentinel.datpatch.json"
+    ],
     "replaces": [],
     "rawAccess": false,
     "serverHalf": {

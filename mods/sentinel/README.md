@@ -24,14 +24,15 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
   - Apex: only rare and unique enemies, one more of them than at launch (3.18.0e).
   - The Sentinel's modifiers add duration, enemy limit, Empowerment, item quantity and rarity, and reward chances.
   - Chaining Sentinels hop from an empowered enemy to the next one, and chaining range modifiers lengthen the hop.
-  - Deploying can grant the character a shrine buff, Adrenaline, Tailwind, Unholy Might or charges, and a Sentinel
-    with an aura modifier grants its level 20 aura while it stays deployed. A refresh modifier can give the Sentinel
-    another deployment in the area.
+  - Deploying can grant the character a shrine buff, Adrenaline, Tailwind, Unholy Might or charges for the modifier's
+    duration, and a Sentinel with an aura modifier grants its level 20 aura while it stays deployed. A refresh
+    modifier can give the Sentinel another deployment in the area.
   - An upgrade modifier can turn a Normal enemy Rare when the Sentinel empowers it.
   - Sentinels cannot empower bosses that leave without dropping items: Piety in The Crematorium (3.18.0b), and
     Malachai, The Nightmare, and Catarina, Master of Undeath, in their first phase (3.18.0e).
-- **Empowerment**: an empowered enemy recovers to full life, grows larger and glows in its Sentinel's color. It gives
-  more item quantity, rarity and experience, deals more damage and is tougher.
+- **Empowerment**: a beam in the Sentinel's color strikes the enemy, which recovers to full life, grows larger and
+  glows in that color. It gives more item quantity, rarity and experience, deals more damage and is tougher. The
+  rewards it won show as symbols above it until it dies.
 - **Sentinel Controller**: the first Sentinel Cache a character opens holds the Controller. Using it opens its power
   tree (the `'` key). Empowered enemies give Sentinel Power when they die, twice as much from Apex Sentinels, and the
   filaments power the slots and the tree's bonuses.
@@ -72,21 +73,20 @@ GGG never published these values. Every number below is ours and may change.
   special base to 40%, the Amplifying core the tier upgrade and the Augmenting core the added modifier.
 - **Recombinators**: a modifier moves a tier at 10%, and a recombinator-only modifier is added at 4%.
 - **Chaining**: a chain hops 35 grid cells before chaining range modifiers.
-- **Deployment charges**: they last the character's charge duration, not the 15 seconds the modifier names, because
-  the server grants charges with one shared duration.
+- **Apex level rewards** (3.18.0e): Apex Sentinels give rare and unique enemies 0.4% more rewards per monster level.
+- **Beams**: a beam shows for 0.5 seconds from a Stalker, 0.8 from a Pandemonium and 1.2 from an Apex Sentinel.
 
-## Assembly window
+## Client half
 
-The assembly window is the optional client half, `sentinel.Client.dll`, for LocalExile-ClientExtender (LECE) 1.7.0 or
-later. The 3.29 client has no Sentinel assembly window of its own. Without it, right-clicking a Power Core or a
-Recombinator lists the candidates in chat, and `/assemble <first> <second>` combines two of them.
+The client half is optional and needs LocalExile-ClientExtender (LECE) 1.7.0 or later. It adds:
 
-## Not built yet
-
-- Reward icons over empowered enemies, and the beam's visual.
-- The 14 Sentinel modifiers that the current client no longer has.
-- The extra rewards Apex Sentinels add to rare and unique enemies by their level (3.18.0e): GGG never published how
-  much.
+- **The assembly window** (`sentinel.Client.dll`): the 3.29 client has no Sentinel assembly window of its own.
+  Without it, right-clicking a Power Core or a Recombinator lists the candidates in chat, and
+  `/assemble <first> <second>` combines two of them.
+- **The 14 Sentinel modifiers the 3.29 client no longer has** (`patches/sentinel.datpatch.json`), with their 3.18.0
+  values: Hostile, Insistent and Combative (aggro radius), Ample to Capacious (+1 to +10 charges), of Reprieve, of
+  Solace and of Serenity (reduced Empowerment), and of Mystery (Sentinel reward chance). The server rolls them only
+  when its own client has the patch merged; then every player needs the client half.
 
 ## Other leagues
 
@@ -100,8 +100,8 @@ The mod runs only in leagues that list it. To add Sentinels to another league, a
 ## Compatibility
 
 Requires a LocalExile build whose item serializer sends the SentinelDrone item component
-([LocalExile#2347](https://github.com/LocalExile/LocalExile/pull/2347)). Without it the client cannot be sent Sentinel
-items.
+([LocalExile#2347](https://github.com/LocalExile/LocalExile/pull/2347)) and whose charge grants can name their own
+duration ([LocalExile#2417](https://github.com/LocalExile/LocalExile/pull/2417)).
 
 Because this mod adds the `Sentinel` league, installing, enabling, or disabling it requires restarting the LocalExile
 servers.
