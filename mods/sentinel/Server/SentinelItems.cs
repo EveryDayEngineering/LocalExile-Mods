@@ -161,7 +161,10 @@ internal static class SentinelItems
         return [.. chosen.OrderBy(c => c.Prefix ? 0 : 1).Select(c => c.Mod.Roll(ModSection.Explicit, rng))];
     }
 
-    static int WeightFor(SentinelTables318.Affix affix, string[] tags)
+    /// <summary>The 3.18.0 spawn tags of a Sentinel base, or null for a base not in 3.18.0.</summary>
+    internal static string[]? TagsOf(string baseId) => Bases318.TryGetValue(baseId, out var base318) ? base318.Tags : null;
+
+    internal static int WeightFor(SentinelTables318.Affix affix, string[] tags)
     {
         foreach (var (tag, weight) in affix.Weights)
             if (Array.IndexOf(tags, tag) >= 0) return weight;

@@ -34,6 +34,8 @@ public sealed class SentinelModule : IModule
             SentinelCaches.Clear();
             SentinelController.Clear();
             SentinelItems.Clear();
+            SentinelAssembly.Clear();
+            SentinelModText.Clear();
         }));
 
         InstanceEvents.LeagueCategory.Add(id, _ => SentinelLake);
@@ -53,5 +55,8 @@ public sealed class SentinelModule : IModule
 
         // Deploying: the SentinelRules HUD, the drones, empowerment and its rewards.
         SentinelDeploy.Register(id, module);
+
+        // The Sentinel Assembly: Power Cores combine two Sentinels, Recombinators two items of one class.
+        SentinelAssembly.Register(id);
     }
 }
