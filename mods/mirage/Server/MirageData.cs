@@ -204,6 +204,9 @@ static class MirageData
         [22460] = 1,      // map_breach_faridun_empowered_monsters
         [22587] = 10,     // map_breach_hiveblood_quantity_+%
         [22451] = 25,     // map_faridun_village_encounter_chance_%
+        // Not in 3.30's list (the wiki's Mirage page names the effect, not the chance): estimates.
+        [22454] = 30,     // map_abyss_faridun_spire_%_chance_to_drop_special_abyss_belt
+        [22376] = 25,     // map_blueprints_drop_with_additional_special_implicit_%_chance
     };
 
     public static Wish? ByRow(int row) =>
