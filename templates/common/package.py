@@ -1,5 +1,6 @@
 """Build and verify one standalone LocalExile server mod."""
 import argparse
+from contextlib import suppress
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -31,13 +32,32 @@ def main():
         parser.error("personalize your starter first. See START-HERE.txt")
     if args.tag is not None and args.tag != f"{mod_id}-v{version}":
         parser.error(f"expected tag {mod_id}-v{version}")
+
+    root_projects = sorted(p.name for p in ROOT.glob("*.csproj") if p.is_file())
+    if root_projects:
+        parser.error(f"move {', '.join(root_projects)} into Server/ (or tools/ for a script mod)")
+    root_scripts = sorted(p.name for p in ROOT.iterdir() if p.is_file() and p.suffix.lower() == ".cs")
+    if root_scripts:
+        parser.error(f"move {', '.join(root_scripts)} directly into Server/")
+
     server = ROOT / "Server"
-    project = server / f"{mod_id}.csproj"
-    script = not project.is_file()
-    if script:
+    if not server.is_dir():
+        parser.error("put your C# files directly in Server/")
+    server_projects = sorted(p for p in server.glob("*.csproj") if p.is_file())
+    if len(server_projects) > 1:
+        names = ", ".join(p.name for p in server_projects)
+        parser.error(f"keep only one .csproj in Server/ (found {names}; remove any leftover replace-me.csproj)")
+    if len(server_projects) == 1:
+        script = False
+        project = server_projects[0]
+        if project.name != f"{mod_id}.csproj":
+            parser.error(f"rename Server/{project.name} to Server/{mod_id}.csproj to match the mod ID")
+    else:
+        script = True
         project = ROOT / "tools" / f"{mod_id}.csproj"
-    if not project.is_file():
-        parser.error(f"missing {project}. Keep the project filename aligned with the mod ID")
+        if not project.is_file():
+            parser.error(f"missing {project}. Keep the project filename aligned with the mod ID")
+
     # Match the project's flat compile glob on both Windows and Linux.
     sources = []
     for path in server.rglob("*"):
@@ -50,14 +70,30 @@ def main():
     sources.sort()
     if not sources:
         parser.error("put your C# files directly in Server/")
-    subprocess.run(["dotnet", "build", str(project), "-c", "Release", "-p:Precompile=false",
-                    f"-p:LocalExileRoot={args.server.resolve()}"], check=True)
+
+    try:
+        subprocess.run(["dotnet", "build", str(project), "-c", "Release", "-p:Precompile=false",
+                        f"-p:LocalExileRoot={args.server.resolve()}"], check=True)
+    except FileNotFoundError:
+        parser.error("dotnet was not found. Install the .NET 10 SDK to build locally.")
 
     files = [manifest]
     settings = ROOT / "settings.json"
     if settings.is_file():
         files.append(settings)
-    files.extend(sources if script else [server / "bin" / "Release" / "net10.0" / f"{mod_id}.dll"])
+    if script:
+        files.extend(sources)
+    else:
+        assembly = data.get("assembly") or f"{mod_id}.dll"
+        bin_dir = server / "bin" / "Release" / "net10.0"
+        built_dll = bin_dir / assembly
+        if not built_dll.is_file():
+            found = sorted(p.name for p in bin_dir.glob("*.dll")) if bin_dir.is_dir() else []
+            detail = f" (found: {', '.join(found)})" if found else ""
+            parser.error(f"expected compiled assembly {built_dll} was not produced{detail}. "
+                         "Check AssemblyName and mod.json assembly.")
+        files.append(built_dll)
+
     output = ROOT / "out"
     output.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=output) as temp:
@@ -78,10 +114,11 @@ def main():
         try:
             checksum.replace(output / checksum.name)
         except OSError:
-            if previous.exists():
-                previous.replace(destination)
-            else:
-                destination.unlink()
+            with suppress(OSError):
+                if previous.exists():
+                    previous.replace(destination)
+                else:
+                    destination.unlink()
             raise
         print(f"Verified {output / package.name} and {checksum.name}")
 
