@@ -1,0 +1,69 @@
+"""Build and verify one standalone LocalExile server mod."""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parent
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server", type=Path, default=ROOT.parent / "LocalExile")
+    parser.add_argument("--archives", type=Path, default=ROOT.parent / "Archives")
+    parser.add_argument("--tag", help="reject a release tag that differs from mod.json")
+    args = parser.parse_args()
+    checker = args.archives.resolve() / "catalogue" / "discover.py"
+    if not checker.is_file():
+        parser.error("point --archives at a checkout of LocalExile/Archives")
+    check = [sys.executable, str(checker), "check", "--local", str(ROOT)]
+    # Use the catalogue's own rules before using manifest values in file paths.
+    subprocess.run(check, check=True)
+    manifest = ROOT / "mod.json"
+    data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    mod_id, version = data["id"], data["version"]
+    if args.tag is not None and args.tag != f"{mod_id}-v{version}":
+        parser.error(f"expected tag {mod_id}-v{version}")
+    server = ROOT / "Server"
+    project = server / f"{mod_id}.csproj"
+    script = not project.is_file()
+    if script:
+        project = ROOT / "tools" / f"{mod_id}.csproj"
+    if not project.is_file():
+        parser.error(f"missing {project}. Keep the project filename aligned with the mod ID")
+    sources = sorted(server.glob("*.cs"))
+    if not sources:
+        parser.error("put your C# files directly in Server/")
+    subprocess.run(["dotnet", "build", str(project), "-c", "Release", "-p:Precompile=false",
+                    f"-p:LocalExileRoot={args.server.resolve()}"], check=True)
+
+    files = [manifest]
+    settings = ROOT / "settings.json"
+    if settings.is_file():
+        files.append(settings)
+    files.extend(sources if script else [server / "bin" / "Release" / "net10.0" / f"{mod_id}.dll"])
+    output = ROOT / "out"
+    output.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=output) as temp:
+        package = Path(temp) / f"{mod_id}-{version}.zip"
+        with ZipFile(package, "w", ZIP_DEFLATED) as archive:
+            for path in files:
+                archive.write(path, path.name)
+        subprocess.run([*check, "--zip", str(package)], check=True)
+        digest = sha256(package.read_bytes()).hexdigest()
+        checksum = package.with_suffix(".zip.sha256")
+        checksum.write_text(digest + "\n", encoding="ascii")
+        package.replace(output / package.name)
+        checksum.replace(output / checksum.name)
+        print(f"Verified {output / package.name} and {checksum.name}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

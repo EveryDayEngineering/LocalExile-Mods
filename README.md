@@ -17,6 +17,9 @@ A mod is a folder with a `mod.json` and either C# scripts (`.cs` files), which t
 loads them, or a C# project, whose built `.dll` is published in the mod's releases. Most mods run in every league; one
 that is a league's own content runs only in the leagues that list it, and may bring that league with it.
 
+Want to host a server mod in your own GitHub repository? The optional [author templates](templates/README.md)
+include a working example, packaging checks and a draft release workflow for community discovery.
+
 ## To install a mod
 Use **Waypoint**, LocalExile's launcher. Its Browse panel lists this repository's mods and installs one with a click:
 from its release, or from its source when it has none. Its Mods panel turns them on and off and edits their settings.
