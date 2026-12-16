@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "settings": {
+    "passive": {
+      "type": "integer",
+      "default": 2,
+      "min": 1,
+      "max": 100,
+      "format": "multiplier",
+      "label": "Passive skill tree",
+      "description": "Multiplies passive skill points from character levels and quest/generic Books of Skill. 1 keeps the live values."
+    },
+    "ascendancy": {
+      "type": "integer",
+      "default": 2,
+      "min": 1,
+      "max": 100,
+      "format": "multiplier",
+      "label": "Ascendancy (Labyrinth)",
+      "description": "Multiplies the points from the four Labyrinth ascendancy awards. 1 keeps the live values."
+    },
+    "atlas": {
+      "type": "integer",
+      "default": 2,
+      "min": 1,
+      "max": 100,
+      "format": "multiplier",
+      "label": "Atlas passive tree",
+      "description": "Multiplies every Atlas passive point source: normal, unique and Nightmare map bonus objectives, Maven invitations, and pinnacle/memory Atlas Books of Skill. 1 keeps the live values."
+    },
+    "wildwood": {
+      "type": "integer",
+      "default": 2,
+      "min": 1,
+      "max": 100,
+      "format": "multiplier",
+      "label": "Wildwood ascendancy",
+      "description": "Multiplies the Wildwood descendancy layer's points (Primalist, Warden of the Maji, Warlock of the Mists). 1 keeps the live values."
+    },
+    "genesis": {
+      "type": "integer",
+      "default": 2,
+      "min": 1,
+      "max": 100,
+      "format": "multiplier",
+      "label": "Genesis Tree",
+      "description": "Multiplies the Genesis Tree points and unlock caps from Breach quests and gifts across all four sub-trees. 1 keeps the live values."
+    }
+  }
+}

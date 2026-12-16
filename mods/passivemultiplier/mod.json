@@ -1,0 +1,14 @@
+{
+  "id": "passivemultiplier",
+  "name": "Passive Multiplier",
+  "description": "Separate multipliers for every passive point source: the passive skill tree, ascendancy, the Atlas tree, Wildwood ascendancy and the Genesis Tree.",
+  "author": "Qblolz",
+  "version": "1.0.1",
+  "compatibleClientVersions": [
+    "0.9.0-beta"
+  ],
+  "kind": "feature",
+  "depends": ["Game", "Atlas", "Breach"],
+  "leagues": "all",
+  "enabled": true
+}
