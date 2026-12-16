@@ -43,7 +43,9 @@ python templates/create.py server-mod my-feature ../my-feature --name "My Featur
 ```
 
 Choose a permanent ID. The starter accepts 1–64 lowercase letters, digits, underscores or
-hyphens, beginning with a letter or digit. Avoid reserved Windows names. The last positional
+hyphens, beginning with a letter or digit. Avoid reserved Windows names and built-in
+LocalExile module names (such as `harvest`, `breach`, `delve`, `atlas`, `chat`, or `game`);
+Gateway refuses mods whose ID matches a core module. The last positional
 argument is a new or empty folder outside this checkout. The generator preserves
 `.git` and refuses any other existing content.
 

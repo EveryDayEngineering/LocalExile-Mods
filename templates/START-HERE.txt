@@ -6,7 +6,7 @@ This is a starter project for authors. Do not install the starter ZIP in Waypoin
 Choose one way to set up your project.
 
   1. With Python 3.12, open a terminal in this folder and run
-     python setup_mod.py
+     python setup_mod.py  (or python3 setup_mod.py on macOS/Linux)
      On Windows you can double-click Setup.cmd instead.
 
   2. Without Python, edit mod.json in a text editor. Replace the id, name,
@@ -15,7 +15,9 @@ Choose one way to set up your project.
      for the id better-stash. Keep the .csproj extension.
 
 Use 1-64 lowercase letters, digits, _ or - for your ID. Start with a letter
-or digit. Avoid Windows device names. Keep your ID after publishing.
+or digit. Avoid Windows device names and built-in LocalExile module names
+(such as harvest, breach, delve, atlas, chat or game) — use a distinctive
+prefix when needed. Keep your ID after publishing.
 
 Open Server/Greeting.cs and make the mod your own. Read README.md for testing,
 GitHub Desktop and release steps. Git ignores the setup files automatically.
