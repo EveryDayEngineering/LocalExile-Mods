@@ -20,4 +20,4 @@ Each multiplier applies independently to all players in every league. Existing o
 
 No chat commands. Hot reload updates the hooks and the online passive trees, Atlas points and Genesis Tree state; unloading restores the live hooks and level points.
 
-Requires LocalExile PR #2386 (`DescendancyCatalog.BonusPointsHook`) for the Wildwood multiplier; listed against the latest release, 0.8.0-beta, for now.
+Requires LocalExile 0.9.0-beta or later (for the passive, ascendancy, Atlas, Wildwood descendancy and Genesis Tree point hooks).

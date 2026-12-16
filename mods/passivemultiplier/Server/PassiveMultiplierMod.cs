@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using GameServer.Core.World;
 using GameServer.Modding;
 using GameServer.Modules.Atlas;
@@ -15,20 +16,28 @@ namespace LocalExile.Mods.PassiveMultiplier;
 public sealed class PassiveMultiplierMod : IMod, IDisposable
 {
     sealed record Choices(int Passive, int Ascendancy, int Atlas, int Wildwood, int Genesis);
+    sealed class RefreshFlag { public int Pending; }
 
     IModContext mod = null!;
+    readonly Lock stateLock = new();
+    bool disposed;
+    bool appliedLevel;
+    int appliedLevelPoints;
     int passive = 1, ascendancy = 1, atlas = 1, wildwood = 1, genesis = 1;
     Func<int, int>? bookHook;
     Func<AtlasPointRules.Source, int, int>? atlasHook;
     Func<string, int, int>? awardHook;
     Func<byte, int, int>? descendancyHook;
     Func<int, int, int, (int Earned, int Cap)>? genesisHook;
-    readonly HashSet<Player> pendingRefresh = [];
-    int appliedLevelPoints;
+    readonly ConditionalWeakTable<Player, RefreshFlag> pendingRefresh = [];
 
-    int BaseLevelPoints => Math.Clamp(global::SystemSettings.Default.PassivePointsPerLevel, 1, 100);
+    static int BaseLevelPoints => Math.Clamp(global::SystemSettings.Default.PassivePointsPerLevel, 1, 100);
     int TargetLevelPoints => (int)Math.Min(100, (long)BaseLevelPoints * passive);
-    static int Scaled(int points, int by, int max = 10_000) => (int)Math.Min(max, (long)points * by);
+    static int Scaled(int points, int by, int max = 10_000) =>
+        points <= 0 ? 0 : (int)Math.Clamp((long)points * by, 0, max);
+
+    static bool CanSend(Player player) => !player.Closed && !player.LeavingArea && player.Connection.PlayerSent;
+    static bool HasModule(Player player, string module) => global::Program.LeagueFor(player).Modules.Contains(module);
 
     public void Load(IModContext context)
     {
@@ -47,7 +56,7 @@ public sealed class PassiveMultiplierMod : IMod, IDisposable
 
         if (passive > 1)
         {
-            ApplyLevelPoints();
+            ApplyLevelPoints(notifyOthers: false);
             bookHook = points => points <= 0 ? points : Scaled(points, passive);
             QuestStaticRewards.BookPointsHook = bookHook;
         }
@@ -70,68 +79,114 @@ public sealed class PassiveMultiplierMod : IMod, IDisposable
         {
             genesisHook = (_, earned, cap) =>
             {
-                int scaledCap = Math.Max(0, Scaled(cap, genesis));
-                return (Math.Min(scaledCap, Math.Max(0, Scaled(earned, genesis))), scaledCap);
+                int scaledCap = Scaled(cap, genesis);
+                return (Math.Min(scaledCap, Scaled(earned, genesis)), scaledCap);
             };
             BreachGenesisTree.PointsHook = genesisHook;
         }
 
         context.Log($"multipliers: passive x{passive}, ascendancy x{ascendancy}, atlas x{atlas}, wildwood x{wildwood}, genesis x{genesis}");
-        bool refreshPassives = passive > 1 || ascendancy > 1 || wildwood > 1;
         foreach (var player in global::Program.InGame.Keys.ToList())
-        {
-            pendingRefresh.Add(player);
-            if (refreshPassives) _ = global::Game.SendPassives(player);
-        }
+            if (CanSend(player)) MarkPending(player);
 
         GameEvents.ClientReady.Add(context.Manifest.Id, async player =>
         {
-            if (passive <= 1 && ascendancy <= 1 && atlas <= 1 && wildwood <= 1 && genesis <= 1) return;
-            if (passive > 1 && ApplyLevelPoints()) await global::Game.SendPassives(player);
-            if (atlas > 1) await SyncAtlas(player, "entering an area");
-            if (genesis > 1) await BreachGenesisTree.SyncStateAsync(player, "Passive Multiplier");
+            if (Volatile.Read(ref disposed) || !context.Lifetime.IsActive || !CanSend(player)) return;
+            if (passive > 1 && ApplyLevelPoints(notifyOthers: true))
+            {
+                ConsumePending(player);
+                await SafeSendAsync(player, () => global::Game.SendPassives(player), "passives");
+            }
+            if (atlas > 1 && HasModule(player, "Atlas"))
+                await SafeSendAsync(player, () => SyncAtlas(player, "entering an area"), "Atlas points");
+            if (genesis > 1 && HasModule(player, "Breach"))
+                await SafeSendAsync(player, () => BreachGenesisTree.SyncStateAsync(player, "Passive Multiplier"), "Genesis Tree");
         });
         GameEvents.LevelUp.Add(context.Manifest.Id, (player, _, _) =>
         {
-            if (passive <= 1) return Task.CompletedTask;
-            return ApplyLevelPoints() ? global::Game.SendPassives(player) : Task.CompletedTask;
+            if (passive <= 1 || Volatile.Read(ref disposed) || !context.Lifetime.IsActive || !CanSend(player))
+                return Task.CompletedTask;
+            if (!ApplyLevelPoints(notifyOthers: true)) return Task.CompletedTask;
+            ConsumePending(player);
+            return SafeSendAsync(player, () => global::Game.SendPassives(player), "passives");
         });
         GameEvents.AreaTick.Add(context.Manifest.Id, _ => (ticking, _) =>
         {
-            bool levels = passive > 1 && ApplyLevelPoints();
-            bool pending = pendingRefresh.Remove(ticking);
+            if (Volatile.Read(ref disposed) || !context.Lifetime.IsActive) return Task.CompletedTask;
+            bool levels = passive > 1 && ApplyLevelPoints(notifyOthers: true);
+            bool pending = ConsumePending(ticking);
             return levels || pending ? Refresh(ticking, levels) : Task.CompletedTask;
         });
     }
 
-    bool ApplyLevelPoints()
+    void MarkPending(Player player) =>
+        Interlocked.Exchange(ref pendingRefresh.GetOrCreateValue(player).Pending, 1);
+
+    bool ConsumePending(Player player) =>
+        pendingRefresh.TryGetValue(player, out var flag) && Interlocked.Exchange(ref flag.Pending, 0) != 0;
+
+    bool ApplyLevelPoints(bool notifyOthers)
     {
         if (passive <= 1) return false;
-        int target = TargetLevelPoints;
-        if (Progression.PassivePointsPerLevel == target) return false;
-        Progression.PassivePointsPerLevel = target;
-        appliedLevelPoints = target;
+        lock (stateLock)
+        {
+            if (disposed || !mod.Lifetime.IsActive) return false;
+            int target = TargetLevelPoints;
+            if (Progression.PassivePointsPerLevel == target) return false;
+            Progression.PassivePointsPerLevel = target;
+            appliedLevelPoints = target;
+            appliedLevel = true;
+        }
+        if (notifyOthers)
+            foreach (var online in global::Program.InGame.Keys)
+                if (CanSend(online)) MarkPending(online);
         return true;
     }
 
     async Task Refresh(Player player, bool levels)
     {
-        if (!mod.Lifetime.IsActive || player.Closed || player.LeavingArea) return;
-        if (levels || passive > 1 || ascendancy > 1 || wildwood > 1) await global::Game.SendPassives(player);
-        if (atlas > 1) await SyncAtlas(player, "mod reload");
-        if (genesis > 1) await BreachGenesisTree.SyncStateAsync(player, "Passive Multiplier");
+        if (Volatile.Read(ref disposed) || !mod.Lifetime.IsActive || !CanSend(player)) return;
+        if (levels || passive > 1 || ascendancy > 1 || wildwood > 1)
+            await SafeSendAsync(player, () => global::Game.SendPassives(player), "passives");
+        if (atlas > 1 && HasModule(player, "Atlas"))
+            await SafeSendAsync(player, () => SyncAtlas(player, "mod reload"), "Atlas points");
+        if (genesis > 1 && HasModule(player, "Breach"))
+            await SafeSendAsync(player, () => BreachGenesisTree.SyncStateAsync(player, "Passive Multiplier"), "Genesis Tree");
     }
 
     static async Task SyncAtlas(Player player, string reason)
     {
-        if (player.Closed || player.LeavingArea) return;
+        if (!CanSend(player)) return;
         var data = global::Program.WorldOf(player).AccountData;
         if (AtlasModule.ExpectedAtlasPassivePoints(player, data) <= player.Character.AtlasPassivePoints) return;
         await AtlasModule.SyncAtlasPassivePoints(player, $"Passive Multiplier ({reason})");
     }
 
+    static async Task SafeSendAsync(Player player, Func<Task> send, string what)
+    {
+        if (!CanSend(player)) return;
+        try { await send(); }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[mods] passivemultiplier: {what} refresh skipped: {ex.Message}");
+        }
+    }
+
     public void Dispose()
     {
+        bool restoreLevels = false;
+        lock (stateLock)
+        {
+            if (disposed) return;
+            disposed = true;
+            if (appliedLevel && Progression.PassivePointsPerLevel == appliedLevelPoints)
+            {
+                Progression.PassivePointsPerLevel = BaseLevelPoints;
+                restoreLevels = true;
+            }
+            appliedLevel = false;
+        }
+
         if (bookHook is not null && ReferenceEquals(QuestStaticRewards.BookPointsHook, bookHook))
             QuestStaticRewards.BookPointsHook = null;
         if (atlasHook is not null && ReferenceEquals(AtlasPointRules.PointsHook, atlasHook))
@@ -143,16 +198,19 @@ public sealed class PassiveMultiplierMod : IMod, IDisposable
         if (genesisHook is not null && ReferenceEquals(BreachGenesisTree.PointsHook, genesisHook))
             BreachGenesisTree.PointsHook = null;
 
-        if (passive > 1 && Progression.PassivePointsPerLevel == appliedLevelPoints)
-            Progression.PassivePointsPerLevel = BaseLevelPoints;
-        bool refreshPassives = passive > 1 || ascendancy > 1 || wildwood > 1;
-        if (refreshPassives || genesis > 1)
+        pendingRefresh.Clear();
+
+        bool refreshPassives = restoreLevels || bookHook is not null || awardHook is not null || descendancyHook is not null;
+        bool refreshGenesis = genesisHook is not null;
+        if (!refreshPassives && !refreshGenesis) return;
+
+        foreach (var player in global::Program.InGame.Keys.ToList())
         {
-            foreach (var player in global::Program.InGame.Keys.ToList())
-            {
-                if (refreshPassives) _ = global::Game.SendPassives(player);
-                if (genesis > 1) _ = BreachGenesisTree.SyncStateAsync(player, "Passive Multiplier unloaded");
-            }
+            if (!CanSend(player)) continue;
+            if (refreshPassives)
+                _ = SafeSendAsync(player, () => global::Game.SendPassives(player), "passives unload");
+            if (refreshGenesis && HasModule(player, "Breach"))
+                _ = SafeSendAsync(player, () => BreachGenesisTree.SyncStateAsync(player, "Passive Multiplier unloaded"), "Genesis Tree unload");
         }
     }
 }
