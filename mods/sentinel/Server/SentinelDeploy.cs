@@ -49,6 +49,11 @@ internal static class SentinelDeploy
     /// <summary>Seconds between a drone's beams: its beam skill's cast time (SentinelTagBeamDrone1-3, 300/800/1200 ms).
     /// Stalker and Apex beam one enemy per pulse; a Pandemonium bursts once.</summary>
     static readonly double[] PulseSeconds = [.3, .8, 1.2];
+    /// <summary>The drone's own skill id for its beam skill (the drone varieties' GrantedEffects SentinelTagBeamDrone1-3,
+    /// granted in its create), so each pulse plays the drone's firing clip: a Stalker's quick cast_fast_01, and the
+    /// Pandemonium's and Apex's cast_slow_01, whose event surges the core (LifeBatteryOrb's orb_surge).</summary>
+    const ushort CastSkill = 0x4f20;
+    static readonly int?[] castEffects = new int?[3];
     // Estimated: the drone's speed in grid cells per second, how often it catches up with its owner, how far from its
     // spot it may drift before it moves, and the spot itself (cells behind and beside its owner's heading, about two
     // character widths away, as in 3.18).
@@ -223,6 +228,8 @@ internal static class SentinelDeploy
         /// <summary>Where its owner was at the last catch-up and which way they last went (a unit grid vector).</summary>
         public (int X, int Y) OwnerAt;
         public (double X, double Y) Heading = (.7071, .7071);
+        /// <summary>Whether the drone was created with its beam skill, so a pulse can play it.</summary>
+        public bool Casts;
         /// <summary>This pulse's beams, drawn once the enemies are empowered: from the drone (or, chaining, the enemy the
         /// beam hopped from) to each enemy.</summary>
         public readonly List<(uint From, (int X, int Y) FromAt, uint To, (int X, int Y) ToAt)> Beams = [];
@@ -456,6 +463,7 @@ internal static class SentinelDeploy
             visuals[type] = BuffRows.Find(Visuals[type]);
             beams[type] = ClientTables.TableOrNull("MiscBeams")?.First("Id", BeamIds[type]) is { Index: <= ushort.MaxValue } beam
                 ? (ushort)beam.Index : null;
+            castEffects[type] = ClientTables.TableOrNull("GrantedEffects")?.First("Id", $"SentinelTagBeamDrone{type + 1}")?.Index;
             if (ClientTables.TableOrNull("DroneTypes")?.First("Id", $"Drone{type + 1}") is { } row
                 && row.IntOrNull("__col2") is int variety
                 && Monsters.Find(variety) is { Supported: true, StateMachine: { } sm, StateMachineComponentIndex: >= 0 } drone
@@ -645,8 +653,10 @@ internal static class SentinelDeploy
         active.NextPulse = now + active.Pulse;
         active.NextFollow = now + FollowSeconds;
         await RegisterMonsterType(player, (ushort)variety.Row, level, "Sentinel drone type");
+        var cast = castEffects[type] is int effect ? SkillsFor(player).FindByRow(CastSkill, effect, level) : null;
+        active.Casts = cast is not null;
         var body = new MonsterObject(at.X, at.Y, 1, variety.ComponentsOrBase, StateMachine: States(active, now), Team: 0,
-            Stats: [(Stat.MaximumLife, 1), (Stat.HideMiniLifeBar, 1)])
+            Skills: cast is null ? null : [cast], Stats: [(Stat.MaximumLife, 1), (Stat.HideMiniLifeBar, 1)])
         {
             Chain = variety.Chain, LifeData = variety.LifeData, Blocking = false, IsMinion = true,
             BaseData = [(MonsterObject.OwnerKey, 0, player.Id)],
@@ -663,6 +673,10 @@ internal static class SentinelDeploy
             if (spend) await RefundCharge(player, equipped.Slot.Id, drone, mods);
             return false;
         }
+        // Its Actor basic_action "Emerge" plays emerge_01, whose event pops the red core open (LifeBatteryOrb's orb_pop).
+        if (SkillsFor(player).ActionSkillId("Emerge") is { } emerge)
+            await SendWorldRecord(player, active.Id, InstanceProtocol.ActionStartedNow(active.Id, at.X, at.Y, at.X, at.Y,
+                emerge, player.NextActionSequence(), 0x0800, active.Id), null);
 
         deploys.Active[type] = active;
         deploys.Slots[type] = Deployed;
@@ -1007,6 +1021,9 @@ internal static class SentinelDeploy
         }
     }
 
+    /// <summary>The drone's core, which its beams leave from (Drone1-3.ao's <c>sourcearcgroup</c> bone).</summary>
+    const string SourceBone = "aux_attach_jntBnd";
+
     /// <summary>Draws this pulse's beams (the client's ServerBeamEffect with the drone type's MiscBeams row, which
     /// follows the enemy) and removes each once it has shown.</summary>
     static async Task Beam(Player player, Drone drone)
@@ -1014,13 +1031,18 @@ internal static class SentinelDeploy
         if (drone.Beams.Count == 0) return;
         var drawn = drone.Beams.ToArray();
         drone.Beams.Clear();
+        // The drone plays its beam skill at the first enemy it beams itself: its firing animation and flare.
+        if (drone.Casts && Array.Find(drawn, b => b.From == drone.Id) is { From: not 0 } aim)
+            await SendWorldRecord(player, drone.Id, [.. InstanceProtocol.ActionEnded(drone.Id),
+                .. InstanceProtocol.ActionStarted(drone.Id, drone.At.X, drone.At.Y, aim.ToAt.X, aim.ToAt.Y, CastSkill,
+                    player.NextActionSequence(), player.MonsterOrderFlags, targetObjectId: aim.To)], null);
         if (beams[drone.Type] is not ushort row || player.Instance is not { } instance) return;
         foreach (var (from, fromAt, to, toAt) in drawn)
         {
             uint id = player.TakeObjectId();
             var create = InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(BeamEffectObject.TypePath),
                 new BeamEffectObject(fromAt.X, fromAt.Y, from, toAt.X * BeamEffectObject.WorldPerCell,
-                    toAt.Y * BeamEffectObject.WorldPerCell, to, row).Blob());
+                    toAt.Y * BeamEffectObject.WorldPerCell, to, row, from == drone.Id ? SourceBone : null).Blob());
             if (!await SendWorldCreate(player, id, () => create,
                 $"0x02bb {BeamIds[drone.Type]} 0x{id:x} from 0x{from:x} to 0x{to:x}", awaitBirth: false)) continue;
             await SendWorldRecord(player, id, InstanceProtocol.EnterWakeZone(id), null);
