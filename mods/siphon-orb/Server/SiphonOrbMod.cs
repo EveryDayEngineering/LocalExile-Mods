@@ -66,7 +66,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         _bridge = new NativeBridgeProtocol(HandleBridgeSelectAffixAsync, HandleBridgeCancelPickerAsync);
 
         // 1. Register both custom currencies into LocalExile's shared ItemCatalog runtime overlays.
-        RegisterCatalogOverlayIfAbsent(
+        RegisterCatalogOverlay(
             owner,
             SiphonProtocol.EmptyOrbBaseId,
             SiphonProtocol.EmptyOrbDisplayName,
@@ -77,7 +77,7 @@ public sealed class SiphonOrbMod : IMod, IDisposable
             StandardCurrencyComponents,
             mod.Log);
 
-        RegisterCatalogOverlayIfAbsent(
+        RegisterCatalogOverlay(
             owner,
             SiphonProtocol.ChargedOrbBaseId,
             SiphonProtocol.ChargedOrbDisplayName,
@@ -147,7 +147,16 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         _affixService = null;
     }
 
-    private void RegisterCatalogOverlayIfAbsent(
+    // Keep the no-existing-row path usable on hosts that predate merged catalogs.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool IsMergedOrbRow(string owner, ItemCatalog.BaseType type)
+    {
+        var table = MergedContentSnapshot.Current?.Map.Tables.GetValueOrDefault("BaseItemTypes");
+        return table is not null && type.Row >= table.StockRowCount
+            && table.Entries.Values.Any(e => e.ModId == owner && e.RowIndex == type.Row && e.Hash32 == type.Hash);
+    }
+
+    private void RegisterCatalogOverlay(
         string owner,
         string baseItemTypeId,
         string displayName,
@@ -159,8 +168,26 @@ public sealed class SiphonOrbMod : IMod, IDisposable
         Action<string> log)
     {
         ItemCatalog? items = Program.Items;
-        if (items is not null && (items.ById(baseItemTypeId) is not null || items.ByHash(typeHash) is not null))
+        var byId = items?.ById(baseItemTypeId);
+        var byHash = items?.ByHash(typeHash);
+        if (byId is not null || byHash is not null)
+        {
+            // A merged table can already contain our currency cloned from a plain stack.
+            // Keep its row and visuals, but include the stored modifier on charged orbs.
+            if (byId is null || !ReferenceEquals(byId, byHash) || byId.Id != baseItemTypeId
+                || byId.Hash != typeHash || byId.Class != SiphonProtocol.StackableCurrencyClassName
+                || byId.Width != 1 || byId.Height != 1 || byId.VisualIdentity != visualHash16
+                || byId.MaxStack != maxStack)
+                throw new InvalidOperationException($"Conflicting Siphon Orb base: {baseItemTypeId}");
+            if (byId.Components.SequenceEqual(components)) return;
+            if (!IsMergedOrbRow(owner, byId))
+                throw new InvalidOperationException($"Unverified Siphon Orb row: {baseItemTypeId}");
+            var corrected = byId with { Components = components };
+            _handles.Add(ItemCatalog.RegisterOverlay(owner, corrected, new ItemCatalog.BaseTypeOverlayOptions(
+                VisualIdentityId: visualIdentityId, CurrencyAction: SiphonProtocol.MagicOrRareTargetAction)));
+            log($"[siphon-orb] Restored {displayName} components on merged row {byId.Row}: {string.Join(", ", components)}");
             return;
+        }
 
         var baseType = new ItemCatalog.BaseType(
             Row: -1,
