@@ -10,31 +10,61 @@ This project is for fun and education only. It is intended for local gameplay wi
 
 # LocalExile-Mods
 Official mods for [LocalExile](https://github.com/LocalExile/LocalExile), the local server for the Path of Exile
-**3.29.3b** client. Every mod here is maintained with the project, and contributors and new contributors are welcome to
-add their own or improve one by pull request.
+**3.29.3c** and **3.29.3d** clients. Every mod here is maintained with the project; pull requests that fix or improve
+existing official mods are welcome.
+
+**Building a new mod?** Host it in **your own public GitHub repository** and list it automatically in
+[Waypoint](https://github.com/LocalExile/Waypoint) through LocalExile's mod discovery
+([LocalExile/Archives](https://github.com/LocalExile/Archives)) — no pull request to this repository is needed.
 
 A mod is a folder with a `mod.json` and either C# scripts (`.cs` files), which the LocalExile Gateway compiles when it
-loads them, or a C# project, whose built `.dll` is published in the mod's releases. Most mods run in every league; one
-that is a league's own content runs only in the leagues that list it, and may bring that league with it.
+loads them, or a C# project, whose built `.dll` is published in the mod's releases (with an optional
+[LocalExile Client Extender (LECE)](https://github.com/LocalExile/LocalExile-ClientExtender) client component). Most mods
+run in every league; one that is a league's own content runs only in the leagues that list it, and may bring that league
+with it.
 
-## Create your own mod
+## Publish your own mod
 
-Host a server mod in your own GitHub repository and list it in Waypoint through Archives.
-Choose a starter, extract it and open `START-HERE.txt`. Each includes a working example and
-a GitHub workflow that checks your package and drafts releases.
+Keep new mods in your own public GitHub repository so you stay in full control of your code, releases, and updates.
+LocalExile's mod discovery automatically indexes eligible repositories and lists them in Waypoint's **Browse** panel:
+
+1. **Create a fresh public GitHub repository** (not a fork — discovery skips ordinary forks). Start from one of the
+   starter downloads below for a single server mod, or follow the
+   [Archives author guide](https://github.com/LocalExile/Archives/blob/main/catalogue/AUTHORS.md) for a custom single-mod
+   (`mod.json`) or multi-mod collection (`mods.json`) layout. Discovery supports both server mods and dual-side
+   [LECE](https://github.com/LocalExile/LocalExile-ClientExtender) mods (standalone client plugins and `RawAccess` stay
+   outside community discovery).
+2. **Build and test locally** against LocalExile (see the
+   [mod guide](https://github.com/LocalExile/LocalExile/blob/main/Agents/docs/dev/modding.md)).
+3. **Publish a stable GitHub release** tagged `<id>-v<version>` with `<id>-<version>.zip` attached (not a draft or
+   prerelease). GitHub supplies the SHA-256 digest automatically; if needed, attach `<id>-<version>.zip.sha256`.
+4. **Add the GitHub topic `localexile-mod`** under your repository's **About** settings.
+   [LocalExile/Archives](https://github.com/LocalExile/Archives) scans tagged repositories automatically (about once an
+   hour) and lists passing releases in Waypoint under **All mods** and **Community mods**. Remove the topic at any time
+   to opt out.
+
+### Optional starter downloads
+
+Choose a starter for a single server mod, extract it, and open `START-HERE.txt`. Each includes a working example and a
+GitHub workflow that checks your package and drafts releases:
 
 | Starter | Best for |
 | --- | --- |
 | [Download Script Mod](https://github.com/LocalExile/LocalExile-Mods/releases/download/mod-starters/script-mod.zip) | Loose C# scripts compiled by the Gateway |
 | [Download Server Mod](https://github.com/LocalExile/LocalExile-Mods/releases/download/mod-starters/server-mod.zip) | A compiled C# project that ships a DLL |
 
-[Getting started](templates/README.md) · [SHA-256 checksums](https://github.com/LocalExile/LocalExile-Mods/releases/download/mod-starters/SHA256SUMS.txt)
+[Starter getting started](templates/README.md) · [Archives author guide](https://github.com/LocalExile/Archives/blob/main/catalogue/AUTHORS.md) · [SHA-256 checksums](https://github.com/LocalExile/LocalExile-Mods/releases/download/mod-starters/SHA256SUMS.txt)
+
+If your LECE client DLL generates effects at runtime, see
+[how to declare runtime assets](https://github.com/LocalExile/LocalExile-ClientExtender/blob/main/docs/guides/content-and-assets.md#effects-generated-by-a-client-dll)
+in your mod's `nativeClient` block.
 
 ## To install a mod
-Use **Waypoint**, LocalExile's launcher. Its Browse panel lists this repository's mods and installs one with a click:
-from its release, or from its source when it has none. Its Mods panel turns them on and off and edits their settings.
-Mods are not only here: anyone can keep mods in their own repository with the same layout and a `mods.json` index, publish
-their own releases, and add it to Waypoint's Browse panel by its URL. Waypoint also installs a mod folder from your disk.
+Use **[Waypoint](https://github.com/LocalExile/Waypoint)**, LocalExile's launcher. Its **Browse** panel lists both
+official mods from this repository and community mods discovered through
+[LocalExile/Archives](https://github.com/LocalExile/Archives), and installs one with a click. Its **Mods** panel turns
+them on and off and edits their settings. You can also add another repository by URL in Browse or install a mod folder
+from your disk.
 
 By hand, without Waypoint:
 1. Put the mod's folder into the `Mods/Binaries/` folder of your LocalExile (the extracted release, or a checkout), so it
@@ -47,9 +77,9 @@ By hand, without Waypoint:
 Each mod's own `README.md` says what it does, its chat commands, its settings and the LocalExile versions it works with.
 
 ## Releases
-Each mod is released on its own, from the tag `<id>-v<version>` (for example `gm-commands-v1.0.0`), with the asset
-`<id>-<version>.zip`: the folder that goes into `Mods/Binaries/<id>/`. The release notes say which LocalExile versions it
-works with. The maintainers publish the releases of the mods in this repository.
+Each official mod here is released on its own, from the tag `<id>-v<version>` (for example `gm-commands-v1.0.0`), with the
+asset `<id>-<version>.zip`: the folder that goes into `Mods/Binaries/<id>/`. The release notes say which LocalExile
+versions it works with. The maintainers publish the releases of the mods in this repository.
 
 ## Mods
 
@@ -106,6 +136,14 @@ works with. The maintainers publish the releases of the mods in this repository.
 <!-- mods-table:end -->
 
 ## Contributing
-People and AI agents are both welcome. Start with [AGENTS.md](AGENTS.md): how a mod is laid out, the rules, and how to
-open a pull request. How mods work (hooks, settings, reloading) is in LocalExile's
-[mod guide](https://github.com/LocalExile/LocalExile/blob/main/Agents/docs/dev/modding.md).
+People and AI agents are both welcome.
+
+- **New mods:** Publish in your own public GitHub repository and opt into mod discovery with the `localexile-mod` topic
+  (see [Publish your own mod](#publish-your-own-mod) and the
+  [Archives author guide](https://github.com/LocalExile/Archives/blob/main/catalogue/AUTHORS.md)) rather than opening a
+  pull request here.
+- **Fixes and improvements to existing official mods:** Start with [AGENTS.md](AGENTS.md) for the repository layout,
+  rules, and pull request guidelines.
+- **Modding reference:** How mods work (hooks, settings, reloading, and client extensions) is in LocalExile's
+  [mod guide](https://github.com/LocalExile/LocalExile/blob/main/Agents/docs/dev/modding.md) and the
+  [LECE repository](https://github.com/LocalExile/LocalExile-ClientExtender).
