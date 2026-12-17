@@ -364,11 +364,14 @@ internal static class SentinelDeploy
         {
             List<Deploys> characters;
             lock (all.Characters) characters = [.. all.Characters.Values];
+            // The aura icons its owner received from each drone.
+            List<(uint Owner, uint Drone)> shown = [];
             foreach (var deploys in characters)
                 for (int type = 0; type < 3; type++)
                     if (Interlocked.Exchange(ref deploys.Active[type], null) is { } drone)
                     {
                         deploys.Slots[type] = Spent;
+                        if (drone.AuraOn) shown.Add((drone.Owner.Id, drone.Id));
                         _ = RemoveOnUnload(drone.Owner, instance, drone.Id, (byte)type, currentRules);
                     }
             if (all.Area is { } area)
@@ -378,6 +381,7 @@ internal static class SentinelDeploy
                 {
                     Unempower(a, glows);
                     foreach (var player in players) RemoveBuffs(player);
+                    foreach (var (owner, drone) in shown) a.Buffs.ClearSource(owner, drone);
                 }
                 if (area.Driven && !area.Owned) area.Defer(Undo);
                 else Undo(area);
@@ -388,6 +392,7 @@ internal static class SentinelDeploy
         varieties = new MonsterCatalog.Variety?[3];
         Array.Clear(visuals);
         rewardDisplay = 0;
+        wormEffect = -1;
         symbols = [];
         rules = 0;
         host = null;
@@ -874,6 +879,7 @@ internal static class SentinelDeploy
             for (int type = 0; type < 3; type++)
             {
                 if (deploys.Active[type] is { } giving && Giving(giving)) Give(player, giving, now);
+                else if (deploys.Active[type] is { AuraOn: true } shining) ShowAuras(player, shining);
                 if (deploys.Active[type] is { } arriving && (arriving.Refill || arriving.Packs)) await Arrive(player, arriving);
                 if (deploys.Active[type] is not { } drone) continue;
                 if (now < drone.NextPulse && now < drone.Until)
@@ -991,8 +997,8 @@ internal static class SentinelDeploy
                 {
                     double angle = turn + i * Math.Tau / count + (Random.Shared.NextDouble() - .5) * .8;
                     double reach = PackInner + Random.Shared.NextDouble() * (PackOuter - PackInner);
-                    var spot = player.Layout.Validated((centre.X + (int)Math.Round(Math.Cos(angle) * reach),
-                        centre.Y + (int)Math.Round(Math.Sin(angle) * reach)));
+                    if (Ground(player, (centre.X + (int)Math.Round(Math.Cos(angle) * reach),
+                        centre.Y + (int)Math.Round(Math.Sin(angle) * reach))) is not { } spot) continue;
                     await SpawnMonster(player, variety, level, MonsterRarity.Normal, spot.X, spot.Y, unrisen: false,
                         alone: true, rotation: (float)(Random.Shared.NextDouble() * Math.Tau), bulk: true);
                 }
@@ -1020,15 +1026,22 @@ internal static class SentinelDeploy
         {
             drone.AuraOn = true;
             foreach (string aura in drone.Auras)
-                if (AuraOf(aura) is { } spec)
-                {
-                    GainTimedBuff(player, spec.Stats, Math.Max(.1, drone.Until - now));
-                    // The drone draws the aura and its owner shows the aura's icon, received from the drone.
-                    player.Area.Buffs.Set(drone.Id, new(spec.Row, drone.Id, AuraSource: true, DisplayState: 0)
-                        { AuraRadius = AuraRadius, AuraFilter = AuraAllies });
-                    player.Area.Buffs.Set(player.Id, new(spec.Row, drone.Id));
-                }
+                if (AuraOf(aura) is { } spec) GainTimedBuff(player, spec.Stats, Math.Max(.1, drone.Until - now));
+            ShowAuras(player, drone);
         }
+    }
+
+    /// <summary>The drone draws its auras and its owner shows their icons, received from the drone. Stated again every
+    /// tick: a retired combat (a reload, an ascendancy or Rage policy change) ends every buff the player shows.</summary>
+    static void ShowAuras(Player player, Drone drone)
+    {
+        foreach (string aura in drone.Auras)
+            if (AuraOf(aura) is { } spec)
+            {
+                player.Area.Buffs.Keep(drone.Id, new(spec.Row, drone.Id, AuraSource: true, DisplayState: 0)
+                    { AuraRadius = AuraRadius, AuraFilter = AuraAllies });
+                player.Area.Buffs.Keep(player.Id, new(spec.Row, drone.Id));
+            }
     }
 
     /// <summary>The Basilisk's petrified enemies whose time is up move again.</summary>
@@ -1246,28 +1259,40 @@ internal static class SentinelDeploy
     /// neither items nor experience. The wiki does not say when; ours: where each enemy it empowered dies.</summary>
     static async Task SpawnWorms(Player player, List<((int X, int Y) At, byte Level)> deaths)
     {
-        if (!CanAct(player) || ClientTables.TableOrNull("GrantedEffects")?.First("Id", "SSMSentinelSummonWorm") is not { } effect)
-            return;
+        if (wormEffect < 0)
+            wormEffect = ClientTables.TableOrNull("GrantedEffects")?.First("Id", "SSMSentinelSummonWorm")?.Index ?? int.MaxValue;
+        if (!CanAct(player) || wormEffect == int.MaxValue) return;
         var skills = SkillsFor(player);
         // In bulk (no wait for each birth) and counted once. The worms give nothing and do not hold the area uncleared.
         using (HoldMonstersRemaining(player))
             foreach (var (at, level) in deaths)
             {
-                if (skills.MonsterSummon(effect.Index, Math.Clamp((int)level, 1, 100)) is not { } summon
+                if (skills.MonsterSummon(wormEffect, Math.Clamp((int)level, 1, 100)) is not { } summon
                     || Monsters.Find(summon.Variety) is not { Supported: true } worm)
                 {
                     host?.Log($"Sentinel: no Blood Worm for SSMSentinelSummonWorm at level {level}");
-                    return;
+                    continue;
                 }
                 for (int i = 0; i < Math.Max(1, summon.Count); i++)
-                {
-                    var spot = player.Layout.Validated((at.X + Random.Shared.Next(-3, 4), at.Y + Random.Shared.Next(-3, 4)));
-                    await SpawnMonster(player, worm, level, MonsterRarity.Normal, spot.X, spot.Y, unrisen: false, alone: true,
-                        bulk: true, owned: (_, body) => { body.NoRewards = true; body.ExcludedFromRemaining = true; });
-                }
+                    if (Ground(player, (at.X + Random.Shared.Next(-3, 4), at.Y + Random.Shared.Next(-3, 4))) is { } spot)
+                        await SpawnMonster(player, worm, level, MonsterRarity.Normal, spot.X, spot.Y, unrisen: false, alone: true,
+                            bulk: true, owned: (_, body) => { body.NoRewards = true; body.ExcludedFromRemaining = true; });
             }
         await SendRemainingMonsters(player);
     }
+
+    // SSMSentinelSummonWorm's GrantedEffects row once looked up (int.MaxValue: this client has none).
+    static int wormEffect = -1;
+
+    /// <summary>Open ground at or near a spot, or none when the nearest is far off: the layout's last resort is the area's
+    /// entrance, where a worm, copy or pack monster does not belong.</summary>
+    static (int X, int Y)? Ground(Player player, (int X, int Y) at)
+    {
+        var spot = player.Layout.Validated(at);
+        return Math.Max(Math.Abs(spot.X - at.X), Math.Abs(spot.Y - at.Y)) <= GroundReach ? spot : null;
+    }
+
+    const int GroundReach = 20;
 
     /// <summary>At most this many deaths' worms each tick, and this many deaths waiting: an area-wide kill brings its worms
     /// over a few ticks instead of holding the character's tick, and a long fight's beyond the cap are dropped.</summary>
@@ -1282,7 +1307,7 @@ internal static class SentinelDeploy
         using (HoldMonstersRemaining(player))
             foreach (var (original, at) in copies)
             {
-                var spot = player.Layout.Validated((at.X + Random.Shared.Next(-4, 5), at.Y + Random.Shared.Next(-4, 5)));
+                if (Ground(player, (at.X + Random.Shared.Next(-4, 5), at.Y + Random.Shared.Next(-4, 5))) is not { } spot) continue;
                 uint copy = await SpawnMonster(player, original.Variety!, original.Level, original.Rarity, spot.X, spot.Y,
                     unrisen: false, alone: true, bulk: true);
                 if (copy == 0) continue;
