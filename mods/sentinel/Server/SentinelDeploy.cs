@@ -193,6 +193,18 @@ internal static class SentinelDeploy
     ];
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, BuffSpec?> Buffs = new();
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (BuffSpec Stats, ushort Row)?> AuraSpecs = new();
+    // A timed buff with this row gives its stats and no client buff (the core's own convention for stat-only grants).
+    const ushort StatsOnlyRow = ushort.MaxValue;
+    // The Sentinel aura templates' AuraRadius (60 for every one) and the ally/self aura filter of the client's auras.
+    const byte AuraRadius = 60;
+    const uint AuraAllies = 0x203;
+
+    /// <summary>A Sentinel aura's stats as a timed buff of their own, and its BuffDefinitions row. The drone is the aura's
+    /// source, as in 3.18: the player's own aura buffs (OwnAuras) replace every aura row whose source is the player, so a
+    /// buff from the player would vanish from the client at once.</summary>
+    static (BuffSpec Stats, ushort Row)? AuraOf(string template) => AuraSpecs.GetOrAdd(template, t =>
+        BuffOf(t) is { } spec ? (spec with { Row = StatsOnlyRow }, spec.Row) : null);
 
     /// <summary>A BuffTemplates row as this mod's own timed buff. The player's Unholy Might and Tailwind are worked out
     /// from has_unholy_might and has_tailwind, which the templates' buffs do not grant.</summary>
@@ -856,8 +868,8 @@ internal static class SentinelDeploy
             }
             foreach (string aura in deploys.EndedAuras)
                 // Another deployed Sentinel with the same aura keeps it.
-                if (!deploys.Active.Any(d => d is { AuraOn: true } && d.Auras.Contains(aura)) && BuffOf(aura) is { } spec)
-                    RemoveTimedBuffLocked(player, spec.Id);
+                if (!deploys.Active.Any(d => d is { AuraOn: true } && d.Auras.Contains(aura)) && AuraOf(aura) is { } spec)
+                    RemoveTimedBuffLocked(player, spec.Stats.Id);
             deploys.EndedAuras.Clear();
             for (int type = 0; type < 3; type++)
             {
@@ -941,8 +953,9 @@ internal static class SentinelDeploy
     }
 
     // Ours (3.18 published no numbers): a Pandemonium's packs, of four to six Normal monsters each, this far from the
-    // character in grid cells.
+    // character in grid cells, their monsters this far from the pack's centre.
     const int PandemoniumPacks = 2, PackDistance = 25;
+    const double PackInner = 3, PackOuter = 7;
 
     /// <summary>Packs of the area's own kinds of monster at its level, a short way from the character.</summary>
     static async Task SpawnPacks(Player player)
@@ -954,23 +967,34 @@ internal static class SentinelDeploy
         byte level = AreaLevel(player);
         var at = player.Walk.Position(AreaTime(player));
         // In bulk (no wait for each birth) and counted once, as core populates an area.
+        double first = Random.Shared.NextDouble() * Math.Tau;
         using (HoldMonstersRemaining(player))
             for (int pack = 0; pack < PandemoniumPacks; pack++)
             {
                 var variety = kinds[Random.Shared.Next(kinds.Count)];
-                // A centre on open ground: a few directions, else beside the character.
+                // A centre on open ground, the packs on different sides of the character: a few directions around
+                // its side, then nearer, then any side (a narrow passage), else beside the character.
                 var centre = at;
-                for (int tries = 0; tries < 8; tries++)
+                for (int tries = 0; tries < 12; tries++)
                 {
-                    double angle = Random.Shared.NextDouble() * Math.Tau;
-                    int cx = at.X + (int)Math.Round(Math.Cos(angle) * PackDistance), cy = at.Y + (int)Math.Round(Math.Sin(angle) * PackDistance);
+                    double angle = tries < 8
+                        ? first + pack * Math.Tau / PandemoniumPacks + (Random.Shared.NextDouble() - .5) * (1 + tries * .4)
+                        : Random.Shared.NextDouble() * Math.Tau;
+                    double distance = tries < 4 ? PackDistance : PackDistance * .6;
+                    int cx = at.X + (int)Math.Round(Math.Cos(angle) * distance), cy = at.Y + (int)Math.Round(Math.Sin(angle) * distance);
                     if (player.Layout.WalkableFor(cx, cy, 1)) { centre = (cx, cy); break; }
                 }
-                for (int i = Random.Shared.Next(4, 7); i > 0; i--)
+                // Its monsters loosely around the centre, each facing its own way.
+                int count = Random.Shared.Next(4, 7);
+                double turn = Random.Shared.NextDouble() * Math.Tau;
+                for (int i = 0; i < count; i++)
                 {
-                    var spot = player.Layout.Validated((centre.X + Random.Shared.Next(-4, 5), centre.Y + Random.Shared.Next(-4, 5)));
+                    double angle = turn + i * Math.Tau / count + (Random.Shared.NextDouble() - .5) * .8;
+                    double reach = PackInner + Random.Shared.NextDouble() * (PackOuter - PackInner);
+                    var spot = player.Layout.Validated((centre.X + (int)Math.Round(Math.Cos(angle) * reach),
+                        centre.Y + (int)Math.Round(Math.Sin(angle) * reach)));
                     await SpawnMonster(player, variety, level, MonsterRarity.Normal, spot.X, spot.Y, unrisen: false,
-                        alone: true, bulk: true);
+                        alone: true, rotation: (float)(Random.Shared.NextDouble() * Math.Tau), bulk: true);
                 }
             }
         await SendRemainingMonsters(player);
@@ -996,7 +1020,14 @@ internal static class SentinelDeploy
         {
             drone.AuraOn = true;
             foreach (string aura in drone.Auras)
-                if (BuffOf(aura) is { } spec) GainTimedBuff(player, spec, Math.Max(.1, drone.Until - now));
+                if (AuraOf(aura) is { } spec)
+                {
+                    GainTimedBuff(player, spec.Stats, Math.Max(.1, drone.Until - now));
+                    // The drone draws the aura and its owner shows the aura's icon, received from the drone.
+                    player.Area.Buffs.Set(drone.Id, new(spec.Row, drone.Id, AuraSource: true, DisplayState: 0)
+                        { AuraRadius = AuraRadius, AuraFilter = AuraAllies });
+                    player.Area.Buffs.Set(player.Id, new(spec.Row, drone.Id));
+                }
         }
     }
 
@@ -1351,7 +1382,12 @@ internal static class SentinelDeploy
     static async Task Expire(Player player, Deploys deploys, Drone drone, bool dismissed = false)
     {
         deploys.Active[drone.Type] = null;
-        if (drone.AuraOn) deploys.EndedAuras.AddRange(drone.Auras);
+        if (drone.AuraOn && drone.Auras.Count > 0)
+        {
+            deploys.EndedAuras.AddRange(drone.Auras);
+            // The icons of the auras it gave (the drone's own sources go with it).
+            if (player.Instance is { } area) area.World.Area.Buffs.ClearSource(player.Id, drone.Id);
+        }
         // The Controller lets a Pandemonium deploy more times per area and a dismissed Apex deploy again; a refresh
         // roll on the Sentinel lets it deploy once more.
         bool again = drone.Refresh || (dismissed && drone.Redeploy)
