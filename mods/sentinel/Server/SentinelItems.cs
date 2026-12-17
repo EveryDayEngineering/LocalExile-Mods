@@ -252,7 +252,7 @@ internal static class SentinelItems
         ("Metadata/Items/Currency/SentinelCurrencyMutate", 10),
         ("Metadata/Items/Currency/SentinelCurrencyUpgradeMod", 10),
         ("Metadata/Items/Currency/SentinelCurrencyAddMod", 10),
-        ("Metadata/Items/Currency/SentinelCurrencyArmour", 4),
+        ("Metadata/Items/Currency/SentinelCurrencyArmour", 3),
         ("Metadata/Items/Currency/SentinelCurrencyWeapon", 3),
         ("Metadata/Items/Currency/SentinelCurrencyJewellery", 3),
     ];
@@ -289,8 +289,20 @@ internal static class SentinelItems
         lock (player.Area.Monsters) player.Area.Monsters.TryGetValue(monster.ObjectId, out body);
         double quantity = LootModifiersOf(player, body, monster.Level, (monster.X, monster.Y)).MonsterQuantityWithPartyFactor;
         if (draw >= Math.Min(1, chance * Math.Min(quantity, MostQuantity))) return;
-        if (PickBase(ItemsFor(player), monster.Level, rng) is { } baseId && Create(player, baseId, PickRarity(rng), monster.Level, rng) is { } item)
+        if (PickBase(ItemsFor(player), monster.Level, rng) is { } baseId && Create(player, baseId, RarityFor(player, rng), monster.Level, rng) is { } item)
+        {
             roll.Made.Add(item);
+            if (SentinelController.Own(player, Stat.PctChanceToDuplicateDroppedSentinels) is var duplicate and > 0
+                && rng.Next(100) < duplicate)
+                roll.Made.Add(item);
+        }
+    }
+
+    static ItemRarity RarityFor(Player player, Random rng)
+    {
+        var rarity = PickRarity(rng);
+        return rarity == ItemRarity.Normal && SentinelController.Own(player, Stat.NormalSentinelsDropAsMagic) > 0
+            ? ItemRarity.Magic : rarity;
     }
 
     /// <summary>Ours: the most the player's item quantity and party multiply the Sentinel drop chance by.</summary>

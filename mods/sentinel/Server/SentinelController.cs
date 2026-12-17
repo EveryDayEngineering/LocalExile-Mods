@@ -77,6 +77,7 @@ internal static class SentinelController
     static Tree? tree;
     static bool loaded;
     static readonly Dictionary<string, State> states = new(StringComparer.OrdinalIgnoreCase);
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Player, SemaphoreSlim> GainGates = new();
     static IModuleContext? host;
 
     /// <summary>Gives every character the Controller and all three slots, whatever its tree powers.</summary>
@@ -107,6 +108,7 @@ internal static class SentinelController
             states.Clear();
         }
         (tree, loaded) = (null, false);
+        host = null;
     }
 
     static Tree? Layout()
@@ -531,25 +533,37 @@ internal static class SentinelController
         IReadOnlyDictionary<uint, int>? tag = null)
     {
         if (experience == 0 || Layout() is not { } t) return;
-        int monsterPct = tag?.GetValueOrDefault(Stat.MonsterSentinelExperiencePlusPct) ?? 0;
-        double more = 1 + monsterPct / 100.0;
-        more *= 1 + (Drone(player, type, Stat.SentinelTaggedSentinelExperiencePlusPct)
-            + (tag?.GetValueOrDefault(Stat.SentinelTaggedSentinelExperiencePlusPct) ?? 0)) / 100.0;
-        var state = StateOf(player);
-        uint power;
-        bool levelled;
-        lock (state)
+        var lifetime = host?.Lifetime;
+        if (lifetime is not { IsActive: true }) return;
+        long generation = lifetime.Generation;
+        var gate = GainGates.GetValue(player, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
         {
-            int before = Level(t, state.Power);
-            state.Power = (uint)Math.Min((double)t.Levels[^1], state.Power + Math.Round(experience * Math.Max(0, more)));
-            state.Dirty = true;
-            power = state.Power;
-            levelled = Level(t, power) > before;
+            if (host?.Lifetime is not { IsActive: true } live || live.Generation != generation || player.Closed) return;
+            int monsterPct = tag?.GetValueOrDefault(Stat.MonsterSentinelExperiencePlusPct) ?? 0;
+            double more = 1 + monsterPct / 100.0;
+            more *= 1 + (Drone(player, type, Stat.SentinelTaggedSentinelExperiencePlusPct)
+                + (tag?.GetValueOrDefault(Stat.SentinelTaggedSentinelExperiencePlusPct) ?? 0)) / 100.0;
+            var state = StateOf(player);
+            uint power;
+            bool levelled;
+            lock (state)
+            {
+                int before = Level(t, state.Power);
+                state.Power = (uint)Math.Min((double)t.Levels[^1], state.Power + Math.Round(experience * Math.Max(0, more)));
+                state.Dirty = true;
+                power = state.Power;
+                levelled = Level(t, power) > before;
+            }
+            if (host?.Lifetime is not { IsActive: true } sending || sending.Generation != generation) return;
+            await Send(player, PowerMessage(power), $"Sentinel Power {power} (level {Level(t, power)})");
+            if (!levelled) return;
+            if (host?.Lifetime is not { IsActive: true } saving || saving.Generation != generation) return;
+            Save(player);
+            await SentinelDeploy.Hud(player, [LevelUpEffect]);
         }
-        await Send(player, PowerMessage(power), $"Sentinel Power {power} (level {Level(t, power)})");
-        if (!levelled) return;
-        Save(player);
-        await SentinelDeploy.Hud(player, [LevelUpEffect]);
+        finally { gate.Release(); }
     }
 
     /// <summary>Using the Controller: it is consumed and the Sentinel slots of the HUD and tree become the player's.</summary>

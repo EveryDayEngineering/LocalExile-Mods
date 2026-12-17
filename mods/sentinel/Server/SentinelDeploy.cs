@@ -253,8 +253,8 @@ internal static class SentinelDeploy
         /// charges change there): the buffs for so many milliseconds and the charges to fill.</summary>
         public List<(string Template, int Ms)>? Gifts;
         public List<(ChargeType Type, int Ms)>? Charges;
-        /// <summary>The aura it uses while deployed (a BuffTemplates Id), and whether its character has it yet.</summary>
-        public string? Aura;
+        /// <summary>The auras it uses while deployed (BuffTemplates Ids), and whether its character has them yet.</summary>
+        public List<string> Auras = [];
         public bool AuraOn;
         /// <summary>What every enemy it empowers gets, kept on the monster as its temporary stats under
         /// <see cref="TagKey"/>: the combat stats, <see cref="Stat.MonsterSlainExperiencePlusPct"/> and the reward-chance
@@ -633,9 +633,10 @@ internal static class SentinelDeploy
             Burst = type == 1 || Sum(Stat.LocalSentinelOnlyOneUse) != 0,
             OnlyRare = Sum(Stat.LocalSentinelOnlyTagRare) != 0,
             OnlyRareOrUnique = Sum(Stat.LocalSentinelOnlyTagRareOrUnique) != 0,
-            Pulse = PulseSeconds[type] / Math.Max(.1, 1 + Tree(Stat.BaseCastSpeedPlusPct) / 100.0),
+            Pulse = PulseSeconds[type] / Math.Max(.1, 1 + (Sum(Stat.BaseCastSpeedPlusPct) + Tree(Stat.BaseCastSpeedPlusPct)) / 100.0),
             Range = variety.AggroRange * Math.Max(.1, 1 + (Sum(Stat.MonsterAggroRadiusPlusPct) + Tree(Stat.MonsterAggroRadiusPlusPct)) / 100.0),
-            PerPulse = Math.Clamp((1 + Tree(Stat.SentinelTagBeamNumberOfBeams)) * (1 + Tree(Stat.NumberOfChains)), 1, 50),
+            PerPulse = Math.Clamp((1 + Sum(Stat.SentinelTagBeamNumberOfBeams) + Tree(Stat.SentinelTagBeamNumberOfBeams))
+                * (1 + Sum(Stat.NumberOfChains) + Tree(Stat.NumberOfChains)), 1, 50),
             SkipNormal = Tree(Stat.SentinelACannotTagNormal) != 0,
             SkipRare = Tree(Stat.SentinelCCannotTagRare) != 0,
             Redeploy = Tree(Stat.SentinelCCanBeRedeployedAfterDismissal) != 0,
@@ -650,8 +651,8 @@ internal static class SentinelDeploy
             PetrifyMs = Sum(Stat.SentinelPetrifyTaggedMonstersMs),
         };
         if (active.Passive) active.TagsLeft = 0;
-        // Pandemonium beams chain between enemies, and chains from the Controller make the others' beams chain too.
-        if (active.Burst || Tree(Stat.NumberOfChains) > 0)
+        // Pandemonium beams chain between enemies, and chains on the Sentinel or the Controller make the others' beams chain too.
+        if (active.Burst || Sum(Stat.NumberOfChains) + Tree(Stat.NumberOfChains) > 0)
             active.ChainReach = ChainSpacing * Math.Max(0, 1 + (Sum(Stat.ChainingRangePlusPct) + Tree(Stat.ChainingRangePlusPct)) / 100.0);
         active.Refresh = Random.Shared.Next(100) < Sum(Stat.SentinelRefreshOnUseChancePct);
         active.UpgradeToRare = Sum(Stat.SentinelTagUpgradeTargetToRarePct) + Tree(Stat.SentinelTagUpgradeTargetToRarePct);
@@ -660,7 +661,7 @@ internal static class SentinelDeploy
         foreach (var (stat, charge) in DeployCharges)
             if (Sum(stat) is int ms and > 0) (active.Charges ??= []).Add((charge, ms));
         foreach (var (stat, template) in DroneAuras)
-            if (Sum(stat) > 0) { active.Aura = template; break; }
+            if (Sum(stat) > 0) active.Auras.Add(template);
         active.NextPulse = now + active.Pulse;
         active.NextFollow = now + FollowSeconds;
         await RegisterMonsterType(player, (ushort)variety.Row, level, "Sentinel drone type");
@@ -710,7 +711,9 @@ internal static class SentinelDeploy
             [Stat.MonsterDifficultyTankinessPlusPct] = (int)Math.Round(e),
             [Stat.FromLeagueItemQuantityPlusPctPermyriad] = quantity * 100,
             [Stat.FromLeagueItemRarityPlusPctPermyriad] = rarity * 100,
-            [Stat.MonsterSlainExperiencePlusPct] = (int)Math.Round(e) + sum(Stat.SentinelTaggedSentinelExperiencePlusPct),
+            // Core already applies MonsterSlainExperiencePlusPct to player/gem XP; sentinel_tagged_sentinel_experience_+%
+            // is carried separately for Sentinel Power gain, not added to player XP.
+            [Stat.MonsterSlainExperiencePlusPct] = (int)Math.Round(e),
         };
         // The Apex nodes' drawbacks for the enemies it empowers.
         if (tree(Stat.SentinelCTaggedOnslaught) != 0) stats[Stat.BaseShouldHaveOnslaughtFromStat] = 1;
@@ -725,8 +728,10 @@ internal static class SentinelDeploy
             if ((int)Math.Round(sum(stat) * more * (reward == Reward.Sentinel ? sentinels : 1)) is > 0 and var permillage)
                 stats[stat] = permillage;
         // Kept with the reward chances for the death: more rewards (Apex) and a chance to duplicate each.
-        if (tree(Stat.SentinelRewardCountPlusPct) is var count and > 0) stats[Stat.SentinelRewardCountPlusPct] = count;
-        if (tree(Stat.SentinelTagDuplicateRewardChancePct) is var duplicate and > 0) stats[Stat.SentinelTagDuplicateRewardChancePct] = duplicate;
+        int rewardCount = sum(Stat.SentinelRewardCountPlusPct) + tree(Stat.SentinelRewardCountPlusPct);
+        if (rewardCount > 0) stats[Stat.SentinelRewardCountPlusPct] = rewardCount;
+        int duplicateChance = sum(Stat.SentinelTagDuplicateRewardChancePct) + tree(Stat.SentinelTagDuplicateRewardChancePct);
+        if (duplicateChance > 0) stats[Stat.SentinelTagDuplicateRewardChancePct] = duplicateChance;
         return stats;
     }
 
@@ -813,7 +818,7 @@ internal static class SentinelDeploy
             Recover(player, deploys, now);
             foreach (string aura in deploys.EndedAuras)
                 // Another deployed Sentinel with the same aura keeps it.
-                if (!deploys.Active.Any(d => d is { AuraOn: true } && d.Aura == aura) && BuffOf(aura) is { } spec)
+                if (!deploys.Active.Any(d => d is { AuraOn: true } && d.Auras.Contains(aura)) && BuffOf(aura) is { } spec)
                     RemoveTimedBuffLocked(player, spec.Id);
             deploys.EndedAuras.Clear();
             for (int type = 0; type < 3; type++)
@@ -851,9 +856,9 @@ internal static class SentinelDeploy
         finally { deploys.Gate.Release(); }
     }
 
-    static bool Giving(Drone drone) => drone.Gifts is not null || drone.Charges is not null || (drone.Aura is not null && !drone.AuraOn);
+    static bool Giving(Drone drone) => drone.Gifts is not null || drone.Charges is not null || (drone.Auras.Count > 0 && !drone.AuraOn);
 
-    /// <summary>Gives a new deployment's buffs, charges and aura to its character, in the area's frame.</summary>
+    /// <summary>Gives a new deployment's buffs, charges and auras to its character, in the area's frame.</summary>
     static void Give(Player player, Drone drone, double now)
     {
         if (drone.Gifts is { } gifts)
@@ -869,10 +874,11 @@ internal static class SentinelDeploy
             foreach (var (type, ms) in charges)
                 session.Enqueue(new ChargeEvent.Grant(type, session.Limits(type).Maximum, "Sentinel deployed") { DurationMs = ms });
         }
-        if (drone.Aura is { } aura && !drone.AuraOn)
+        if (drone.Auras.Count > 0 && !drone.AuraOn)
         {
             drone.AuraOn = true;
-            if (BuffOf(aura) is { } spec) GainTimedBuff(player, spec, Math.Max(.1, drone.Until - now));
+            foreach (string aura in drone.Auras)
+                if (BuffOf(aura) is { } spec) GainTimedBuff(player, spec, Math.Max(.1, drone.Until - now));
         }
     }
 
@@ -1158,7 +1164,7 @@ internal static class SentinelDeploy
     static async Task Expire(Player player, Deploys deploys, Drone drone, bool dismissed = false)
     {
         deploys.Active[drone.Type] = null;
-        if (drone.AuraOn && drone.Aura is { } aura) deploys.EndedAuras.Add(aura);
+        if (drone.AuraOn) deploys.EndedAuras.AddRange(drone.Auras);
         // The Controller lets a Pandemonium deploy more times per area and a dismissed Apex deploy again; a refresh
         // roll on the Sentinel lets it deploy once more.
         bool again = drone.Refresh || (dismissed && drone.Redeploy)
@@ -1190,18 +1196,27 @@ internal static class SentinelDeploy
     static void Experience(ExperienceGain gain)
     {
         if (Tagged(gain.Player, gain.Monster.ObjectId) is not var (tag, type)) return;
-        if (tag.GetValueOrDefault(Stat.MonsterSlainExperiencePlusPct) is int pct and > 0)
-            gain.Experience = (uint)Math.Min(uint.MaxValue, gain.Experience * (1 + pct / 100.0));
         var player = gain.Player;
         var monster = gain.Monster;
         var powered = DeploysOf(player).Powered;
         lock (powered)
             if (!powered.Add(monster.ObjectId)) return;
         uint experience = gain.Experience;
+        var lifetime = host?.Lifetime;
+        if (lifetime is not { IsActive: true }) return;
+        long generation = lifetime.Generation;
         _ = Task.Run(async () =>
         {
-            try { await SentinelController.Gain(player, type, monster, experience, tag); }
-            catch (Exception e) { host?.Log($"Sentinel: Sentinel Power gain failed: {e.Message}"); }
+            try
+            {
+                if (host?.Lifetime is not { IsActive: true } live || live.Generation != generation) return;
+                await SentinelController.Gain(player, type, monster, experience, tag);
+            }
+            catch (Exception e)
+            {
+                if (host?.Lifetime is { IsActive: true } live && live.Generation == generation)
+                    host.Log($"Sentinel: Sentinel Power gain failed: {e.Message}");
+            }
         });
     }
 
@@ -1275,16 +1290,31 @@ internal static class SentinelDeploy
                 Reward.Armour => drops.RollRareArmour(level, roll.Monster.Rarity, rng, inMap: MapRunOf(player) is not null)?.Item,
                 Reward.Weapon => RareWeapon(player, level, roll.Monster.Rarity, rng),
                 // The Sentinel reward icon drops Sentinels, Power Cores and Recombinators (the wiki's Sentinel league
-                // page); the split between them is an estimate.
-                Reward.Sentinel when rng.NextDouble() < CraftingRewardChance
-                    && SentinelItems.PickCurrency(ItemsFor(player), level, rng) is { } currency => currency,
-                Reward.Sentinel => rng.NextDouble() < SentinelUniques.RewardChance
-                        && SentinelUniques.Roll(player, level, rng) is { } unique ? unique
-                    : SentinelItems.PickBase(ItemsFor(player), level, rng) is { } baseId
-                        ? SentinelItems.Create(player, baseId, SentinelItems.PickRarity(rng), level, rng) : null,
+                // page); the split between them is an estimate: one partition so unique is 3% and crafting 35%.
+                Reward.Sentinel => SentinelReward(),
                 _ => null,
             };
+
+            Item? SentinelReward()
+            {
+                double pick = rng.NextDouble();
+                if (pick < SentinelUniques.RewardChance)
+                    return SentinelUniques.Roll(player, level, rng) ?? BaseSentinel();
+                if (pick < SentinelUniques.RewardChance + CraftingRewardChance
+                    && SentinelItems.PickCurrency(ItemsFor(player), level, rng) is { } currency) return currency;
+                return BaseSentinel();
+            }
+
+            Item? BaseSentinel() => SentinelItems.PickBase(ItemsFor(player), level, rng) is { } baseId
+                ? SentinelItems.Create(player, baseId, SentinelRarity(player, rng), level, rng) : null;
         }
+    }
+
+    static ItemRarity SentinelRarity(Player player, Random rng)
+    {
+        var rarity = SentinelItems.PickRarity(rng);
+        return rarity == ItemRarity.Normal && SentinelController.Own(player, Stat.NormalSentinelsDropAsMagic) > 0
+            ? ItemRarity.Magic : rarity;
     }
 
     static readonly HashSet<string> WeaponClasses = new(StringComparer.Ordinal)

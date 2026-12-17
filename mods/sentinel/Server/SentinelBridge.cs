@@ -18,7 +18,9 @@ internal static class SentinelBridge
 {
     const byte HostRuleset = 0xA0;
     const uint Magic = 0x4E4D4F44;
-    const ushort Protocol = 1;
+    const uint ChunkMagic = 0x4E4D434B;
+    const ushort Protocol = 1, ChunkVersion = 1;
+    const int ChunkHeader = 22, ChunkSize = 60_000, SingleFrameLimit = 65_000;
     const string HostChannel = "__host";
     const string Channel = SentinelAssemblyProtocol.ChannelName;
 
@@ -29,6 +31,7 @@ internal static class SentinelBridge
     const string ReadyKey = "LocalExile.Mods.Sentinel.AssemblyClients.v1";
 
     static long sequence;
+    static uint transferId;
     static readonly Lock Gate = new();
 
     static ConditionalWeakTable<Player, StrongBox<bool>> Clients
@@ -64,7 +67,7 @@ internal static class SentinelBridge
             if (type != "ClientHandshake") return false;
             bool installed = Lists(json, SentinelAssemblyProtocol.ModId);
             Clients.AddOrUpdate(player, new StrongBox<bool>(installed));
-            if (installed && !BusAnswers()) await Send(player, HostChannel, "ServerHandshake", ServerHandshake);
+            if (!BusAnswers()) await Send(player, HostChannel, "ServerHandshake", ServerHandshake);
             return false;
         }
         if (channel != Channel) return false;
@@ -78,7 +81,7 @@ internal static class SentinelBridge
         return true;
     }
 
-    internal static Task Send(Player player, string type, Action<Utf8JsonWriter> write, bool whileLeaving = false)
+    internal static Task<bool> Send(Player player, string type, Action<Utf8JsonWriter> write, bool whileLeaving = false)
     {
         var buffer = new ArrayBufferWriter<byte>(1024);
         using (var writer = new Utf8JsonWriter(buffer))
@@ -90,13 +93,41 @@ internal static class SentinelBridge
         return Send(player, Channel, type, Encoding.UTF8.GetString(buffer.WrittenSpan), whileLeaving);
     }
 
-    static async Task Send(Player player, string channel, string type, string json, bool whileLeaving = false)
+    static async Task<bool> Send(Player player, string channel, string type, string json, bool whileLeaving = false)
     {
-        if (player.Closed || (player.LeavingArea && !whileLeaving)) return;
+        if (player.Closed || (player.LeavingArea && !whileLeaving)) return false;
         byte[] frame = Frame(channel, type, json, Interlocked.Increment(ref sequence));
-        if (frame.Length > 65_000) return;
-        try { await Program.Send(player, InstanceRulesets.Data(HostRuleset, frame), $"0x02c9 sentinel {type}"); }
-        catch (Exception) when (player.Closed) { }
+        try
+        {
+            if (frame.Length <= SingleFrameLimit)
+            {
+                await Program.Send(player, InstanceRulesets.Data(HostRuleset, frame), $"0x02c9 sentinel {type}");
+                return true;
+            }
+            uint transfer = unchecked((uint)Interlocked.Increment(ref transferId));
+            if (transfer == 0) transfer = unchecked((uint)Interlocked.Increment(ref transferId));
+            int count = (frame.Length + ChunkSize - 1) / ChunkSize;
+            if (count > ushort.MaxValue) return false;
+            for (int i = 0; i < count; i++)
+            {
+                if (player.Closed || (player.LeavingArea && !whileLeaving)) return false;
+                int start = i * ChunkSize;
+                int length = Math.Min(ChunkSize, frame.Length - start);
+                byte[] piece = new byte[ChunkHeader + length];
+                BinaryPrimitives.WriteUInt32BigEndian(piece, ChunkMagic);
+                BinaryPrimitives.WriteUInt16BigEndian(piece.AsSpan(4), ChunkVersion);
+                BinaryPrimitives.WriteUInt32BigEndian(piece.AsSpan(6), transfer);
+                BinaryPrimitives.WriteUInt16BigEndian(piece.AsSpan(10), (ushort)i);
+                BinaryPrimitives.WriteUInt16BigEndian(piece.AsSpan(12), (ushort)count);
+                BinaryPrimitives.WriteInt32BigEndian(piece.AsSpan(14), frame.Length);
+                BinaryPrimitives.WriteInt32BigEndian(piece.AsSpan(18), length);
+                Buffer.BlockCopy(frame, start, piece, ChunkHeader, length);
+                await Program.Send(player, InstanceRulesets.Data(HostRuleset, piece),
+                    $"0x02c9 sentinel {type} chunk {i + 1}/{count}");
+            }
+            return true;
+        }
+        catch (Exception) { return false; }
     }
 
     static bool BusAnswers() =>
@@ -118,10 +149,11 @@ internal static class SentinelBridge
                 if (!property.NameEquals("installedMods") && !property.NameEquals("mods") || property.Value.ValueKind != JsonValueKind.Array) continue;
                 foreach (var mod in property.Value.EnumerateArray())
                     if (mod.ValueKind == JsonValueKind.Object && mod.TryGetProperty("id", out var value)
+                        && value.ValueKind == JsonValueKind.String
                         && string.Equals(value.GetString(), id, StringComparison.OrdinalIgnoreCase)) return true;
             }
         }
-        catch (JsonException) { }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { }
         return false;
     }
 
@@ -143,7 +175,8 @@ internal static class SentinelBridge
     static bool TryRead(ReadOnlySpan<byte> frame, out string channel, out string type, out string json)
     {
         channel = type = json = "";
-        if (frame.Length < 22 || BinaryPrimitives.ReadUInt32BigEndian(frame) != Magic) return false;
+        if (frame.Length < 22 || BinaryPrimitives.ReadUInt32BigEndian(frame) != Magic
+            || BinaryPrimitives.ReadUInt16BigEndian(frame[4..]) != Protocol) return false;
         int at = 6;
         if (!Field(frame, ref at, 2, out channel) || !Field(frame, ref at, 2, out type) || !Field(frame, ref at, 4, out json)) return false;
         return at + 8 <= frame.Length;

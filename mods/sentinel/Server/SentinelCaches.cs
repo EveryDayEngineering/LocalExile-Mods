@@ -31,6 +31,7 @@ internal static class SentinelCaches
     const int SentinelLeague = 26;
     const int BoxSize = 2, PlaceApart = 60;
     const string SeenFlag = "SentinelSeenChest", OpenedFlag = "SentinelOpenedChest", HaveControllerFlag = "SentinelHaveController";
+    const string ReceivedControllerFlag = "SentinelReceivedController";
 
     sealed class Box
     {
@@ -58,7 +59,24 @@ internal static class SentinelCaches
         GameEvents.ObjectUse.Add(id, Use);
     }
 
-    internal static void Clear() => states.Clear();
+    internal static void Clear()
+    {
+        foreach (var (instance, state) in states.ToList())
+        {
+            foreach (var box in state.Boxes)
+            {
+                if (box.Id == 0) continue;
+                foreach (var player in instance.InGamePlayers())
+                {
+                    player.RemoveBlocker(box.Id);
+                    if (!player.Closed && !player.LeavingArea && box.Shown is not null)
+                        _ = TrySendWorldRemoval(player, box.Id, $"0x02bd Sentinel Cache removed on unload");
+                }
+            }
+            instance.ContentState.TryRemove(StateKey, out _);
+        }
+        states.Clear();
+    }
 
     static State For(Player player) => states.GetValue(player.Instance, instance =>
     {
@@ -86,11 +104,12 @@ internal static class SentinelCaches
         player.Instance.ContentState[StateKey] = string.Join(";", state.Boxes.Select(
             b => $"{b.Id},{b.Cell.X},{b.Cell.Y},{b.Level},{(b.Quest ? "q" : "c")},{(b.Opened ? "o" : "c")}"));
 
-    /// <summary>The character has no Controller yet: not used, not carried (the quest flag the cache sets).</summary>
+    /// <summary>The character has not received the Controller from a quest cache yet. Using the Controller or the
+    /// default unlockAllSlots both set SentinelUsedController, so that flag cannot decide the quest cache.</summary>
     static bool NeedsController(Player player)
     {
         var world = WorldOf(player);
-        return !world.HasQuestFlag("SentinelUsedController") && !world.HasQuestFlag(HaveControllerFlag);
+        return !world.HasQuestFlag(ReceivedControllerFlag) && !world.HasQuestFlag(HaveControllerFlag);
     }
 
     /// <summary>A new instance's caches: the Sentinel row's count, on walkable cells apart from the area's other
@@ -242,7 +261,7 @@ internal static class SentinelCaches
             if (icon >= 0) await SendWorldRecord(player, box.Id, InstanceEntities.HideMinimapIcon(box.Id, (byte)icon), null);
             await ChestAnimations.Open(player, box.Id);
             var world = WorldOf(player);
-            string[] flags = controller ? [OpenedFlag, HaveControllerFlag] : [OpenedFlag];
+            string[] flags = controller ? [OpenedFlag, HaveControllerFlag, ReceivedControllerFlag] : [OpenedFlag];
             if (flags.Where(f => !world.HasQuestFlag(f)).ToArray() is { Length: > 0 } missing) await world.SetQuestFlagsAsync(missing);
         });
     }

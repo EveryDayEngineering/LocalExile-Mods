@@ -26,7 +26,7 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
   - The Sentinel's modifiers add duration, enemy limit, Empowerment, item quantity and rarity, and reward chances.
   - Chaining Sentinels hop from an empowered enemy to the next one, and chaining range modifiers lengthen the hop.
   - Deploying can grant the character a shrine buff, Adrenaline, Tailwind, Unholy Might or charges for the modifier's
-    duration, and a Sentinel with an aura modifier grants its level 20 aura while it stays deployed. A refresh
+    duration, and a Sentinel with aura modifiers grants its level 20 auras while it stays deployed. A refresh
     modifier can give the Sentinel another deployment in the area.
   - An upgrade modifier can turn a Normal enemy Rare when the Sentinel empowers it. Only the area's own monsters
     are upgraded, not summoned or encounter monsters.
@@ -40,9 +40,10 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
   filaments power the slots and the tree's bonuses.
 - **Sentinel Caches**: league chests in the campaign's combat areas and maps, at the client's league chance. They hold
   Sentinels.
-- **Unmodifiable**: Sentinels drop unidentified, and currency other than identification does not work on them.
-- **Unique Sentinels**: the 17 unique Sentinels drop only as Sentinel rewards. The Cosmic Apex ones empower only
-  their own map boss and are destroyed when they do.
+- **Unmodifiable**: Magic, rare and unique Sentinels drop unidentified, and currency other than identification does
+  not work on them.
+- **Unique Sentinels**: the 17 unique Sentinels drop only as Sentinel rewards, unidentified. The Cosmic Apex ones
+  empower only their own map boss and are destroyed when they do.
 - **Power Cores and Recombinators**: drop as Sentinel rewards. Right-clicking one opens the assembly window, where you
   choose two Sentinels of one type (Power Cores) or two items of one class (Recombinators). The result keeps modifiers
   from both under the 3.18.0 rules. A Power Core can make a special base, raise a modifier's tier or add a modifier,

@@ -31,5 +31,8 @@ public sealed record SentinelAssemblyRequest(string SessionToken, int First, int
 /// <summary>The player closes the window without assembling.</summary>
 public sealed record SentinelAssemblyCancel(string SessionToken);
 
+/// <summary>The client could not open the assembly window; the server lists the candidates in chat instead.</summary>
+public sealed record SentinelAssemblyUnavailable(string SessionToken);
+
 /// <summary>The server's answer: the result's text, and whether the window closes.</summary>
 public sealed record SentinelAssemblyResult(string SessionToken, bool Success, string Message, bool Close);

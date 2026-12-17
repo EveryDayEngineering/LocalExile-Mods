@@ -41,11 +41,11 @@ public sealed class SentinelModule : IModule
         InstanceEvents.LeagueCategory.Add(id, _ => SentinelLake);
 
         // Items: drops, and the Sentinel slots (inventory row 72) taking only Sentinels, each type in its own slot.
-        GameEvents.Drops.Add(id, SentinelItems.Drops);
         GameEvents.InventoryRefusal.Add(id, SentinelItems.Refusal);
         GameEvents.CurrencyRefusal.Add(id, SentinelItems.CurrencyRefusal);
         GameEvents.InventoryPlacementRefusal.Add(id, SentinelItems.PlacementRefusal);
         GameEvents.InventoryPick.Add(id, SentinelItems.RefusedPick);
+        GameEvents.RowHoldsItems.Add(id, (player, row) => row == SentinelItems.DroneRow && SentinelDeploy.Locked(player));
         SentinelUniques.Register(id, module);
         SentinelClientMods.Register(id, module);
 
@@ -55,8 +55,10 @@ public sealed class SentinelModule : IModule
         // The Sentinel Controller: its power tree, Sentinel Power and the Sentinel slots it unlocks.
         SentinelController.Register(id, module);
 
-        // Deploying: the SentinelRules HUD, the drones, empowerment and its rewards.
+        // Deploying: the SentinelRules HUD, the drones, empowerment and its rewards. Its Drops handler runs before
+        // SentinelItems.Drops so the Megalomaniac's "no drops" cancellation suppresses the Sentinel drop too.
         SentinelDeploy.Register(id, module);
+        GameEvents.Drops.Add(id, SentinelItems.Drops);
 
         // The Sentinel Assembly: Power Cores combine two Sentinels, Recombinators two items of one class.
         SentinelAssembly.Register(id);

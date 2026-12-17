@@ -92,7 +92,11 @@ internal static class SentinelAssembly
     internal static void Clear()
     {
         affixes = null;
+        var open = Sessions.ToList();
         Sessions.Clear();
+        foreach (var (player, session) in open)
+            if (session.Window && !player.Closed)
+                _ = SendResult(player, session.Token, false, "", close: true, whileLeaving: true);
     }
 
     internal static void Register(string id)
@@ -176,7 +180,7 @@ internal static class SentinelAssembly
         var (description, directions) = Texts(type.Row);
         if (session.Window)
         {
-            await SentinelBridge.Send(player, nameof(SentinelAssemblyOpen), w =>
+            bool sent = await SentinelBridge.Send(player, nameof(SentinelAssemblyOpen), w =>
             {
                 w.WriteString("sessionToken", session.Token);
                 // 3.18's own window over a Power Core was "Sentinel Assembly"; a Recombinator's keeps its name.
@@ -203,14 +207,22 @@ internal static class SentinelAssembly
                 }
                 w.WriteEndArray();
             });
-            return true;
+            if (sent) return true;
+            session.Window = false;
         }
+        await ListInChat(player, type, candidates);
+        return true;
+    }
+
+    static async Task ListInChat(Player player, ItemCatalog.BaseType type, IReadOnlyList<Candidate> candidates)
+    {
+        var catalog = ItemsFor(player);
+        var (_, directions) = Texts(type.Row);
         await Tell(player, $"{type.Name}: {directions}");
         foreach (var c in candidates)
             await Tell(player, $"  {c.Index}. {NameOf(player, c.Item)} ({catalog.ByHash(c.Item.TypeHash)?.Name}, {Detail(catalog, c.Item)})"
                 + (SentinelModText.Lines(c.Item, catalog.Mods) is { Count: > 0 } lines ? ": " + string.Join("; ", lines) : ""));
         await Tell(player, "Type /assemble <a> <b> with two numbers of the same kind, or /assemble cancel.");
-        return true;
     }
 
     static string Needs(Kind kind) => kind switch
@@ -333,6 +345,15 @@ internal static class SentinelAssembly
             else await SendResult(player, token, false, "Sentinel Assembly: this window has expired; use the core again. Nothing was spent.", close: true);
         }
         else if (type == nameof(SentinelAssemblyCancel)) await Cancel(player, token);
+        else if (type == nameof(SentinelAssemblyUnavailable))
+        {
+            if (Sessions.TryGetValue(player, out var session) && session.Token == token)
+            {
+                session.Window = false;
+                if (ItemsFor(player).ByHash(session.CoreHash) is { } coreType)
+                    await ListInChat(player, coreType, session.Candidates);
+            }
+        }
     }
 
     static string Text(JsonElement body, string name)
@@ -356,7 +377,7 @@ internal static class SentinelAssembly
         if (!session.Window) await Tell(player, "Sentinel Assembly: cancelled. Nothing was spent.");
     }
 
-    static Task SendResult(Player player, string token, bool success, string text, bool close, bool whileLeaving = false) =>
+    static Task<bool> SendResult(Player player, string token, bool success, string text, bool close, bool whileLeaving = false) =>
         SentinelBridge.Send(player, nameof(SentinelAssemblyResult), w =>
         {
             w.WriteString("sessionToken", token);

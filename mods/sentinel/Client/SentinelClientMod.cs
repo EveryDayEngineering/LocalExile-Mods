@@ -17,6 +17,7 @@ public sealed class SentinelClientMod : IClientMod
 {
     const int Rows = SentinelAssemblyProtocol.Rows;
     const int ModLines = SentinelAssemblyProtocol.ModLines;
+    const int MaxTokenLength = 128, MaxNameLength = 1024, MaxTextLength = 4096, MaxCandidates = 512, MaxMods = 64;
     /// <summary>UI units kept free left of the window for its frame, which the .ui draws outside its rectangle.</summary>
     const float BorderRoom = 40;
 
@@ -61,17 +62,43 @@ public sealed class SentinelClientMod : IClientMod
     {
         var context = _context;
         if (_unloading || context is null) return;
-        if (context.Scheduler.IsOnGameThread) { action(); return; }
-        context.Scheduler.RunOnGameThread(() =>
+        void Run()
         {
             if (_unloading || _context is null) return;
-            action();
-        });
+            try { action(); }
+            catch (Exception ex) { context.Logger.Warn($"[sentinel] assembly handler failed: {ex.Message}"); }
+        }
+        if (context.Scheduler.IsOnGameThread) Run();
+        else context.Scheduler.RunOnGameThread(Run);
+    }
+
+    static bool ValidText(string? text, int max) => text is not null && text.Length <= max;
+
+    static bool ValidCandidate(SentinelAssemblyCandidate? c) =>
+        c is not null && c.Index > 0 && ValidText(c.Name, MaxNameLength) && ValidText(c.BaseType, MaxNameLength)
+        && ValidText(c.Detail, MaxTextLength) && c.Mods is not null && c.Mods.Count <= MaxMods
+        && c.Mods.All(m => ValidText(m, MaxTextLength));
+
+    static bool ValidOpen(SentinelAssemblyOpen? open)
+    {
+        if (open is null || !ValidText(open.SessionToken, MaxTokenLength) || open.SessionToken.Length == 0
+            || !ValidText(open.Title, 512) || !ValidText(open.Description, MaxTextLength) || !ValidText(open.Prompt, MaxTextLength)
+            || open.Candidates is not { Count: > 0 and <= MaxCandidates })
+            return false;
+        var seen = new HashSet<int>();
+        foreach (var candidate in open.Candidates)
+            if (!ValidCandidate(candidate) || !seen.Add(candidate.Index)) return false;
+        return true;
     }
 
     void HandleOpen(SentinelAssemblyOpen open)
     {
         if (_unloading || _context is null) return;
+        if (!ValidOpen(open))
+        {
+            Log("ignored a malformed assembly window message; use the core again", warn: true);
+            return;
+        }
         _active = open;
         _first = 0;
         _second = 0;
@@ -79,10 +106,13 @@ public sealed class SentinelClientMod : IClientMod
         _busy = false;
         Log($"assembly {open.SessionToken} ({open.Title}, {open.Candidates.Count} item(s))");
 
-        EnsureWindowLoaded();
-        if (_window is not { IsOpen: true })
+        if (!EnsureWindowLoaded() || _window is not { IsOpen: true })
         {
-            Log("the assembly window did not open; /assemble in chat still works", warn: true);
+            Log("the assembly window did not open; falling back to chat", warn: true);
+            _active = null;
+            _first = _second = 0;
+            try { _context.Net.Send(new SentinelAssemblyUnavailable(open.SessionToken)); }
+            catch (Exception ex) { Log($"could not report the unavailable window: {ex.Message}", warn: true); }
             return;
         }
         _window.Visible = true;
@@ -120,7 +150,8 @@ public sealed class SentinelClientMod : IClientMod
 
     void HandleResult(SentinelAssemblyResult result)
     {
-        if (_unloading || _context is null || _active?.SessionToken != result.SessionToken) return;
+        if (_unloading || _context is null || _active is null || result is null
+            || result.SessionToken != _active.SessionToken || !ValidText(result.Message, MaxTextLength)) return;
         _busy = false;
         SetLabel("status_label", result.Message);
         SetColour("status_label", result.Success ? 0x7DE17DFFu : 0xFF7A6AFFu);
@@ -128,27 +159,72 @@ public sealed class SentinelClientMod : IClientMod
         else SetReady();
     }
 
-    void EnsureWindowLoaded()
+    static bool HasBoundControls(IUiWindow window)
     {
-        if (_unloading || _context is null || _window is { IsOpen: true }) return;
-        if (_window is { } stale) { stale.Closed -= OnWindowClosed; _window = null; }
+        bool Bound<T>(string id) where T : class, IUiControl => window.Find<T>(id) is { NativeHandle: not 0 };
+
+        if (!window.IsOpen || window.NativeHandle == 0
+            || !Bound<IButton>("confirm_button") || !Bound<IButton>("cancel_button") || !Bound<IButton>("close_button")
+            || !Bound<IButton>("page_prev") || !Bound<IButton>("page_next")
+            || !Bound<ILabel>("title_label") || !Bound<ILabel>("description_label") || !Bound<ILabel>("prompt_label")
+            || !Bound<ILabel>("status_label") || !Bound<ILabel>("page_label")
+            || !Bound<ILabel>("first_name") || !Bound<ILabel>("first_base") || !Bound<ILabel>("first_detail")
+            || !Bound<ILabel>("second_name") || !Bound<ILabel>("second_base") || !Bound<ILabel>("second_detail"))
+            return false;
+        for (int i = 0; i < Rows; i++)
+            if (!Bound<IUiControl>($"cand_row_{i}") || !Bound<IButton>($"cand_btn_{i}")
+                || !Bound<IUiControl>($"cand_sel_bg_{i}") || !Bound<IUiControl>($"cand_sel_border_{i}")
+                || !Bound<IUiControl>($"cand_lock_bg_{i}")
+                || !Bound<ILabel>($"cand_name_{i}") || !Bound<ILabel>($"cand_title_{i}")
+                || !Bound<ILabel>($"cand_base_{i}") || !Bound<ILabel>($"cand_detail_{i}")
+                || !Bound<ILabel>($"cand_state_{i}"))
+                return false;
+        for (int i = 0; i < ModLines; i++)
+            if (!Bound<ILabel>($"first_mod_{i}") || !Bound<ILabel>($"second_mod_{i}"))
+                return false;
+        return true;
+    }
+
+    void ReleaseWindow()
+    {
+        if (_window is not { } old) return;
+        _window = null;
+        old.Closed -= OnWindowClosed;
+        try { if (old.IsOpen) old.Close(); }
+        catch (Exception) { }
+    }
+
+    bool EnsureWindowLoaded()
+    {
+        if (_unloading || _context is null) return false;
+        if (_window is { IsOpen: true } && HasBoundControls(_window)) return true;
+        ReleaseWindow();
         try
         {
             // A fresh id per load: re-using one would make Ui.Load replace a window that may be destroyed natively.
             _loadCount++;
             string id = string.Create(CultureInfo.InvariantCulture, $"{SentinelAssemblyProtocol.WindowId}_{_loadCount}");
             var ui = _context.Game.Ui;
+            var root = ui.GetRootControl();
             // Into the game's active UI root: Ui.Load mounts under the control the game last loaded unparented, which
             // using an item can leave a piece that never shows. Ui.Load stays the fallback without an active root.
-            _window = ui.GetRootControl() is { NativeHandle: not 0 } root
+            var loaded = root is { NativeHandle: not 0 }
                 ? ui.CreateWindowInto(root, SentinelAssemblyProtocol.WindowPath, id)
                 : ui.Load(SentinelAssemblyProtocol.WindowPath, id);
+            // LECE can return an open managed tree even when native creation failed; check the whole bound layout.
+            if (!HasBoundControls(loaded) || (root is { } parent && loaded.NativeHandle == parent.NativeHandle))
+            {
+                try { loaded.Close(); }
+                catch (Exception) { }
+                return false;
+            }
+            _window = loaded;
         }
         catch (Exception ex)
         {
             _window = null;
             _context.Logger.Error($"[sentinel] loading '{SentinelAssemblyProtocol.WindowPath}' failed; use /assemble in chat.", ex);
-            return;
+            return false;
         }
         _window.Closed += OnWindowClosed;
         for (int i = 0; i < Rows; i++)
@@ -161,6 +237,7 @@ public sealed class SentinelClientMod : IClientMod
         if (_window.Find<IButton>("confirm_button") is { } confirm) confirm.Clicked += () => Confirm();
         if (_window.Find<IButton>("cancel_button") is { } cancel) cancel.Clicked += Cancel;
         if (_window.Find<IButton>("close_button") is { } close) close.Clicked += Cancel;
+        return true;
     }
 
     /// <summary>A click on a row: the first item, then the second; clicking a chosen one puts it back.</summary>
@@ -202,22 +279,36 @@ public sealed class SentinelClientMod : IClientMod
         _busy = true;
         SetReady();
         SetStatus("Assembling...");
-        _context.Net.Send(new SentinelAssemblyRequest(_active.SessionToken, _first, _second));
+        try { _context.Net.Send(new SentinelAssemblyRequest(_active.SessionToken, _first, _second)); }
+        catch (Exception ex)
+        {
+            _busy = false;
+            SetStatus("Could not send the request; try again.", warn: true);
+            SetReady();
+            Log($"could not send the assembly request: {ex.Message}", warn: true);
+            return false;
+        }
         return true;
     }
 
     void Cancel()
     {
-        if (_context is not null && _active is { } active) _context.Net.Send(new SentinelAssemblyCancel(active.SessionToken));
+        var token = _active?.SessionToken;
         HideWindow();
+        if (token is null || _context is null) return;
+        try { _context.Net.Send(new SentinelAssemblyCancel(token)); }
+        catch (Exception ex) { Log($"could not send the assembly cancel: {ex.Message}", warn: true); }
     }
 
     void OnWindowClosed()
     {
         if (_window is { } closed) closed.Closed -= OnWindowClosed;
         _window = null;
-        if (!_unloading && _context is not null && _active is { } active) _context.Net.Send(new SentinelAssemblyCancel(active.SessionToken));
+        var token = _active?.SessionToken;
         _active = null;
+        if (_unloading || token is null || _context is null) return;
+        try { _context.Net.Send(new SentinelAssemblyCancel(token)); }
+        catch (Exception ex) { Log($"could not send the assembly cancel: {ex.Message}", warn: true); }
     }
 
     /// <summary>Closes and forgets the window: never write to a window the game destroyed.</summary>

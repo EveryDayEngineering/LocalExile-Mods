@@ -112,16 +112,17 @@ internal static class SentinelUniques
     {
         var candidates = All.Where(e => e.Level <= level).ToArray();
         if (candidates.Length == 0) return null;
-        return Create(player, candidates[rng.Next(candidates.Length)].Definition, rng);
+        var definition = candidates[rng.Next(candidates.Length)].Definition with { ItemLevel = (byte)Math.Clamp(level, 1, 100) };
+        return Create(player, definition, rng);
     }
 
-    /// <summary>The unique's item with full charge.</summary>
+    /// <summary>The unique's item with full charge, unidentified as Sentinels drop.</summary>
     internal static Item? Create(Player player, UniqueCatalog.Definition definition, Random rng)
     {
         if (UniquesFor(player).Create(definition, rng) is not { } item) return null;
         var catalog = ItemsFor(player);
         if (SentinelItems.DroneOf(catalog, item) is not { } drone) return null;
         int max = SentinelItems.MaxCharges(item, catalog.Mods, drone);
-        return SentinelItems.WithCharges(item, max, max);
+        return SentinelItems.WithCharges(item, max, max) with { Identified = false };
     }
 }
