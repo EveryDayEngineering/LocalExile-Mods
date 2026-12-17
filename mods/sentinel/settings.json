@@ -14,7 +14,7 @@
       "type": "bool",
       "default": true,
       "label": "Unlock All Sentinel Slots",
-      "description": "Gives every character the Sentinel Controller and powers all three Sentinel slots. The Controller's power tree is not built yet, so turning this off leaves the slots unpowered."
+      "description": "Gives every character the Sentinel Controller and lets all three Sentinel slots deploy whatever the Controller's tree powers. Turn it off to play as the league did: a slot deploys only once the Controller has been used and filaments power that slot."
     },
     "empowermentScale": {
       "type": "number",

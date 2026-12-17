@@ -65,11 +65,61 @@ internal static class SentinelItems
     internal static DroneBase? DroneOf(ItemCatalog catalog, Item item) =>
         catalog.ByHash(item.TypeHash) is { } type && Drones.TryGetValue(type.Id, out var drone) ? drone : null;
 
+    /// <summary>The content-data key of a Sentinel's client-half affixes (<see cref="SentinelClientMods"/>), by Mods Id
+    /// and values ("SentinelAggroRadius3=55;SentinelLocalCharge1=2"). They stay out of <see cref="Item.Mods"/>, whose
+    /// unknown ids stop a login, so the item still loads without the mod or the client half and only loses them.</summary>
+    internal const string ClientModsKey = "sentinel.mods";
+
+    /// <summary>The item's modifiers, its client-half affixes after its own.</summary>
+    internal static IReadOnlyList<ItemMod> ModsOf(Item item, ModCatalog mods) =>
+        ClientMods(item, mods) is { Count: > 0 } extra ? [.. item.Mods, .. extra] : item.Mods;
+
+    /// <summary>The item's client-half affixes this server knows (<see cref="GameEvents.ItemExtraMods"/> puts them on
+    /// the wire and in its stats); null without any.</summary>
+    internal static IReadOnlyList<ItemMod>? ClientMods(Item item, ModCatalog mods)
+    {
+        if (item.ContentData?.GetValueOrDefault(ClientModsKey) is not { Length: > 0 } text) return null;
+        List<ItemMod>? result = null;
+        foreach (string entry in text.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = entry.IndexOf('=');
+            if (eq <= 0 || mods.ById(entry[..eq]) is not { } mod) continue;
+            string[] parts = entry[(eq + 1)..].Split(',');
+            var values = new int[parts.Length];
+            bool valid = parts.Length == mod.Stats.Count;
+            for (int i = 0; valid && i < parts.Length; i++)
+                valid = int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out values[i]);
+            if (valid) (result ??= []).Add(new ItemMod(ModSection.Explicit, mod.Hash, values));
+        }
+        return result;
+    }
+
+    /// <summary>The item with these modifiers: client-half affixes in its content data, the others in
+    /// <see cref="Item.Mods"/>.</summary>
+    internal static Item WithMods(Item item, IEnumerable<ItemMod> all, ModCatalog mods)
+    {
+        var own = new List<ItemMod>();
+        var client = new List<string>();
+        foreach (var m in all)
+            if (m.Section == ModSection.Explicit && mods.ByHash(m.Hash) is { } def && SentinelClientMods.Owns(def.Id))
+                client.Add(def.Id + "=" + string.Join(',', m.Values.Select(v => v.ToString(CultureInfo.InvariantCulture))));
+            else own.Add(m);
+        var data = item.ContentData;
+        if (client.Count > 0 || data?.ContainsKey(ClientModsKey) == true)
+        {
+            var copy = data is { } old ? new Dictionary<string, string>(old) : new Dictionary<string, string>();
+            if (client.Count > 0) copy[ClientModsKey] = string.Join(';', client);
+            else copy.Remove(ClientModsKey);
+            data = copy.Count > 0 ? copy : null;
+        }
+        return item with { Mods = own, ContentData = data };
+    }
+
     /// <summary>The sum of a stat over the item's active mods (implicits always; explicits only when identified).</summary>
     internal static int StatSum(Item item, ModCatalog mods, uint stat)
     {
         int sum = 0;
-        foreach (var itemMod in item.Mods)
+        foreach (var itemMod in ModsOf(item, mods))
         {
             if (!item.Identified && itemMod.Section == ModSection.Explicit) continue;
             if (mods.ByHash(itemMod.Hash) is { } mod)
@@ -117,9 +167,9 @@ internal static class SentinelItems
             ItemLevel = (byte)itemLevel,
             Rarity = rarity,
             Identified = rarity == ItemRarity.Normal,
-            Mods = [.. item.Mods, .. affixes],
             NameWords = rarity == ItemRarity.Rare ? RollsFor(player).RareName(type, rng) : [],
         };
+        item = WithMods(item, [.. item.Mods, .. affixes], catalog.Mods);
         int max = MaxCharges(item, catalog.Mods, drone);
         return WithCharges(item, max, max);
     }
@@ -161,7 +211,10 @@ internal static class SentinelItems
         return [.. chosen.OrderBy(c => c.Prefix ? 0 : 1).Select(c => c.Mod.Roll(ModSection.Explicit, rng))];
     }
 
-    static int WeightFor(SentinelTables318.Affix affix, string[] tags)
+    /// <summary>The 3.18.0 spawn tags of a Sentinel base, or null for a base not in 3.18.0.</summary>
+    internal static string[]? TagsOf(string baseId) => Bases318.TryGetValue(baseId, out var base318) ? base318.Tags : null;
+
+    internal static int WeightFor(SentinelTables318.Affix affix, string[] tags)
     {
         foreach (var (tag, weight) in affix.Weights)
             if (Array.IndexOf(tags, tag) >= 0) return weight;
@@ -190,6 +243,34 @@ internal static class SentinelItems
         return ItemRarity.Normal;
     }
 
+    /// <summary>The league's crafting currency (BaseItemTypes 4727-4733) with drop weights. The client keeps only the
+    /// drop levels (Power Core 1, Transforming 45, Amplifying and Augmenting 60, Recombinators 68); the weights are
+    /// estimates: the plain Power Core the common one, its variants and the Recombinators rarer.</summary>
+    static readonly (string Id, int Weight)[] Currencies =
+    [
+        ("Metadata/Items/Currency/SentinelCurrencyBasic", 60),
+        ("Metadata/Items/Currency/SentinelCurrencyMutate", 10),
+        ("Metadata/Items/Currency/SentinelCurrencyUpgradeMod", 10),
+        ("Metadata/Items/Currency/SentinelCurrencyAddMod", 10),
+        ("Metadata/Items/Currency/SentinelCurrencyArmour", 3),
+        ("Metadata/Items/Currency/SentinelCurrencyWeapon", 3),
+        ("Metadata/Items/Currency/SentinelCurrencyJewellery", 3),
+    ];
+
+    /// <summary>One Power Core or Recombinator a monster of this level can drop, or null when none can.</summary>
+    internal static Item? PickCurrency(ItemCatalog catalog, int level, Random rng)
+    {
+        var eligible = new List<(ItemCatalog.BaseType Type, int Weight)>();
+        foreach (var (id, weight) in Currencies)
+            if (catalog.Find(id) is { Supported: true } type && type.DropLevel <= level)
+                eligible.Add((type, weight));
+        if (eligible.Count == 0) return null;
+        int pick = rng.Next(eligible.Sum(e => e.Weight));
+        foreach (var (type, weight) in eligible)
+            if ((pick -= weight) < 0) return ItemCatalog.Create(type);
+        return null;
+    }
+
     /// <summary><see cref="GameEvents.Drops"/>: a Sentinel now and then from hostile monsters in areas that allow league
     /// encounters (maps and the campaign's combat areas; not unique maps, 3.18.0e). Quantity applies.</summary>
     internal static void Drops(DropRoll roll)
@@ -208,22 +289,58 @@ internal static class SentinelItems
         lock (player.Area.Monsters) player.Area.Monsters.TryGetValue(monster.ObjectId, out body);
         double quantity = LootModifiersOf(player, body, monster.Level, (monster.X, monster.Y)).MonsterQuantityWithPartyFactor;
         if (draw >= Math.Min(1, chance * Math.Min(quantity, MostQuantity))) return;
-        if (PickBase(ItemsFor(player), monster.Level, rng) is { } baseId && Create(player, baseId, PickRarity(rng), monster.Level, rng) is { } item)
+        if (PickBase(ItemsFor(player), monster.Level, rng) is { } baseId && Create(player, baseId, RarityFor(player, rng), monster.Level, rng) is { } item)
+        {
             roll.Made.Add(item);
+            if (SentinelController.Own(player, Stat.PctChanceToDuplicateDroppedSentinels) is var duplicate and > 0
+                && rng.Next(100) < duplicate)
+                roll.Made.Add(item);
+        }
+    }
+
+    static ItemRarity RarityFor(Player player, Random rng)
+    {
+        var rarity = PickRarity(rng);
+        return rarity == ItemRarity.Normal && SentinelController.Own(player, Stat.NormalSentinelsDropAsMagic) > 0
+            ? ItemRarity.Magic : rarity;
     }
 
     /// <summary>Ours: the most the player's item quantity and party multiply the Sentinel drop chance by.</summary>
     const double MostQuantity = 20;
 
-    /// <summary><see cref="GameEvents.InventoryRefusal"/>: the Sentinel slots take Sentinels only.</summary>
-    internal static string? Refusal(Player player, byte row, Item item) =>
-        row == DroneRow && DroneOf(ItemsFor(player), item) is null ? "Only Sentinels go in the Sentinel slots." : null;
+    /// <summary><see cref="GameEvents.InventoryRefusal"/>: the Sentinel slots take identified Sentinels only (the client
+    /// also refuses an unidentified one).</summary>
+    internal static string? Refusal(Player player, byte row, Item item)
+    {
+        if (row != DroneRow) return null;
+        if (DroneOf(ItemsFor(player), item) is null) return "Only Sentinels go in the Sentinel slots.";
+        if (!item.Identified) return "Identify the Sentinel first.";
+        return SentinelDeploy.Locked(player) ? Locked : null;
+    }
+
+    const string Locked = "Sentinel Configuration locked in until next area.";
+
+    /// <summary><see cref="GameEvents.CurrencyRefusal"/>: "Sentinels drop as unidentified and are Unmodifiable"
+    /// (poewiki.net/wiki/Sentinel), which the 3.29 bases no longer flag: only identifying them takes currency (Power
+    /// Cores and Recombinators combine them in the assembly window).</summary>
+    internal static string? CurrencyRefusal(Player player, Item target, uint currency)
+    {
+        var catalog = ItemsFor(player);
+        if (DroneOf(catalog, target) is null) return null;
+        return catalog.ByHash(currency)?.Id == "Metadata/Items/Currency/CurrencyIdentification" ? null : "Sentinels are Unmodifiable.";
+    }
+
+    /// <summary><see cref="GameEvents.InventoryPick"/>: once a Sentinel has deployed in the area, the equipped ones stay
+    /// in their slots until the next area (the client shows the lock on the Sentinel slots too).</summary>
+    internal static Task<bool> RefusedPick(Player player, InstanceItems.PickUpItem pick) =>
+        Task.FromResult(PlayerInventories.Row(pick.InventoryId) == DroneRow && SentinelDeploy.Locked(player));
 
     /// <summary><see cref="GameEvents.InventoryPlacementRefusal"/>: each type in its own 2x2 slot.</summary>
     internal static string? PlacementRefusal(InventoryPlacement placement)
     {
         if (placement.Row != DroneRow) return null;
         if (DroneOf(ItemsFor(placement.Player), placement.Item) is not { } drone) return "Only Sentinels go in the Sentinel slots.";
+        if (!placement.Item.Identified) return "Identify the Sentinel first.";
         return placement.X == drone.Type * 2 && placement.Y == 0 ? null : "That Sentinel goes in its own slot.";
     }
 

@@ -1,0 +1,337 @@
+{
+  "schemaVersion": 1,
+  "modId": "sentinel",
+  "tables": {
+    "ModType": {
+      "append": [
+        {
+          "key": "SentinelDroneSentinelRewardChance",
+          "cloneFromId": "SentinelDroneDeliriumRewardChance",
+          "fields": {
+            "Name": "SentinelDroneSentinelRewardChance",
+            "Stats": [
+              "$lookup:Stats:sentinel_tag_sentinel_reward_chance_permillage",
+              "$lookup:Stats:local_sentinel_drone_difficulty_+"
+            ]
+          }
+        }
+      ]
+    },
+    "Mods": {
+      "append": [
+        {
+          "key": "SentinelAggroRadius1",
+          "cloneFromId": "SentinelDroneAggroRadiusUnique1",
+          "fields": {
+            "Id": "SentinelAggroRadius1",
+            "Name": "Hostile",
+            "GenerationType": 1,
+            "Level": 1,
+            "Stat1Min": 30,
+            "Stat1Max": 39,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "key": "SentinelAggroRadius2",
+          "cloneFromId": "SentinelDroneAggroRadiusUnique1",
+          "fields": {
+            "Id": "SentinelAggroRadius2",
+            "Name": "Insistent",
+            "GenerationType": 1,
+            "Level": 45,
+            "Stat1Min": 40,
+            "Stat1Max": 49,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "key": "SentinelAggroRadius3",
+          "cloneFromId": "SentinelDroneAggroRadiusUnique1",
+          "fields": {
+            "Id": "SentinelAggroRadius3",
+            "Name": "Combative",
+            "GenerationType": 1,
+            "Level": 60,
+            "Stat1Min": 50,
+            "Stat1Max": 59,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "key": "SentinelLocalCharge1",
+          "cloneFromId": "SentinelDroneLocalChargeUnique1",
+          "fields": {
+            "Id": "SentinelLocalCharge1",
+            "Name": "Ample",
+            "GenerationType": 1,
+            "Level": 1,
+            "Stat1Min": 1,
+            "Stat1Max": 2,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              1400
+            ]
+          }
+        },
+        {
+          "key": "SentinelLocalCharge2",
+          "cloneFromId": "SentinelDroneLocalChargeUnique1",
+          "fields": {
+            "Id": "SentinelLocalCharge2",
+            "Name": "Vast",
+            "GenerationType": 1,
+            "Level": 7,
+            "Stat1Min": 3,
+            "Stat1Max": 4,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              1400
+            ]
+          }
+        },
+        {
+          "key": "SentinelLocalCharge3",
+          "cloneFromId": "SentinelDroneLocalChargeUnique1",
+          "fields": {
+            "Id": "SentinelLocalCharge3",
+            "Name": "Substantial",
+            "GenerationType": 1,
+            "Level": 29,
+            "Stat1Min": 5,
+            "Stat1Max": 6,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              1400
+            ]
+          }
+        },
+        {
+          "key": "SentinelLocalCharge4",
+          "cloneFromId": "SentinelDroneLocalChargeUnique1",
+          "fields": {
+            "Id": "SentinelLocalCharge4",
+            "Name": "Extensive",
+            "GenerationType": 1,
+            "Level": 55,
+            "Stat1Min": 7,
+            "Stat1Max": 8,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              1400
+            ]
+          }
+        },
+        {
+          "key": "SentinelLocalCharge5",
+          "cloneFromId": "SentinelDroneLocalChargeUnique1",
+          "fields": {
+            "Id": "SentinelLocalCharge5",
+            "Name": "Capacious",
+            "GenerationType": 1,
+            "Level": 75,
+            "Stat1Min": 9,
+            "Stat1Max": 10,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              200
+            ]
+          }
+        },
+        {
+          "key": "SentinelReducedDifficulty1",
+          "cloneFromId": "SentinelIncreasedDifficulty1",
+          "fields": {
+            "Id": "SentinelReducedDifficulty1",
+            "Name": "of Reprieve",
+            "Level": 1,
+            "ModTypeKey": "$lookup:ModType:SentinelDroneReducedDifficulty",
+            "Stat1Min": -19,
+            "Stat1Max": -10,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "key": "SentinelReducedDifficulty2",
+          "cloneFromId": "SentinelIncreasedDifficulty1",
+          "fields": {
+            "Id": "SentinelReducedDifficulty2",
+            "Name": "of Solace",
+            "Level": 45,
+            "ModTypeKey": "$lookup:ModType:SentinelDroneReducedDifficulty",
+            "Stat1Min": -29,
+            "Stat1Max": -20,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "key": "SentinelReducedDifficulty3",
+          "cloneFromId": "SentinelIncreasedDifficulty1",
+          "fields": {
+            "Id": "SentinelReducedDifficulty3",
+            "Name": "of Serenity",
+            "Level": 60,
+            "ModTypeKey": "$lookup:ModType:SentinelDroneReducedDifficulty",
+            "Stat1Min": -40,
+            "Stat1Max": -30,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "key": "SentinelDroneSentinelRewardChance1",
+          "cloneFromId": "SentinelDroneDeliriumRewardChance1",
+          "fields": {
+            "Id": "SentinelDroneSentinelRewardChance1",
+            "Name": "of Mystery",
+            "Level": 24,
+            "ModTypeKey": "$ref:ModType:SentinelDroneSentinelRewardChance",
+            "StatsKey1": "$lookup:Stats:sentinel_tag_sentinel_reward_chance_permillage",
+            "Families": [],
+            "Stat1Min": 20,
+            "Stat1Max": 25,
+            "Stat2Min": 4,
+            "Stat2Max": 4,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:sentinel_c",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0,
+              200
+            ]
+          }
+        },
+        {
+          "key": "SentinelDroneSentinelRewardChance2",
+          "cloneFromId": "SentinelDroneDeliriumRewardChance1",
+          "fields": {
+            "Id": "SentinelDroneSentinelRewardChance2",
+            "Name": "of Mystery",
+            "Level": 68,
+            "ModTypeKey": "$ref:ModType:SentinelDroneSentinelRewardChance",
+            "StatsKey1": "$lookup:Stats:sentinel_tag_sentinel_reward_chance_permillage",
+            "Families": [],
+            "Stat1Min": 26,
+            "Stat1Max": 30,
+            "Stat2Min": 6,
+            "Stat2Max": 6,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:sentinel_c",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0,
+              200
+            ]
+          }
+        },
+        {
+          "key": "SentinelDroneSentinelRewardChance3",
+          "cloneFromId": "SentinelDroneDeliriumRewardChance1",
+          "fields": {
+            "Id": "SentinelDroneSentinelRewardChance3",
+            "Name": "of Mystery",
+            "Level": 80,
+            "ModTypeKey": "$ref:ModType:SentinelDroneSentinelRewardChance",
+            "StatsKey1": "$lookup:Stats:sentinel_tag_sentinel_reward_chance_permillage",
+            "Families": [],
+            "Stat1Min": 31,
+            "Stat1Max": 40,
+            "Stat2Min": 8,
+            "Stat2Max": 8,
+            "MaxLevel": 100,
+            "SpawnWeight_TagsKeys": [
+              "$lookup:Tags:special_sentinel_mod",
+              "$lookup:Tags:sentinel_c",
+              "$lookup:Tags:default"
+            ],
+            "SpawnWeight_Values": [
+              0,
+              0,
+              67
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

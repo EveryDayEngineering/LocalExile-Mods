@@ -19,16 +19,47 @@ namespace GameServer.Mods.Sentinel;
 /// </remarks>
 internal static class SentinelDeploy
 {
-    internal static bool UnlockAllSlots = true;
     internal static double EmpowermentScale = 1;
     internal static double RewardChanceScale = 1;
 
     const string TagKey = "sentinel.empowered";
+    const string PetrifyKey = "sentinel.petrified";
+    static readonly Dictionary<uint, int> Petrify = new() { [Stat.IsPetrified] = 1, [Stat.ActionSpeedMinusPct] = 100 };
+
+    /// <summary>What Escalation's growth per enemy empowered before scales: the empowerment stats.</summary>
+    static readonly uint[] Difficulty =
+    [
+        Stat.DamagePlusPct, Stat.MonsterDifficultyTankinessPlusPct, Stat.FromLeagueItemQuantityPlusPctPermyriad,
+        Stat.FromLeagueItemRarityPlusPctPermyriad, Stat.MonsterSlainExperiencePlusPct,
+    ];
+
+    /// <summary>A Sentinel's own stats that go onto the enemies it empowers: its tag modifier's (the larger size, the
+    /// Cosmic Apex's map-boss Sentinel Power and life) and the unique Sentinels' effects on the death.</summary>
+    static readonly uint[] Carried =
+    [
+        Stat.BaseActorScalePlusPct, Stat.TaggedBySentinelUnique, Stat.MonsterSentinelExperiencePlusPct, Stat.ArchnemesisMonsterLifePlusPctFinal,
+        Stat.SentinelTagNoDrops, Stat.SentinelTaggedSentinelExperiencePlusPct, Stat.SentinelMapQuantityAppliesToRewards,
+        Stat.SentinelMonsterGivesModsToKillerChancePct,
+        Stat.SentinelTaggedMonstersDropXCurrencyRewards, Stat.SentinelTaggedMonstersDropXUniqueRewards,
+        Stat.SentinelTaggedMonstersDropXMapRewards, Stat.SentinelTaggedMonstersDropXDivinationCardRewards,
+        Stat.SentinelTaggedMonstersDropXFragmentRewards, Stat.SentinelTaggedMonstersDropXScarabRewards,
+        Stat.SentinelTaggedMonstersDropXSentinelRewards,
+    ];
     const byte Ready = 0, Deployed = 1, Spent = 2;
-    // Stalker and Apex beam one enemy per pulse; the drone catches up with its owner on the same pulse.
-    const double PulseSeconds = .5;
-    // Estimated drone speed in grid cells per second, and how far it may trail before it moves.
-    const double FollowSpeed = 45, FollowSlack = 12;
+    /// <summary>Seconds between a drone's beams: its beam skill's cast time (SentinelTagBeamDrone1-3, 300/800/1200 ms).
+    /// Stalker and Apex beam one enemy per pulse; a Pandemonium bursts once.</summary>
+    static readonly double[] PulseSeconds = [.3, .8, 1.2];
+    /// <summary>The drone's own skill id for its beam skill (the drone varieties' GrantedEffects SentinelTagBeamDrone1-3,
+    /// granted in its create), so each pulse plays the drone's firing clip: a Stalker's quick cast_fast_01, and the
+    /// Pandemonium's and Apex's cast_slow_01, whose event surges the core (LifeBatteryOrb's orb_surge).</summary>
+    const ushort CastSkill = 0x4f20;
+    static readonly int?[] castEffects = new int?[3];
+    // Estimated: the drone's speed in grid cells per second, how often it catches up with its owner, how far from its
+    // spot it may drift before it moves, and the spot itself (cells behind and beside its owner's heading, about two
+    // character widths away, as in 3.18).
+    const double FollowSpeed = 45, FollowSeconds = .25, FollowSlack = 3, Behind = 9, Beside = 5;
+    // Estimated base distance in grid cells a chaining beam hops between enemies (3.18 does not publish it).
+    const double ChainSpacing = 35;
 
     /// <summary>Bosses that leave without dropping items, which Sentinels cannot empower: Piety in The Crematorium
     /// (3.18.0b) and the first phases of Malachai, The Nightmare and Catarina, Master of Undeath (3.18.0e).</summary>
@@ -41,12 +72,15 @@ internal static class SentinelDeploy
     };
 
     static readonly string[] Visuals = ["sentinel_tag_visual_red", "sentinel_tag_visual_blue", "sentinel_tag_visual_gold"];
-    static readonly uint[] Unlocks = [Stat.SentinelDrone1Unlocked, Stat.SentinelDrone2Unlocked, Stat.SentinelDrone3Unlocked];
-    static readonly string[] UnlockFlags = ["SentinelUsedController", "SentinelTutorialComplete",
-        "SentinelUnlockedDrone1", "SentinelUnlockedDrone2", "SentinelUnlockedDrone3"];
+    /// <summary>The empowering beams (MiscBeams, which SkillArtVariations sentinel_tag_beam gives the drones' skills) and
+    /// how long one shows: the beam skills' cast times (SentinelTagBeamDrone1-3: 300/800/1200 ms), at least half a second
+    /// so a Stalker's shows (an estimate; no .ot names the beam, so the server draws it).</summary>
+    static readonly string[] BeamIds = ["SentinelBeamLaserRed", "SentinelBeamLaserBlue", "SentinelBeamLaserGold"];
+    static readonly double[] BeamSeconds = [.5, .8, 1.2];
+    static ushort?[] beams = new ushort?[3];
 
     /// <summary>A reward-chance stat (permillage per empowered enemy) and what it drops.</summary>
-    enum Reward { Currency, Unique, Gem, Map, Card, Scarab, Armour, Sentinel }
+    enum Reward { Currency, Unique, Gem, Map, Card, Scarab, Armour, Weapon, Sentinel }
 
     static readonly (uint Stat, Reward Reward)[] RewardStats =
     [
@@ -57,7 +91,7 @@ internal static class SentinelDeploy
         (Stat.SentinelTagDivinationcardsRewardChancePermillage, Reward.Card),
         (Stat.SentinelTagScarabsRewardChancePermillage, Reward.Scarab),
         (Stat.SentinelTagArmourRewardChancePermillage, Reward.Armour),
-        (Stat.SentinelTagWeaponRewardChancePermillage, Reward.Armour),
+        (Stat.SentinelTagWeaponRewardChancePermillage, Reward.Weapon),
         (Stat.SentinelTagSentinelRewardChancePermillage, Reward.Sentinel),
         // League rewards this server has no dedicated generator for yet drop currency.
         (Stat.SentinelTagEssenceRewardChancePermillage, Reward.Currency),
@@ -76,6 +110,110 @@ internal static class SentinelDeploy
         (Stat.SentinelTagDeliriumRewardChancePermillage, Reward.Currency),
     ];
 
+    /// <summary>The empowered enemy's stats its clients are told, as its other stats: tagged_by_sentinel and the rewards
+    /// (the symbols over it are the display buffs of <see cref="ShowRewards"/>).</summary>
+    static readonly uint[] Shown =
+    [
+        Stat.TaggedBySentinel,
+        .. RewardStats.Select(r => r.Stat).Distinct(),
+        Stat.SentinelTaggedMonstersDropXCurrencyRewards, Stat.SentinelTaggedMonstersDropXUniqueRewards,
+        Stat.SentinelTaggedMonstersDropXMapRewards, Stat.SentinelTaggedMonstersDropXDivinationCardRewards,
+        Stat.SentinelTaggedMonstersDropXFragmentRewards, Stat.SentinelTaggedMonstersDropXScarabRewards,
+        Stat.SentinelTaggedMonstersDropXSentinelRewards,
+    ];
+
+    /// <summary>The 3.18.0e Apex bonus: % more rewards per level of the Rare or Unique enemy it empowers (an estimate:
+    /// a level 83 map boss gets about one more reward in three).</summary>
+    const double ApexRewardCountPctPerLevel = 0.4;
+
+    /// <summary>How often a Sentinel reward is a Power Core or Recombinator instead of a Sentinel (an estimate).</summary>
+    const double CraftingRewardChance = 0.35;
+
+    /// <summary>The Cosmic Apex's rewards: so many of a kind from every enemy it empowers.</summary>
+    static readonly (uint Stat, Reward Reward)[] FixedRewards =
+    [
+        (Stat.SentinelTaggedMonstersDropXCurrencyRewards, Reward.Currency),
+        (Stat.SentinelTaggedMonstersDropXUniqueRewards, Reward.Unique),
+        (Stat.SentinelTaggedMonstersDropXMapRewards, Reward.Map),
+        (Stat.SentinelTaggedMonstersDropXDivinationCardRewards, Reward.Card),
+        (Stat.SentinelTaggedMonstersDropXFragmentRewards, Reward.Scarab),
+        (Stat.SentinelTaggedMonstersDropXScarabRewards, Reward.Scarab),
+        (Stat.SentinelTaggedMonstersDropXSentinelRewards, Reward.Sentinel),
+    ];
+
+    /// <summary>What a deployment gives its character for the stat's milliseconds ("Character Gains … on deployment"),
+    /// as the client's own BuffTemplates.</summary>
+    static readonly (uint Stat, string Template)[] DeployBuffs =
+    [
+        (Stat.SentinelDronePlayerGainsAdrenalineOnSummonMs, "SentinelAdrenaline"),
+        (Stat.SentinelDronePlayerGainsTailwindOnSummonMs, "SentinelPlayerTailwind"),
+        (Stat.SentinelDronePlayerGainsUnholyMightOnSummonMs, "SentinelPlayerUnholyMight"),
+        (Stat.SentinelDronePlayerGainsAcceleratingShrineOnSummonMs, "SentinelAccelerating"),
+        (Stat.SentinelDronePlayerGainsResonatingShrineOnSummonMs, "SentinelResonating"),
+        (Stat.SentinelDronePlayerGainsDiamondShrineOnSummonMs, "SentinelDiamond"),
+        (Stat.SentinelDronePlayerGainsGloomShrineOnSummonMs, "SentinelGloom"),
+        (Stat.SentinelDronePlayerGainsResistanceShrineOnSummonMs, "SentinelResistance"),
+        (Stat.SentinelDronePlayerGainsMassiveShrineOnSummonMs, "SentinelMassive"),
+        (Stat.SentinelDronePlayerGainsEchoingShrineOnSummonMs, "SentinelEchoing"),
+        (Stat.SentinelDronePlayerGainsImpenetrableShrineOnSummonMs, "SentinelImpenetrable"),
+        (Stat.SentinelDronePlayerGainsWarlordShrineOnSummonMs, "SentinelWarlord"),
+        (Stat.SentinelDronePlayerGainsCrusaderShrineOnSummonMs, "SentinelCrusader"),
+        (Stat.SentinelDronePlayerGainsRedeemerShrineOnSummonMs, "SentinelRedeemer"),
+        (Stat.SentinelDronePlayerGainsHunterShrineOnSummonMs, "SentinelHunter"),
+        (Stat.SentinelDronePlayerGainsVaalShrineOnSummonMs, "SentinelVaal"),
+        (Stat.SentinelDronePlayerGainsEvolutionShrineOnSummonMs, "SentinelEvolution"),
+    ];
+
+    /// <summary>The charges a deployment fills to their maximum, for the stat's milliseconds ("for 15 seconds").</summary>
+    static readonly (uint Stat, ChargeType Type)[] DeployCharges =
+    [
+        (Stat.SentinelDronePlayerGainsEnduranceChargeOnSummonMs, ChargeType.Endurance),
+        (Stat.SentinelDronePlayerGainsFrenzyChargeOnSummonMs, ChargeType.Frenzy),
+        (Stat.SentinelDronePlayerGainsPowerChargeOnSummonMs, ChargeType.Power),
+    ];
+
+    /// <summary>The auras a Sentinel uses while it is deployed (local_display_sentinel_uses_level_x_*_aura), with the
+    /// client's BuffTemplates for them.</summary>
+    static readonly (uint Stat, string Template)[] DroneAuras =
+    [
+        (Stat.LocalDisplaySentinelUsesLevelXAngerAura, "SentinelAngerAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXDeterminationAura, "SentinelDeterminationAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXFireResistAura, "SentinelFireResistAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXPurityAura, "SentinelPurityAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXHatredAura, "SentinelHatredAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXGraceAura, "SentinelGraceAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXColdResistAura, "SentinelColdResistAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXHasteAura, "SentinelHasteAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXWrathAura, "SentinelWrathAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXDisciplineAura, "SentinelDisciplineAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXLightningResistAura, "SentinelLightningResistAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXZealotryAura, "SentinelZealotryAura"),
+        (Stat.LocalDisplaySentinelUsesLevelXMalevolenceAura, "SentinelMalevolenceAura"),
+    ];
+
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, BuffSpec?> Buffs = new();
+
+    /// <summary>A BuffTemplates row as this mod's own timed buff. The player's Unholy Might and Tailwind are worked out
+    /// from has_unholy_might and has_tailwind, which the templates' buffs do not grant.</summary>
+    static BuffSpec? BuffOf(string template) => Buffs.GetOrAdd(template, t =>
+    {
+        try
+        {
+            var spec = BuffFromTemplate(t) with { Id = "sentinel." + t };
+            return t switch
+            {
+                "SentinelPlayerUnholyMight" => spec with { Stats = [(Stat.HasUnholyMight, 1)] },
+                "SentinelPlayerTailwind" => spec with { Stats = [.. spec.Stats, (Stat.HasTailwind, 1)] },
+                _ => spec,
+            };
+        }
+        catch (FormatException e)
+        {
+            host?.Log($"Sentinel: buff template {t} is unusable: {e.Message}");
+            return null;
+        }
+    });
+
     /// <summary>One deployed drone.</summary>
     sealed class Drone
     {
@@ -85,16 +223,52 @@ internal static class SentinelDeploy
         public required int Duration;
         public required double Until;
         public int TagsLeft;
-        public double NextPulse;
+        public double NextPulse, NextFollow;
+        /// <summary>It has empowered all it will and leaves on its next pulse.</summary>
+        public bool Done;
         public (int X, int Y) At;
+        /// <summary>Where its owner was at the last catch-up and which way they last went (a unit grid vector).</summary>
+        public (int X, int Y) OwnerAt;
+        public (double X, double Y) Heading = (.7071, .7071);
+        /// <summary>Whether the drone was created with its beam skill, so a pulse can play it.</summary>
+        public bool Casts;
+        /// <summary>This pulse's beams, drawn once the enemies are empowered: from the drone (or, chaining, the enemy the
+        /// beam hopped from) to each enemy.</summary>
+        public readonly List<(uint From, (int X, int Y) FromAt, uint To, (int X, int Y) ToAt)> Beams = [];
         public required bool Burst;
         public required bool OnlyRare, OnlyRareOrUnique;
+        /// <summary>The Controller's: seconds between beams (cast speed), beam reach (aggro radius), enemies per beam
+        /// (beams and chains), the rarities it may not empower, and whether a dismissed Apex may deploy again.</summary>
+        public required double Pulse, Range;
+        public required int PerPulse;
+        public required bool SkipNormal, SkipRare, Redeploy;
+        /// <summary>How far a beam hops from an empowered enemy to the next (chaining_range_+% on the Sentinel and the
+        /// Controller), or 0 when its beams do not chain.</summary>
+        public double ChainReach;
+        /// <summary>sentinel_refresh_on_use_chance_%: this deploy rolled to leave the Sentinel deployable once more.</summary>
+        public bool Refresh;
+        /// <summary>The percent chance an empowered Normal enemy is upgraded to Rare.</summary>
+        public int UpgradeToRare;
+        /// <summary>What the deployment gives its character, handed out on the area's next frame (timed buffs and
+        /// charges change there): the buffs for so many milliseconds and the charges to fill.</summary>
+        public List<(string Template, int Ms)>? Gifts;
+        public List<(ChargeType Type, int Ms)>? Charges;
+        /// <summary>The auras it uses while deployed (BuffTemplates Ids), and whether its character has them yet.</summary>
+        public List<string> Auras = [];
+        public bool AuraOn;
         /// <summary>What every enemy it empowers gets, kept on the monster as its temporary stats under
         /// <see cref="TagKey"/>: the combat stats, <see cref="Stat.MonsterSlainExperiencePlusPct"/> and the reward-chance
         /// stats in permillage. The core reads slain experience from the monster's mods, so only this mod's hooks act on
         /// those two.</summary>
         public required IReadOnlyDictionary<uint, int> Empowers;
         public required Player Owner;
+        /// <summary>Unique Sentinels': the one monster a Cosmic Apex may empower (MonsterVarieties HASH16, from this
+        /// level) and whether that destroys it; Escalation's growth per enemy empowered before (permillage of
+        /// empowerment and of reward chance); The Basilisk's petrification; The Benefactor empowering nothing.</summary>
+        public ushort? Specific;
+        public int SpecificLevel;
+        public bool DestroyOnTag, Destroyed, Passive;
+        public int PerTagDifficulty, PerTagReward, PetrifyMs, Tagged;
     }
 
     /// <summary>One character's Sentinels in one area instance.</summary>
@@ -103,6 +277,15 @@ internal static class SentinelDeploy
         public readonly SemaphoreSlim Gate = new(1, 1);
         public readonly byte[] Slots = new byte[3];
         public readonly Drone?[] Active = new Drone?[3];
+        /// <summary>How often each type deployed in this instance.</summary>
+        public readonly int[] Count = new int[3];
+        /// <summary>The Basilisk's petrified enemies and when each recovers.</summary>
+        public readonly List<(SpawnedMonster Monster, double Until)> Petrified = [];
+        /// <summary>The empowered enemies whose death already gave Sentinel Power: a kill's experience runs once for the
+        /// character and once for the gems.</summary>
+        public readonly HashSet<uint> Powered = [];
+        /// <summary>The auras of drones that ended, taken off their character on the area's next frame.</summary>
+        public readonly List<string> EndedAuras = [];
     }
 
     sealed class InstanceSentinels
@@ -113,16 +296,45 @@ internal static class SentinelDeploy
     }
 
     static readonly ConditionalWeakTable<InstanceState, InstanceSentinels> instances = new();
+    /// <summary>Which Sentinel type empowered a monster, for the Sentinel Power its death gives.</summary>
+    static readonly ConditionalWeakTable<SpawnedMonster, StrongBox<int>> taggedBy = new();
     static byte rules;
     static IModuleContext? host;
     static MonsterCatalog.Variety?[] varieties = new MonsterCatalog.Variety?[3];
     static ushort[] visuals = new ushort[3];
+    /// <summary>BuffDefinitions generic_league_reward_display (GenericLeagueRewardDisplay): one per reward symbol over an
+    /// enemy (see <see cref="ShowRewards"/>).</summary>
+    static ushort rewardDisplay;
+    /// <summary>The reward symbol (GenericLeagueRewardTypes row) of each reward stat.</summary>
+    static Dictionary<uint, uint> symbols = [];
 
-    /// <summary>Unload or reload: drones still out leave the world, since nothing would tick or remove them, and the
-    /// enemies they empowered lose their stats and glow.</summary>
+    /// <summary>Each reward stat's GenericLeagueRewardTypes Id: the type the client's SentinelTaggedMonsterStats gave it
+    /// in 3.18 (RewardType1 for the fixed rewards, RewardType2 for the chances).</summary>
+    static readonly (uint Stat, string Type)[] SymbolTypes =
+    [
+        (Stat.SentinelTaggedMonstersDropXCurrencyRewards, "Currency"), (Stat.SentinelTaggedMonstersDropXUniqueRewards, "Uniques"),
+        (Stat.SentinelTaggedMonstersDropXMapRewards, "Maps"), (Stat.SentinelTaggedMonstersDropXDivinationCardRewards, "DivinationCards"),
+        (Stat.SentinelTaggedMonstersDropXFragmentRewards, "Fragments"), (Stat.SentinelTaggedMonstersDropXScarabRewards, "Scarabs"),
+        (Stat.SentinelTaggedMonstersDropXSentinelRewards, "Sentinel"),
+        (Stat.SentinelTagCurrencyRewardChancePermillage, "Currency"), (Stat.SentinelTagEssenceRewardChancePermillage, "Essences"),
+        (Stat.SentinelTagUniqueRewardChancePermillage, "Uniques"), (Stat.SentinelTagGemsRewardChancePermillage, "Gems"),
+        (Stat.SentinelTagMapsRewardChancePermillage, "Maps"), (Stat.SentinelTagTrinketsRewardChancePermillage, "Trinkets"),
+        (Stat.SentinelTagArmourRewardChancePermillage, "Armour"), (Stat.SentinelTagWeaponRewardChancePermillage, "Weapon"),
+        (Stat.SentinelTagFragmentsRewardChancePermillage, "Fragments"), (Stat.SentinelTagScarabsRewardChancePermillage, "Scarabs"),
+        (Stat.SentinelTagDivinationcardsRewardChancePermillage, "DivinationCards"), (Stat.SentinelTagAbyssRewardChancePermillage, "Abyss"),
+        (Stat.SentinelTagHarbingerRewardChancePermillage, "Harbinger"), (Stat.SentinelTagBreachRewardChancePermillage, "Breach"),
+        (Stat.SentinelTagFossilsRewardChancePermillage, "Fossils"), (Stat.SentinelTagLegionRewardChancePermillage, "Legion"),
+        (Stat.SentinelTagBlightRewardChancePermillage, "Blight"), (Stat.SentinelTagMetamorphosisRewardChancePermillage, "Metamorphosis"),
+        (Stat.SentinelTagExpeditionRewardChancePermillage, "Expedition"), (Stat.SentinelTagHeistRewardChancePermillage, "Heist"),
+        (Stat.SentinelTagRitualRewardChancePermillage, "Ritual"), (Stat.SentinelTagDeliriumRewardChancePermillage, "Delirium"),
+        (Stat.SentinelTagSentinelRewardChancePermillage, "Sentinel"),
+    ];
+
+    /// <summary>Unload or reload: drones still out leave the world, since nothing would tick or remove them, the
+    /// enemies they empowered lose their stats and glow, and the characters lose the deployment buffs and auras.</summary>
     internal static void Clear()
     {
-        ushort[] glows = [.. visuals.Where(row => row != 0)];
+        ushort[] glows = [.. visuals.Append(rewardDisplay).Where(row => row != 0)];
         byte currentRules = rules;
         foreach (var (instance, all) in instances)
         {
@@ -137,13 +349,22 @@ internal static class SentinelDeploy
                     }
             if (all.Area is { } area)
             {
-                if (area.Driven && !area.Owned) area.Defer(a => Unempower(a, glows));
-                else Unempower(area, glows);
+                var players = instance.PlayersSnapshot;
+                void Undo(GameArea a)
+                {
+                    Unempower(a, glows);
+                    foreach (var player in players) RemoveBuffs(player);
+                }
+                if (area.Driven && !area.Owned) area.Defer(Undo);
+                else Undo(area);
             }
         }
         instances.Clear();
+        taggedBy.Clear();
         varieties = new MonsterCatalog.Variety?[3];
         Array.Clear(visuals);
+        rewardDisplay = 0;
+        symbols = [];
         rules = 0;
         host = null;
     }
@@ -159,15 +380,50 @@ internal static class SentinelDeploy
         await RemoveDrone(owner, instance, id, "Sentinel removed as its mod unloads");
     }
 
+    /// <summary>Ends the timed buffs a deployment gave (<see cref="BuffOf"/>'s "sentinel." ids), in the area's frame.</summary>
+    static void RemoveBuffs(Player player)
+    {
+        foreach (var (_, template) in DeployBuffs) RemoveTimedBuffLocked(player, "sentinel." + template);
+        foreach (var (_, template) in DroneAuras) RemoveTimedBuffLocked(player, "sentinel." + template);
+    }
+
     static void Unempower(GameArea area, ushort[] glows)
     {
         lock (area.Monsters)
             foreach (var (id, monster) in area.Monsters)
             {
+                monster.RemoveTemporaryStats(PetrifyKey);
                 if (!monster.RemoveTemporaryStats(TagKey)) continue;
                 foreach (ushort row in glows) area.Buffs.ClearRow(id, row);
+                Resize(area, id, monster);
+                foreach (uint stat in Shown)
+                    if (area.Stats.WrittenValue(id, stat) != 0) area.Stats.Set(id, stat, 0);
             }
     }
+
+    // The reward symbols' size (% of their row's scale) and raise: estimates matched to the 3.18 league footage.
+    const uint IconSize = 60, IconRaise = 35;
+
+    /// <summary>The symbols of an empowered enemy's rewards over it, side by side (one display buff each, Tag = index + 1,
+    /// as Legion's): the area writes them to every client, replays them to one that joins later, and <see cref="Killed"/>
+    /// ends them. The client's generic_league_reward_display reads its list as [GenericLeagueRewardTypeVisuals row, size
+    /// in % of the row's scale, raise, index, count] and attaches the row's animation over the monster.</summary>
+    static void ShowRewards(GameArea area, uint id, IReadOnlyDictionary<uint, int> stats)
+    {
+        if (rewardDisplay == 0 || stats.GetValueOrDefault(Stat.SentinelTagNoDrops) != 0) return;
+        var shown = SymbolTypes.Where(s => stats.GetValueOrDefault(s.Stat) > 0 && symbols.ContainsKey(s.Stat))
+            .Select(s => symbols[s.Stat]).Distinct().Take(8).ToArray();
+        area.Buffs.ClearRow(id, rewardDisplay);
+        for (int i = 0; i < shown.Length; i++)
+            area.Buffs.Set(id, new Buff(rewardDisplay, List: [shown[i], IconSize, IconRaise, (uint)i, (uint)shown.Length], Tag: (ushort)(i + 1)));
+    }
+
+    /// <summary>Shows the clients the size an enemy's stats give it, once they are added up again: the tag modifiers
+    /// make empowered enemies larger (base_actor_scale_+%), and unloading the mod shrinks them back.</summary>
+    static void Resize(GameArea area, uint id, SpawnedMonster monster) =>
+        monster.AfterStatsRebuild((_, after) => area.Stats.Set(id, Stat.ActorScalePlusPct,
+            ActorScale.Derive(after.ActorScalePct, after[Stat.CappedActorScalePlusPct],
+                after[Stat.MetamorphosisBossActorScalePlusPctPermyriad], after[Stat.ActorScalePlusPctLimit])));
 
     /// <summary>Removes a drone from the world through a player still in the instance. The owner may be leaving or gone
     /// (a shared record from them is refused), so with nobody left only the area's retained create is dropped, which
@@ -183,7 +439,8 @@ internal static class SentinelDeploy
             }
         }
         catch (ObjectDisposedException) { }
-        owner.Area.Objects.RecordDirect(id, InstanceProtocol.RemoveObject(id), AreaDelta.Kind.Remove, owner);
+        // The instance's own area: the owner may be in another one by now, whose object ids overlap.
+        instance.World.Area.Objects.RecordDirect(id, InstanceProtocol.RemoveObject(id), AreaDelta.Kind.Remove, owner);
     }
 
     internal static void Register(string id, IModuleContext module)
@@ -197,9 +454,19 @@ internal static class SentinelDeploy
         rules = (byte)ruleset.Index;
         byte? preload = ClientTables.TableOrNull("PreloadGroups")?.First("Id", "Sentinel") is { Index: <= byte.MaxValue } group
             ? (byte)group.Index : null;
+        rewardDisplay = BuffRows.Find("generic_league_reward_display");
+        if (ClientTables.TableOrNull("GenericLeagueRewardTypes") is { } types)
+        {
+            symbols = [];
+            foreach (var (stat, type) in SymbolTypes)
+                if (types.First("Id", type) is { } row) symbols[stat] = (uint)row.Index;
+        }
         for (int type = 0; type < 3; type++)
         {
             visuals[type] = BuffRows.Find(Visuals[type]);
+            beams[type] = ClientTables.TableOrNull("MiscBeams")?.First("Id", BeamIds[type]) is { Index: <= ushort.MaxValue } beam
+                ? (ushort)beam.Index : null;
+            castEffects[type] = ClientTables.TableOrNull("GrantedEffects")?.First("Id", $"SentinelTagBeamDrone{type + 1}")?.Index;
             if (ClientTables.TableOrNull("DroneTypes")?.First("Id", $"Drone{type + 1}") is { } row
                 && row.IntOrNull("__col2") is int variety
                 && Monsters.Find(variety) is { Supported: true, StateMachine: { } sm, StateMachineComponentIndex: >= 0 } drone
@@ -213,13 +480,9 @@ internal static class SentinelDeploy
         GameEvents.PlayerLeaving.Add(id, Leave);
         GameEvents.RulesetAction(rules).Add(id, Request);
         GameEvents.AreaTick.Add(id, player => Eligible(player) ? Tick : null);
-        GameEvents.Stats.Add(id, sheet =>
-        {
-            if (!UnlockAllSlots) return;
-            foreach (uint stat in Unlocks) sheet.Add(stat, 1);
-        });
         GameEvents.Experience.Add(id, Experience);
         GameEvents.Drops.Add(id, Rewards);
+        GameEvents.Kill.Add(id, Killed);
     }
 
     static bool Eligible(Player player) => AllowsRandomLeagueEncounters(player);
@@ -240,11 +503,22 @@ internal static class SentinelDeploy
         }
     }
 
-    static Task Hud(Player player, byte[] payload) =>
+    internal static Task Hud(Player player, byte[] payload) =>
         Send(player, InstanceRulesets.Data(rules, payload), $"Sentinel HUD {payload[0]}");
 
+    /// <summary>The HUD's slots; byte 1 shows "Sentinel Configuration locked in until next area", which holds once a
+    /// Sentinel has deployed in this area.</summary>
     static Task State(Player player, Deploys deploys) =>
-        Hud(player, [0, 1, deploys.Slots[0], deploys.Slots[1], deploys.Slots[2]]);
+        Hud(player, [0, (byte)(LockedIn(deploys) ? 1 : 0), deploys.Slots[0], deploys.Slots[1], deploys.Slots[2]]);
+
+    static bool LockedIn(Deploys deploys) => deploys.Count.Any(c => c > 0);
+
+    /// <summary>Whether the player's Sentinel slots are locked until the next area: a Sentinel has deployed in this one.</summary>
+    internal static bool Locked(Player player)
+    {
+        if (!instances.TryGetValue(player.Instance, out var all)) return false;
+        lock (all.Characters) return all.Characters.TryGetValue(CharacterName(player), out var deploys) && LockedIn(deploys);
+    }
 
     static byte AreaLevel(Player player)
     {
@@ -256,11 +530,6 @@ internal static class SentinelDeploy
     static async Task Enter(Player player)
     {
         if (!Eligible(player)) return;
-        // Quest 177 (sentinel_tutorial): SentinelHaveController is the Controller quest item's grant flag and follows the
-        // item; using the item consumes it and sets SentinelUsedController, the flag of an equipped Controller.
-        // The HUD shows a type's deploy button only with its SentinelUnlockedDrone flag (client 0x14065e094).
-        if (UnlockAllSlots && UnlockFlags.Where(flag => !Program.WorldOf(player).HasQuestFlag(flag)).ToArray() is { Length: > 0 } missing)
-            await Program.WorldOf(player).SetQuestFlagsAsync(missing);
         var deploys = DeploysOf(player);
         await deploys.Gate.WaitAsync();
         try
@@ -281,6 +550,7 @@ internal static class SentinelDeploy
         await deploys.Gate.WaitAsync();
         try
         {
+            Recover(player, deploys, double.MaxValue);
             // Every slot is settled before the first removal, which may fail on a closed connection.
             for (int type = 0; type < 3; type++)
                 if (deploys.Active[type] is { } drone)
@@ -307,7 +577,8 @@ internal static class SentinelDeploy
         {
             if (payload.Span[0] == 1)
             {
-                if (deploys.Active[type] is { } active) await Expire(player, deploys, active);
+                // A spent drone waiting for its last beams is not dismissed (a dismissed Apex may deploy again).
+                if (deploys.Active[type] is { Done: false } active) await Expire(player, deploys, active, dismissed: true);
                 else await State(player, deploys);
                 return true;
             }
@@ -318,26 +589,36 @@ internal static class SentinelDeploy
         return true;
     }
 
+    /// <summary>The Sentinel's level requirement, its client-half affixes counted (they come from
+    /// <see cref="GameEvents.ItemExtraMods"/>, which needs the player's league).</summary>
+    static int RequiredLevel(Player player, ItemCatalog catalog, Item item)
+    {
+        using var scope = new GameEvents.ItemLeagueScope(player);
+        return item.RequiredLevel ?? (Item.LevelRequirementOf is { } req ? req(item)
+            : ItemModStats.LevelRequirement(item, catalog.ByHash(item.TypeHash)?.DropLevel ?? 0, catalog.Mods));
+    }
+
     static async Task<bool> Deploy(Player player, Deploys deploys, int type)
     {
-        if (varieties[type] is not { } variety || SentinelItems.Equipped(player, type) is not { } equipped) return false;
+        if (varieties[type] is not { } variety || !SentinelController.SlotUnlocked(player, type)
+            || SentinelItems.Equipped(player, type) is not { } equipped) return false;
         var catalog = ItemsFor(player);
         var mods = catalog.Mods;
         var item = equipped.Slot.Item;
         var drone = equipped.Drone;
-        int requiredLevel = item.RequiredLevel ?? (Item.LevelRequirementOf is { } req ? req(item)
-            : ItemModStats.LevelRequirement(item, catalog.ByHash(item.TypeHash)?.DropLevel ?? 0, mods));
-        if (player.Pools.Level < requiredLevel) return false;
+        if (player.Pools.Level < RequiredLevel(player, catalog, item)) return false;
         int left = SentinelItems.ChargesLeft(item, mods, drone);
-        if (left <= 0 || Sum(Stat.LocalSentinelCannotTagAnything) != 0) return false;
+        if (left <= 0) return false;
 
         int Sum(uint stat) => SentinelItems.StatSum(item, mods, stat);
+        // The Controller's powered nodes add to the Sentinel's own modifiers.
+        int Tree(uint stat) => SentinelController.Drone(player, type, stat);
         int duration = (int)Math.Round((drone.Duration + Sum(Stat.LocalSentinelDurationPlus))
-            * (1 + Sum(Stat.LocalSentinelDroneDurationPlusPct) / 100.0));
-        int tags = (int)Math.Round((drone.EnemyLimit + Sum(Stat.LocalSentinelTagLimitPlus))
-            * (1 + Sum(Stat.LocalSentinelTagLimitPlusPct) / 100.0));
+            * (1 + (Sum(Stat.LocalSentinelDroneDurationPlusPct) + Tree(Stat.SentinelDroneDurationPlusPct)) / 100.0));
+        int tags = (int)Math.Round((drone.EnemyLimit + Sum(Stat.LocalSentinelTagLimitPlus) + Tree(Stat.SentinelCTagLimitPlus))
+            * (1 + (Sum(Stat.LocalSentinelTagLimitPlusPct) + Tree(Stat.SentinelDroneTagLimitPlusPct)) / 100.0));
         int empowerment = (int)Math.Round((drone.Empowerment + Sum(Stat.LocalSentinelDroneDifficultyPlus))
-            * (1 + Sum(Stat.LocalSentinelDroneDifficultyPlusPct) / 100.0));
+            * (1 + (Sum(Stat.LocalSentinelDroneDifficultyPlusPct) + Tree(Stat.SentinelDroneDifficultyPlusPct)) / 100.0));
         duration = Math.Max(1, duration);
         tags = Math.Max(1, tags);
         empowerment = Math.Max(0, empowerment);
@@ -348,43 +629,81 @@ internal static class SentinelDeploy
         var active = new Drone
         {
             Type = type, Id = player.TakeObjectId(), Variety = variety, Duration = duration, Until = now + duration,
-            TagsLeft = tags, NextPulse = now + PulseSeconds, At = at,
+            TagsLeft = tags, At = at, OwnerAt = at,
             Burst = type == 1 || Sum(Stat.LocalSentinelOnlyOneUse) != 0,
             OnlyRare = Sum(Stat.LocalSentinelOnlyTagRare) != 0,
             OnlyRareOrUnique = Sum(Stat.LocalSentinelOnlyTagRareOrUnique) != 0,
-            Empowers = Empowers(empowerment, Sum), Owner = player,
+            Pulse = PulseSeconds[type] / Math.Max(.1, 1 + (Sum(Stat.BaseCastSpeedPlusPct) + Tree(Stat.BaseCastSpeedPlusPct)) / 100.0),
+            Range = variety.AggroRange * Math.Max(.1, 1 + (Sum(Stat.MonsterAggroRadiusPlusPct) + Tree(Stat.MonsterAggroRadiusPlusPct)) / 100.0),
+            PerPulse = Math.Clamp((1 + Sum(Stat.SentinelTagBeamNumberOfBeams) + Tree(Stat.SentinelTagBeamNumberOfBeams))
+                * (1 + Sum(Stat.NumberOfChains) + Tree(Stat.NumberOfChains)), 1, 50),
+            SkipNormal = Tree(Stat.SentinelACannotTagNormal) != 0,
+            SkipRare = Tree(Stat.SentinelCCannotTagRare) != 0,
+            Redeploy = Tree(Stat.SentinelCCanBeRedeployedAfterDismissal) != 0,
+            Empowers = Empowers(empowerment, Sum, Tree), Owner = player,
+            // The Benefactor empowers nothing and stays for its duration.
+            Passive = Sum(Stat.LocalSentinelCannotTagAnything) != 0,
+            Specific = Sum(Stat.SentinelTagSpecificMonsterVarietyHash) is int hash and not 0 ? (ushort)hash : null,
+            SpecificLevel = Sum(Stat.SentinelTagSpecificMonsterLevel),
+            DestroyOnTag = Sum(Stat.SentinelDestroyedOnTaggingSpecificMonster) != 0,
+            PerTagDifficulty = Sum(Stat.SentinelTagDifficultyPlusPermillageFinalPerPreviousTag),
+            PerTagReward = Sum(Stat.SentinelTagRewardChancePlusPermillagePerPreviousTag),
+            PetrifyMs = Sum(Stat.SentinelPetrifyTaggedMonstersMs),
         };
+        if (active.Passive) active.TagsLeft = 0;
+        // Pandemonium beams chain between enemies, and chains on the Sentinel or the Controller make the others' beams chain too.
+        if (active.Burst || Sum(Stat.NumberOfChains) + Tree(Stat.NumberOfChains) > 0)
+            active.ChainReach = ChainSpacing * Math.Max(0, 1 + (Sum(Stat.ChainingRangePlusPct) + Tree(Stat.ChainingRangePlusPct)) / 100.0);
+        active.Refresh = Random.Shared.Next(100) < Sum(Stat.SentinelRefreshOnUseChancePct);
+        active.UpgradeToRare = Sum(Stat.SentinelTagUpgradeTargetToRarePct) + Tree(Stat.SentinelTagUpgradeTargetToRarePct);
+        foreach (var (stat, template) in DeployBuffs)
+            if (Sum(stat) is int ms and > 0) (active.Gifts ??= []).Add((template, ms));
+        foreach (var (stat, charge) in DeployCharges)
+            if (Sum(stat) is int ms and > 0) (active.Charges ??= []).Add((charge, ms));
+        foreach (var (stat, template) in DroneAuras)
+            if (Sum(stat) > 0) active.Auras.Add(template);
+        active.NextPulse = now + active.Pulse;
+        active.NextFollow = now + FollowSeconds;
         await RegisterMonsterType(player, (ushort)variety.Row, level, "Sentinel drone type");
+        var cast = castEffects[type] is int effect ? SkillsFor(player).FindByRow(CastSkill, effect, level) : null;
+        active.Casts = cast is not null;
         var body = new MonsterObject(at.X, at.Y, 1, variety.ComponentsOrBase, StateMachine: States(active, now), Team: 0,
-            Stats: [(Stat.MaximumLife, 1), (Stat.HideMiniLifeBar, 1)])
+            Skills: cast is null ? null : [cast], Stats: [(Stat.MaximumLife, 1), (Stat.HideMiniLifeBar, 1)])
         {
             Chain = variety.Chain, LifeData = variety.LifeData, Blocking = false, IsMinion = true,
             BaseData = [(MonsterObject.OwnerKey, 0, player.Id)],
         };
         var create = InstanceEntities.CreateObject(active.Id,
             InstanceEntities.ObjectTypeHash(MonsterObject.TypePath(variety.Id, level)), body.Blob());
-        if (!await TrySpendCharge(player, equipped.Slot.Id, drone, mods))
+        // The Controller's "chance to not consume a charge" nodes.
+        bool spend = Random.Shared.Next(100) >= Tree(Stat.SentinelDroneChanceToNotConsumeChargePct);
+        if (spend && !await TrySpendCharge(player, equipped.Slot.Id, drone, mods))
             return false;
         if (!await SendWorldCreate(player, active.Id, () => create, $"{variety.Name} deployed",
                 still: () => CanAct(player), wake: true))
         {
-            await RefundCharge(player, equipped.Slot.Id, drone, mods);
+            if (spend) await RefundCharge(player, equipped.Slot.Id, drone, mods);
             return false;
         }
+        // Its Actor basic_action "Emerge" plays emerge_01, whose event pops the red core open (LifeBatteryOrb's orb_pop).
+        if (SkillsFor(player).ActionSkillId("Emerge") is { } emerge)
+            await SendWorldRecord(player, active.Id, InstanceProtocol.ActionStartedNow(active.Id, at.X, at.Y, at.X, at.Y,
+                emerge, player.NextActionSequence(), 0x0800, active.Id), null);
 
         deploys.Active[type] = active;
         deploys.Slots[type] = Deployed;
+        deploys.Count[type]++;
         await Hud(player, new BlobWriter().U8(1).U8((byte)type).U32(active.Id).ToArray());
         return true;
     }
 
     /// <summary>The enemies' empowerment. Retail's scaling per point of Empowerment is not documented; these are
     /// estimates scaled by the empowermentScale setting.</summary>
-    static Dictionary<uint, int> Empowers(int empowerment, Func<uint, int> sum)
+    static Dictionary<uint, int> Empowers(int empowerment, Func<uint, int> sum, Func<uint, int> tree)
     {
         double e = empowerment * EmpowermentScale;
-        int quantity = (int)Math.Round(e / 2) + sum(Stat.SentinelTaggedItemQuantityPlusPct);
-        int rarity = (int)Math.Round(e) + sum(Stat.SentinelTaggedItemRarityPlusPct);
+        int quantity = (int)Math.Round(e / 2) + sum(Stat.SentinelTaggedItemQuantityPlusPct) + tree(Stat.SentinelTaggedItemQuantityPlusPct);
+        int rarity = (int)Math.Round(e) + sum(Stat.SentinelTaggedItemRarityPlusPct) + tree(Stat.SentinelTaggedItemRarityPlusPct);
         var stats = new Dictionary<uint, int>
         {
             [Stat.TaggedBySentinel] = 1,
@@ -392,11 +711,42 @@ internal static class SentinelDeploy
             [Stat.MonsterDifficultyTankinessPlusPct] = (int)Math.Round(e),
             [Stat.FromLeagueItemQuantityPlusPctPermyriad] = quantity * 100,
             [Stat.FromLeagueItemRarityPlusPctPermyriad] = rarity * 100,
-            [Stat.MonsterSlainExperiencePlusPct] = (int)Math.Round(e) + sum(Stat.SentinelTaggedSentinelExperiencePlusPct),
+            // Core already applies MonsterSlainExperiencePlusPct to player/gem XP; sentinel_tagged_sentinel_experience_+%
+            // is carried separately for Sentinel Power gain, not added to player XP.
+            [Stat.MonsterSlainExperiencePlusPct] = (int)Math.Round(e),
         };
-        double more = (1 + sum(Stat.SentinelChanceForRewardPlusPct) / 100.0) * RewardChanceScale;
+        // The Apex nodes' drawbacks for the enemies it empowers.
+        if (tree(Stat.SentinelCTaggedOnslaught) != 0) stats[Stat.BaseShouldHaveOnslaughtFromStat] = 1;
+        if (tree(Stat.SentinelCTaggedResistAllPct) is var resist and not 0) stats[Stat.ResistAllElementsPct] = resist;
+        foreach (uint stat in Carried)
+            if (sum(stat) is var value and not 0) stats[stat] = value;
+        // The Megalomaniac adds no rewards.
+        if (sum(Stat.SentinelTagNoRewards) != 0) return stats;
+        double more = (1 + (sum(Stat.SentinelChanceForRewardPlusPct) + tree(Stat.SentinelChanceForRewardPlusPct)) / 100.0) * RewardChanceScale;
+        double sentinels = 1 + tree(Stat.SentinelRewardSentinelTypeChancePlusPctFinal) / 100.0;
+        foreach (var (stat, reward) in RewardStats)
+            if ((int)Math.Round(sum(stat) * more * (reward == Reward.Sentinel ? sentinels : 1)) is > 0 and var permillage)
+                stats[stat] = permillage;
+        // Kept with the reward chances for the death: more rewards (Apex) and a chance to duplicate each.
+        int rewardCount = sum(Stat.SentinelRewardCountPlusPct) + tree(Stat.SentinelRewardCountPlusPct);
+        if (rewardCount > 0) stats[Stat.SentinelRewardCountPlusPct] = rewardCount;
+        int duplicateChance = sum(Stat.SentinelTagDuplicateRewardChancePct) + tree(Stat.SentinelTagDuplicateRewardChancePct);
+        if (duplicateChance > 0) stats[Stat.SentinelTagDuplicateRewardChancePct] = duplicateChance;
+        return stats;
+    }
+
+    /// <summary>Escalation: each enemy empowered before makes the next one's empowerment and reward chances grow
+    /// (permillage per previous enemy, added up).</summary>
+    static IReadOnlyDictionary<uint, int> Escalated(Drone drone)
+    {
+        if (drone.Tagged == 0 || (drone.PerTagDifficulty == 0 && drone.PerTagReward == 0)) return drone.Empowers;
+        double harder = 1 + drone.Tagged * drone.PerTagDifficulty / 1000.0;
+        double richer = 1 + drone.Tagged * drone.PerTagReward / 1000.0;
+        var stats = new Dictionary<uint, int>(drone.Empowers);
+        foreach (uint stat in Difficulty)
+            if (stats.TryGetValue(stat, out int value)) stats[stat] = (int)Math.Round(value * harder);
         foreach (var (stat, _) in RewardStats)
-            if ((int)Math.Round(sum(stat) * more) is > 0 and var permillage) stats[stat] = permillage;
+            if (stats.TryGetValue(stat, out int value)) stats[stat] = (int)Math.Round(value * richer);
         return stats;
     }
 
@@ -406,7 +756,15 @@ internal static class SentinelDeploy
 
     static Task UpdateDrone(Player player, Drone drone, double now) => SendWorldRecord(player, drone.Id,
         InstanceEntities.StateMachineUpdate(drone.Id, (byte)drone.Variety.StateMachineComponentIndex, States(drone, now)),
-        "Sentinel tags and lifetime");
+        "Sentinel tags and lifetime", Still(player, drone));
+
+    /// <summary>Whether the drone is still out when its record leaves: a queued record for a drone already removed
+    /// would otherwise land on a placeholder (and its id may be reused).</summary>
+    static Func<bool> Still(Player player, Drone drone)
+    {
+        var deploys = DeploysOf(player);
+        return () => deploys.Active[drone.Type] == drone;
+    }
 
     static async Task<bool> TrySpendCharge(Player player, uint itemId, SentinelItems.DroneBase drone, ModCatalog mods)
     {
@@ -451,74 +809,367 @@ internal static class SentinelDeploy
         if (player.Instance is null) return;
         var deploys = DeploysOf(player);
         double now = AreaTime(player);
-        bool due = false;
+        bool due = deploys.Petrified.Count > 0 || deploys.EndedAuras.Count > 0;
         foreach (var d in deploys.Active)
-            if (d is not null && (now >= d.NextPulse || now >= d.Until)) due = true;
+            if (d is not null && (now >= d.NextPulse || now >= d.NextFollow || now >= d.Until || Giving(d))) due = true;
         if (!due || !deploys.Gate.Wait(0)) return;
         try
         {
+            Recover(player, deploys, now);
+            foreach (string aura in deploys.EndedAuras)
+                // Another deployed Sentinel with the same aura keeps it.
+                if (!deploys.Active.Any(d => d is { AuraOn: true } && d.Auras.Contains(aura)) && BuffOf(aura) is { } spec)
+                    RemoveTimedBuffLocked(player, spec.Id);
+            deploys.EndedAuras.Clear();
             for (int type = 0; type < 3; type++)
             {
-                if (deploys.Active[type] is not { } drone || (now < drone.NextPulse && now < drone.Until)) continue;
-                if (!CanAct(player) || now >= drone.Until || drone.TagsLeft <= 0)
+                if (deploys.Active[type] is { } giving && Giving(giving)) Give(player, giving, now);
+                if (deploys.Active[type] is not { } drone) continue;
+                if (now < drone.NextPulse && now < drone.Until)
+                {
+                    if (now >= drone.NextFollow) await Follow(player, drone, now);
+                    continue;
+                }
+                if (!CanAct(player) || now >= drone.Until || drone.Done || (drone.TagsLeft <= 0 && !drone.Passive))
                 {
                     await Expire(player, deploys, drone);
                     continue;
                 }
-                drone.NextPulse = now + PulseSeconds;
+                drone.NextPulse = now + drone.Pulse;
                 await Follow(player, drone, now);
+                if (drone.Passive) continue;
                 int before = drone.TagsLeft;
-                Empower(player, drone, now);
+                if (Empower(player, deploys, drone, now) is { } upgrades) await Upgrade(player, deploys, drone, upgrades);
+                await Beam(player, drone);
                 if (drone.TagsLeft != before) await UpdateDrone(player, drone, now);
-                // Pandemonium empowers everything in reach with one burst.
-                if (drone.TagsLeft <= 0 || (drone.Burst && drone.TagsLeft != before)) await Expire(player, deploys, drone);
+                if (drone.Destroyed) await Destroy(player, drone.Type);
+                // A spent drone (a Pandemonium empowers everything in reach with one burst) goes once its last beams,
+                // which leave from its core, have shown: on its next pulse, above.
+                if (drone.Destroyed || drone.TagsLeft <= 0 || (drone.Burst && drone.TagsLeft != before))
+                {
+                    drone.Done = true;
+                    // From now: the beams were sent after this tick's upgrades and spawns.
+                    drone.NextPulse = Math.Max(drone.NextPulse, AreaTime(player) + BeamSeconds[drone.Type]);
+                }
             }
         }
         finally { deploys.Gate.Release(); }
     }
 
-    static async Task Follow(Player player, Drone drone, double now)
+    static bool Giving(Drone drone) => drone.Gifts is not null || drone.Charges is not null || (drone.Auras.Count > 0 && !drone.AuraOn);
+
+    /// <summary>Gives a new deployment's buffs, charges and auras to its character, in the area's frame.</summary>
+    static void Give(Player player, Drone drone, double now)
     {
-        var owner = player.Walk.Position(now);
-        double distance = Math.Sqrt(Math.Pow(owner.X - drone.At.X, 2) + Math.Pow(owner.Y - drone.At.Y, 2));
-        if (distance <= FollowSlack) return;
-        drone.At = owner;
-        await SendWorldRecord(player, drone.Id, InstanceProtocol.MoveTo(drone.Id, owner.X, owner.Y,
-            (float)Math.Max(.1, distance / FollowSpeed), InstanceProtocol.FollowTerrain), null);
+        if (drone.Gifts is { } gifts)
+        {
+            drone.Gifts = null;
+            foreach (var (template, ms) in gifts)
+                if (BuffOf(template) is { } spec) GainTimedBuff(player, spec, ms / 1000.0);
+        }
+        if (drone.Charges is { } charges)
+        {
+            drone.Charges = null;
+            var session = ChargesOf(player);
+            foreach (var (type, ms) in charges)
+                session.Enqueue(new ChargeEvent.Grant(type, session.Limits(type).Maximum, "Sentinel deployed") { DurationMs = ms });
+        }
+        if (drone.Auras.Count > 0 && !drone.AuraOn)
+        {
+            drone.AuraOn = true;
+            foreach (string aura in drone.Auras)
+                if (BuffOf(aura) is { } spec) GainTimedBuff(player, spec, Math.Max(.1, drone.Until - now));
+        }
     }
 
-    static void Empower(Player player, Drone drone, double now)
+    /// <summary>The Basilisk's petrified enemies whose time is up move again.</summary>
+    static void Recover(Player player, Deploys deploys, double now)
+    {
+        if (deploys.Petrified.Count == 0) return;
+        lock (player.Area.Monsters)
+            deploys.Petrified.RemoveAll(p =>
+            {
+                if (p.Until > now) return false;
+                p.Monster.RemoveTemporaryStats(PetrifyKey);
+                return true;
+            });
+    }
+
+    /// <summary>A Cosmic Apex that empowered its monster is destroyed: the Sentinel leaves its slot.</summary>
+    static async Task Destroy(Player player, int type)
+    {
+        if (SentinelItems.Equipped(player, type) is not { } equipped) return;
+        var items = ItemsOf(player);
+        if (items.ConsumeOne(SentinelItems.DroneRow, equipped.Slot.Id) is not { } taken) return;
+        await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(SentinelItems.DroneRow),
+            items.NextRevision(SentinelItems.DroneRow), [equipped.Slot.Id], taken.Left is { } left ? [left] : []),
+            "Sentinel destroyed on empowering its monster");
+    }
+
+    /// <summary>The drone keeps to its spot behind and beside its owner, trailing as they move.</summary>
+    static async Task Follow(Player player, Drone drone, double now)
+    {
+        drone.NextFollow = now + FollowSeconds;
+        var spot = Spot(player, drone, player.Walk.Position(now));
+        double distance = Math.Sqrt(Distance(spot, drone.At));
+        if (distance <= FollowSlack) return;
+        drone.At = spot;
+        await SendWorldRecord(player, drone.Id, InstanceProtocol.MoveTo(drone.Id, spot.X, spot.Y,
+            (float)Math.Max(.1, distance / FollowSpeed), InstanceProtocol.FollowTerrain), null, Still(player, drone));
+    }
+
+    /// <summary>Behind its owner's last heading and to one side, drawn in toward them where that is not open ground.</summary>
+    static (int X, int Y) Spot(Player player, Drone drone, (int X, int Y) owner)
+    {
+        double dx = owner.X - drone.OwnerAt.X, dy = owner.Y - drone.OwnerAt.Y, moved = Math.Sqrt(dx * dx + dy * dy);
+        if (moved >= 2) drone.Heading = (dx / moved, dy / moved);
+        drone.OwnerAt = owner;
+        var (hx, hy) = drone.Heading;
+        foreach (double scale in (ReadOnlySpan<double>)[1, .5])
+        {
+            int x = (int)Math.Round(owner.X + (-hx * Behind - hy * Beside) * scale);
+            int y = (int)Math.Round(owner.Y + (-hy * Behind + hx * Beside) * scale);
+            // Without a walk map every cell counts as open ground, so the grid's edge bounds the spot as well.
+            if (x >= 0 && y >= 0 && x < player.Layout.GridW && y < player.Layout.GridH && player.Layout.WalkableFor(x, y, 1))
+                return (x, y);
+        }
+        return owner;
+    }
+
+    /// <summary>One pulse: the drone's beams empower the nearest enemies in reach, a chaining beam hopping on from each
+    /// it landed on. Returns the Normal enemies the roll upgrades to Rare, which are replaced (outside the lock) and
+    /// empowered as their Rare.</summary>
+    static List<Upgrading>? Empower(Player player, Deploys deploys, Drone drone, double now)
     {
         int count = 0;
-        int limit = drone.Burst ? drone.TagsLeft : 1;
+        int limit = drone.Burst ? drone.TagsLeft : Math.Min(drone.TagsLeft, drone.PerPulse);
+        int range = (int)Math.Round(drone.Range), hop = (int)Math.Round(drone.ChainReach);
+        var sight = player.Layout.Sight;
+        List<Upgrading>? upgrades = null;
+        // Where this pulse's beams already landed: a chaining beam hops on from each of them.
+        var landed = new List<(uint Id, (int X, int Y) At)>();
         lock (player.Area.Monsters)
-            foreach (var (id, target) in player.Area.MonstersNear(drone.At, drone.Variety.AggroRange)
-                         .OrderBy(m => Distance(drone.At, m.Value.Walk.Position(now))))
+        {
+            var candidates = player.Area.MonstersNear(drone.At, range + hop * Math.Min(limit, 4))
+                .Where(m => Empowerable(drone, m.Value))
+                .Select(m => (Id: m.Key, Target: m.Value, At: m.Value.Walk.Position(now)))
+                .OrderBy(c => Distance(drone.At, c.At)).ToList();
+            while (count < limit)
             {
-                if (count >= limit) break;
-                if (!target.Hostile || target.Dead || target.Life == 0 || target.Invulnerable || target.WorldHidden
-                    || target.Effects[Stat.CannotBeTaggedBySentinel] != 0 || target.Effects[Stat.TaggedBySentinel] != 0
-                    || target.TemporaryStats.ContainsKey(TagKey)
-                    || (target.Variety is { } variety && Unempowerable.Contains(variety.Id))
-                    || (drone.OnlyRare && target.Rarity != MonsterRarity.Rare)
-                    || (drone.OnlyRareOrUnique && target.Rarity is not (MonsterRarity.Rare or MonsterRarity.Unique))
-                    || !ClientPathfinder.InReach(drone.At, target.Walk.Position(now), 0, drone.Variety.AggroRange, 0, player.Layout.Sight, 1))
-                    continue;
-                target.SetTemporaryStats(TagKey, drone.Empowers);
-                // The setter publishes the life change.
-                target.Life = target.MaxLife;
-                if (visuals[drone.Type] != 0) player.Area.Buffs.Set(id, BuffRows.Spec(visuals[drone.Type], id, null));
+                (uint Id, (int X, int Y) At) from = (drone.Id, drone.At);
+                int pick = candidates.FindIndex(c =>
+                {
+                    if (ClientPathfinder.InReach(drone.At, c.At, 0, range, 0, sight, 1)) return true;
+                    if (hop <= 0) return false;
+                    int hopped = landed.FindIndex(l => ClientPathfinder.InReach(l.At, c.At, 0, hop, 0, sight, 1));
+                    if (hopped < 0) return false;
+                    from = landed[hopped];
+                    return true;
+                });
+                if (pick < 0) break;
+                var (id, target, at) = candidates[pick];
+                candidates.RemoveAt(pick);
+                landed.Add((id, at));
                 count++;
+                if (drone.UpgradeToRare > 0 && Upgradable(target) && Random.Shared.Next(100) < drone.UpgradeToRare)
+                {
+                    (upgrades ??= []).Add(new(id, target, at, from.Id, from.At));
+                    continue;
+                }
+                Tag(player, deploys, drone, id, target, now);
+                drone.Beams.Add((from.Id, from.At, id, at));
             }
+        }
         drone.TagsLeft -= count;
+        return upgrades;
     }
+
+    static void Tag(Player player, Deploys deploys, Drone drone, uint id, SpawnedMonster target, double now)
+    {
+        var stats = new Dictionary<uint, int>(Escalated(drone));
+        foreach (var stat in TagMod(player, drone, target)) stats[stat.Id] = stats.GetValueOrDefault(stat.Id) + stat.Min;
+        // 3.18.0e: "Apex Sentinels now add slightly more rewards to Rare and Unique monsters based on the level of the
+        // monster." No client stat carries it, so it is more reward count per monster level (an estimate).
+        if (drone.Type == 2 && target.Rarity is MonsterRarity.Rare or MonsterRarity.Unique)
+            stats[Stat.SentinelRewardCountPlusPct] = stats.GetValueOrDefault(Stat.SentinelRewardCountPlusPct)
+                + (int)Math.Round(target.Level * ApexRewardCountPctPerLevel);
+        // "Empowering an enemy also has a chance for it to gain an additional reward, displayed by an icon over them"
+        // (poewiki.net/wiki/Sentinel): each chance is rolled now, a won one kept as certain (1000‰) for the death.
+        foreach (var (stat, _) in RewardStats)
+            if (stats.GetValueOrDefault(stat) is var chance and > 0)
+            {
+                if (Random.Shared.Next(1000) < chance) stats[stat] = 1000;
+                else stats.Remove(stat);
+            }
+        target.SetTemporaryStats(TagKey, stats);
+        if (stats.ContainsKey(Stat.BaseActorScalePlusPct)) Resize(player.Area, id, target);
+        foreach (uint stat in Shown)
+            if (stats.GetValueOrDefault(stat) is var value and not 0) player.Area.Stats.Set(id, stat, value);
+        ShowRewards(player.Area, id, stats);
+        taggedBy.AddOrUpdate(target, new(drone.Type));
+        // The setter publishes the life change.
+        target.Life = target.MaxLife;
+        if (visuals[drone.Type] != 0) player.Area.Buffs.Set(id, BuffRows.Spec(visuals[drone.Type], id, null));
+        if (drone.PetrifyMs > 0)
+        {
+            target.SetTemporaryStats(PetrifyKey, Petrify);
+            deploys.Petrified.Add((target, now + drone.PetrifyMs / 1000.0));
+        }
+        drone.Tagged++;
+        if (drone.DestroyOnTag && drone.Specific is not null) drone.Destroyed = true;
+    }
+
+    /// <summary>A Normal enemy a beam rolled to upgrade to Rare, and where that beam came from.</summary>
+    sealed record Upgrading(uint Id, SpawnedMonster Target, (int X, int Y) At, uint From, (int X, int Y) FromAt);
+
+    /// <summary>"% chance to upgrade Normal Rarity Enemies to be Rare when they are Empowered": the Normal enemy leaves
+    /// and a Rare of its kind and level takes its place (a create carries the rarity), empowered by the drone.</summary>
+    static async Task Upgrade(Player player, Deploys deploys, Drone drone, List<Upgrading> upgrades)
+    {
+        // The enemies this pulse replaced, by their old id: a beam that hopped on from one leaves from its Rare.
+        var moved = new Dictionary<uint, uint>();
+        bool recount = false;
+        foreach (var (id, old, at, from, fromAt) in upgrades)
+        {
+            if (!Alive(player, id, old)) continue;
+            uint source = moved.GetValueOrDefault(from, from);
+            uint rare = await SpawnMonster(player, old.Variety!, old.Level, MonsterRarity.Rare, at.X, at.Y, log: false,
+                unrisen: false, alone: true, placement: MonsterPlacement.Established);
+            bool removed = false;
+            if (rare != 0)
+                using (ProjectileMutation(player))
+                    lock (player.Area.Monsters)
+                        if (Alive(player, id, old) && player.Area.Monsters.Remove(id)) removed = Despawned(old);
+            // The Rare's spawn counted both it and the Normal still standing: the client's remaining count is resent
+            // once the pulse is done.
+            recount |= rare != 0;
+            if (rare != 0 && !removed)
+            {
+                // The Normal died meanwhile: its Rare goes again.
+                using (ProjectileMutation(player))
+                    lock (player.Area.Monsters)
+                        if (player.Area.Monsters.Remove(rare, out var gone)) Despawned(gone);
+                player.Instance?.World.MonsterOrigins.TryRemove(rare, out _);
+                await SendWorldRemoval(player, rare, null);
+                continue;
+            }
+            double now = AreaTime(player);
+            if (rare == 0)
+            {
+                // No Rare could be placed: the beam empowers the Normal as it is.
+                lock (player.Area.Monsters)
+                    if (Alive(player, id, old))
+                    {
+                        Tag(player, deploys, drone, id, old, now);
+                        drone.Beams.Add((source, fromAt, id, at));
+                    }
+                continue;
+            }
+            player.Instance?.World.MonsterOrigins.TryRemove(id, out _);
+            await SendWorldRemoval(player, id, $"0x02bd Sentinel upgrades 0x{id:x} to Rare 0x{rare:x}");
+            moved[id] = rare;
+            lock (player.Area.Monsters)
+                if (player.Area.Monsters.GetValueOrDefault(rare) is { } target)
+                {
+                    Tag(player, deploys, drone, rare, target, now);
+                    drone.Beams.Add((source, fromAt, rare, at));
+                }
+        }
+        if (moved.Count > 0)
+            for (int i = 0; i < drone.Beams.Count; i++)
+                if (moved.TryGetValue(drone.Beams[i].From, out uint rare))
+                    drone.Beams[i] = (rare, drone.Beams[i].FromAt, drone.Beams[i].To, drone.Beams[i].ToAt);
+        if (recount) await SendRemainingMonsters(player);
+    }
+
+    /// <summary>A monster taken out of the area without a kill, marked as core's silent despawns do, so an action, damage
+    /// over time or petrification still holding it neither runs on nor kills it.</summary>
+    static bool Despawned(SpawnedMonster monster)
+    {
+        monster.Dead = true;
+        monster.Life = 0;
+        monster.ActionGeneration++;
+        return true;
+    }
+
+    static bool Alive(Player player, uint id, SpawnedMonster monster)
+    {
+        lock (player.Area.Monsters)
+            return !monster.Dead && ReferenceEquals(player.Area.Monsters.GetValueOrDefault(id), monster);
+    }
+
+    /// <summary>Only the area's own population is replaced by a Rare: a summoned, scripted or encounter monster is
+    /// tracked by its id, which an upgrade would take away without a kill. The population numbers its packs from 1 up;
+    /// an encounter's packs (a Heist cache's guards, counted until they die) come from the top of the range.</summary>
+    static bool Upgradable(SpawnedMonster target) =>
+        target.Rarity == MonsterRarity.Normal && target.Variety is not null && target.PackId is > 0 and < EncounterPacks
+        && target.OwnerId is null && target.SummonerId is null && !target.Scripted;
+
+    const int EncounterPacks = int.MaxValue / 2;
+
+    /// <summary>The drone's core, which its beams leave from (Drone1-3.ao's <c>sourcearcgroup</c> bone).</summary>
+    const string SourceBone = "aux_attach_jntBnd";
+
+    /// <summary>Draws this pulse's beams (the client's ServerBeamEffect with the drone type's MiscBeams row, which
+    /// follows the enemy) and removes each once it has shown.</summary>
+    static async Task Beam(Player player, Drone drone)
+    {
+        if (drone.Beams.Count == 0) return;
+        var drawn = drone.Beams.ToArray();
+        drone.Beams.Clear();
+        // The drone plays its beam skill at the first enemy it beams itself: its firing animation and flare.
+        if (drone.Casts && Array.Find(drawn, b => b.From == drone.Id) is { From: not 0 } aim)
+            await SendWorldRecord(player, drone.Id, [.. InstanceProtocol.ActionEnded(drone.Id),
+                .. InstanceProtocol.ActionStarted(drone.Id, drone.At.X, drone.At.Y, aim.ToAt.X, aim.ToAt.Y, CastSkill,
+                    player.NextActionSequence(), player.MonsterOrderFlags, targetObjectId: aim.To)], null, Still(player, drone));
+        if (beams[drone.Type] is not ushort row || player.Instance is not { } instance) return;
+        foreach (var (from, fromAt, to, toAt) in drawn)
+        {
+            uint id = player.TakeObjectId();
+            var create = InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(BeamEffectObject.TypePath),
+                new BeamEffectObject(fromAt.X, fromAt.Y, from, toAt.X * BeamEffectObject.WorldPerCell,
+                    toAt.Y * BeamEffectObject.WorldPerCell, to, row, from == drone.Id ? SourceBone : null).Blob());
+            if (!await SendWorldCreate(player, id, () => create,
+                $"0x02bb {BeamIds[drone.Type]} 0x{id:x} from 0x{from:x} to 0x{to:x}", awaitBirth: false)) continue;
+            await SendWorldRecord(player, id, InstanceProtocol.EnterWakeZone(id), null);
+            SendAfter(player, BeamSeconds[drone.Type], () => RemoveDrone(player, instance, id, $"0x02bd {BeamIds[drone.Type]} 0x{id:x} ends"));
+        }
+    }
+
+    /// <summary>Whether a drone may empower this monster at all (where it stands is checked by the beam).</summary>
+    static bool Empowerable(Drone drone, SpawnedMonster target) =>
+        !(!target.Hostile || target.Dead || target.Life == 0 || target.Invulnerable || target.WorldHidden
+          || target.Effects[Stat.CannotBeTaggedBySentinel] != 0 || target.Effects[Stat.TaggedBySentinel] != 0
+          || target.TemporaryStats.ContainsKey(TagKey)
+          || (target.Variety is { } variety && Unempowerable.Contains(variety.Id))
+          || (drone.OnlyRare && target.Rarity != MonsterRarity.Rare)
+          || (drone.OnlyRareOrUnique && target.Rarity is not (MonsterRarity.Rare or MonsterRarity.Unique))
+          || (drone.SkipNormal && target.Rarity == MonsterRarity.Normal)
+          || (drone.SkipRare && target.Rarity == MonsterRarity.Rare)
+          // Apex Sentinels "only target Rare and Unique monsters" (poewiki.net/wiki/Sentinel).
+          || (drone.Type == 2 && target.Rarity is not (MonsterRarity.Rare or MonsterRarity.Unique))
+          // A Cosmic Apex empowers only its one map boss, from its level.
+          || (drone.Specific is ushort hash && (target.Variety?.Hash16 != hash || target.Level < drone.SpecificLevel)));
+
+    /// <summary>The monster mod an empowered enemy gets from the client's Mods (Domain 3): SentinelTag{rarity}Drone{1-3}
+    /// grows it (base_actor_scale_+% 20 Stalker / 15 Pandemonium / 30 Apex), marks it tagged_by_sentinel and, from an Apex,
+    /// gives 100% more Sentinel Power; a Cosmic Apex's map boss gets SentinelTagUniqueDroneMapBossUnique1 (500%, 150% more
+    /// life).</summary>
+    static IReadOnlyList<ModCatalog.ModStat> TagMod(Player player, Drone drone, SpawnedMonster target) =>
+        ItemsFor(player).Mods.ById(drone.Specific is not null ? "SentinelTagUniqueDroneMapBossUnique1"
+            : $"SentinelTag{target.Rarity}Drone{drone.Type + 1}")?.Stats ?? [];
 
     static double Distance((int X, int Y) a, (int X, int Y) b) => Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2);
 
-    static async Task Expire(Player player, Deploys deploys, Drone drone)
+    static async Task Expire(Player player, Deploys deploys, Drone drone, bool dismissed = false)
     {
         deploys.Active[drone.Type] = null;
-        deploys.Slots[drone.Type] = Spent;
+        if (drone.AuraOn) deploys.EndedAuras.AddRange(drone.Auras);
+        // The Controller lets a Pandemonium deploy more times per area and a dismissed Apex deploy again; a refresh
+        // roll on the Sentinel lets it deploy once more.
+        bool again = drone.Refresh || (dismissed && drone.Redeploy)
+            || deploys.Count[drone.Type] <= SentinelController.Drone(player, drone.Type, Stat.SentinelBCanBeDeployedXAdditionalTimes);
+        deploys.Slots[drone.Type] = again ? Ready : Spent;
         try { await Hud(player, [2, (byte)drone.Type]); }
         finally
         {
@@ -528,32 +1179,107 @@ internal static class SentinelDeploy
     }
 
     /// <summary>What a drone gave this monster (its temporary stats under <see cref="TagKey"/>), if one empowered it.</summary>
-    static IReadOnlyDictionary<uint, int>? TagOf(Player player, uint monster)
+    static IReadOnlyDictionary<uint, int>? TagOf(Player player, uint monster) => Tagged(player, monster)?.Stats;
+
+    /// <summary>What a drone gave this monster and which Sentinel type it was.</summary>
+    static (IReadOnlyDictionary<uint, int> Stats, int Type)? Tagged(Player player, uint monster)
     {
         if (monster == 0) return null;
         var monsters = player.Area.Monsters;
         lock (monsters)
-            return monsters.TryGetValue(monster, out var m) ? m.TemporaryStats.GetValueOrDefault(TagKey) : null;
+            return monsters.TryGetValue(monster, out var m) && m.TemporaryStats.GetValueOrDefault(TagKey) is { } stats
+                ? (stats, taggedBy.TryGetValue(m, out var type) ? type.Value : 0) : null;
     }
 
+    /// <summary>An empowered enemy's experience: its bonus, and the character's experience as Sentinel Power for the
+    /// Controller (once per kill; the gems' experience, asked second, gives none).</summary>
     static void Experience(ExperienceGain gain)
     {
-        if (TagOf(gain.Player, gain.Monster.ObjectId)?.GetValueOrDefault(Stat.MonsterSlainExperiencePlusPct) is int pct and > 0)
-            gain.Experience = (uint)Math.Min(uint.MaxValue, gain.Experience * (1 + pct / 100.0));
+        if (Tagged(gain.Player, gain.Monster.ObjectId) is not var (tag, type)) return;
+        var player = gain.Player;
+        var monster = gain.Monster;
+        var powered = DeploysOf(player).Powered;
+        lock (powered)
+            if (!powered.Add(monster.ObjectId)) return;
+        uint experience = gain.Experience;
+        var lifetime = host?.Lifetime;
+        if (lifetime is not { IsActive: true }) return;
+        long generation = lifetime.Generation;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (host?.Lifetime is not { IsActive: true } live || live.Generation != generation) return;
+                await SentinelController.Gain(player, type, monster, experience, tag);
+            }
+            catch (Exception e)
+            {
+                if (host?.Lifetime is { IsActive: true } live && live.Generation == generation)
+                    host.Log($"Sentinel: Sentinel Power gain failed: {e.Message}");
+            }
+        });
+    }
+
+    /// <summary>An empowered enemy's reward symbols go with its death (its rewards drop). The Hollow-Eyed Skull: a rare
+    /// enemy it empowered may give its modifiers to its killer for 20 seconds.</summary>
+    static void Killed(KillContext kill)
+    {
+        var player = kill.Player;
+        var monster = kill.Monster;
+        if (rewardDisplay != 0 && monster.TemporaryStats.ContainsKey(TagKey))
+            player.Area.Buffs.ClearRow(monster.ObjectId, rewardDisplay);
+        if (monster.Rarity != MonsterRarity.Rare || player.PlayerLife == 0 || !KilledByPlayerOrOwned(kill)
+            || monster.TemporaryStats.GetValueOrDefault(TagKey) is not { } tag
+            || tag.GetValueOrDefault(Stat.SentinelMonsterGivesModsToKillerChancePct) is not (var chance and > 0)
+            || !monster.Mods.Affixes.Any() || Random.Shared.Next(100) >= chance)
+            return;
+        player.StolenMods.Steal(monster.Mods, ItemsFor(player).Mods, AreaTime(player), 20);
     }
 
     static void Rewards(DropRoll roll)
     {
         if (roll.Cancel || TagOf(roll.Player, roll.Monster.ObjectId) is not { } tag) return;
+        // The Megalomaniac's enemies drop nothing.
+        if (tag.GetValueOrDefault(Stat.SentinelTagNoDrops) != 0)
+        {
+            roll.Cancel = true;
+            return;
+        }
+        int countPct = tag.GetValueOrDefault(Stat.SentinelRewardCountPlusPct);
+        int duplicatePct = tag.GetValueOrDefault(Stat.SentinelTagDuplicateRewardChancePct);
         var player = roll.Player;
         var drops = DropsFor(player);
         int level = roll.Monster.Level;
         var rng = Random.Shared;
+        // The Cosmic Apex's fixed rewards, which the map's item quantity scales.
+        double quantity = tag.GetValueOrDefault(Stat.SentinelMapQuantityAppliesToRewards) != 0
+            ? 1 + Math.Max(0, MapModsOf(player)?.Get(Stat.MapItemDropQuantityPlusPct) ?? 0) / 100.0 : 1;
+        foreach (var (stat, reward) in FixedRewards)
+        {
+            if (tag.GetValueOrDefault(stat) is not (var n and > 0)) continue;
+            double exact = n * quantity;
+            int total = (int)exact + (rng.NextDouble() < exact - (int)exact ? 1 : 0);
+            for (int i = 0; i < total; i++)
+                if (Roll(reward) is { } made) roll.Made.Add(made);
+        }
         foreach (var (stat, reward) in RewardStats)
         {
             int permillage = tag.GetValueOrDefault(stat);
             if (permillage <= 0 || rng.Next(1000) >= permillage) continue;
-            var item = reward switch
+            // Apex's reward count: each whole 100% one more reward, the rest a chance of one; each may duplicate.
+            int count = 1 + countPct / 100 + (rng.Next(100) < countPct % 100 ? 1 : 0);
+            for (int i = 0; i < count; i++)
+                if (Roll(reward) is { } made)
+                {
+                    roll.Made.Add(made);
+                    if (duplicatePct > 0 && rng.Next(100) < duplicatePct) roll.Made.Add(made);
+                }
+        }
+
+        Item? Roll(Reward reward)
+        {
+            var rng = Random.Shared;
+            return reward switch
             {
                 Reward.Currency => drops.CurrencyDrop(level, rng, roll.Weights)?.Item,
                 Reward.Unique => drops.UniqueDrop(level, rng)?.Item,
@@ -561,13 +1287,59 @@ internal static class SentinelDeploy
                 Reward.Map => drops.Map(level, roll.Monster.Rarity, Math.Clamp(level - 67, 0, 16), rng, chanceFactor: 1000)?.Item,
                 Reward.Card => drops.Card(rng, level, roll.Weights)?.Item,
                 Reward.Scarab => drops.Scarab(rng, level)?.Item,
-                Reward.Armour => drops.RollRareArmour(level, roll.Monster.Rarity, rng)?.Item,
-                Reward.Sentinel => SentinelItems.PickBase(ItemsFor(player), level, rng) is { } baseId
-                    ? SentinelItems.Create(player, baseId, SentinelItems.PickRarity(rng), level, rng) : null,
+                Reward.Armour => drops.RollRareArmour(level, roll.Monster.Rarity, rng, inMap: MapRunOf(player) is not null)?.Item,
+                Reward.Weapon => RareWeapon(player, level, roll.Monster.Rarity, rng),
+                // The Sentinel reward icon drops Sentinels, Power Cores and Recombinators (the wiki's Sentinel league
+                // page); the split between them is an estimate: one partition so unique is 3% and crafting 35%.
+                Reward.Sentinel => SentinelReward(),
                 _ => null,
             };
-            if (item is not null) roll.Made.Add(item);
+
+            Item? SentinelReward()
+            {
+                double pick = rng.NextDouble();
+                if (pick < SentinelUniques.RewardChance)
+                    return SentinelUniques.Roll(player, level, rng) ?? BaseSentinel();
+                if (pick < SentinelUniques.RewardChance + CraftingRewardChance
+                    && SentinelItems.PickCurrency(ItemsFor(player), level, rng) is { } currency) return currency;
+                return BaseSentinel();
+            }
+
+            Item? BaseSentinel() => SentinelItems.PickBase(ItemsFor(player), level, rng) is { } baseId
+                ? SentinelItems.Create(player, baseId, SentinelRarity(player, rng), level, rng) : null;
         }
+    }
+
+    static ItemRarity SentinelRarity(Player player, Random rng)
+    {
+        var rarity = SentinelItems.PickRarity(rng);
+        return rarity == ItemRarity.Normal && SentinelController.Own(player, Stat.NormalSentinelsDropAsMagic) > 0
+            ? ItemRarity.Magic : rarity;
+    }
+
+    static readonly HashSet<string> WeaponClasses = new(StringComparer.Ordinal)
+    {
+        "One Hand Sword", "Thrusting One Hand Sword", "One Hand Axe", "One Hand Mace", "Sceptre", "Dagger", "Rune Dagger",
+        "Claw", "Wand", "Two Hand Sword", "Two Hand Axe", "Two Hand Mace", "Staff", "Warstaff", "Bow",
+    };
+
+    /// <summary>The Weapon symbol's reward: an unidentified Rare weapon rolled as the Armour symbol's Rare armour
+    /// (<see cref="ItemDrops.RollRareArmour"/>): a base the area's level drops, weighted by level, Atlas bases only in
+    /// maps, the monster's item level bonus, sockets and natural quality.</summary>
+    static Item? RareWeapon(Player player, int level, MonsterRarity rarity, Random rng)
+    {
+        var catalog = ItemsFor(player);
+        bool inMap = MapRunOf(player) is not null;
+        var bases = catalog.All.Where(t => WeaponClasses.Contains(t.Class) && ItemDrops.Droppable(t) && t.CanBeMirrored
+            && t.DropLevel <= level && (inMap || !t.Tags.Contains("atlas_base_type"))).ToList();
+        if (bases.Count == 0) return null;
+        var type = ItemDrops.PickLevelWeighted(bases, level, rng);
+        int itemLevel = Math.Clamp(level + ItemDrops.ItemLevelBonus(rarity), 1, 100);
+        var (sockets, links) = catalog.DropSockets(type, itemLevel, rng);
+        byte quality = type.Components.Contains("Quality") && rng.NextDouble() < SystemSettings.Default.DropNaturalQualityChancePct / 100.0
+            ? (byte)Math.Clamp(1 + (int)(Math.Pow(rng.NextDouble(), 1.5) * 20), 1, 20) : (byte)0;
+        var item = ItemCatalog.Create(type, sockets, links, random: rng) with { ItemLevel = (byte)itemLevel, Quality = quality };
+        return RollsFor(player).Roll(item, ItemRarity.Rare, rng) with { Identified = false };
     }
 
     /// <summary>Registers a monster type with the area and its clients (S→C 0x20) before a create of that type, as
