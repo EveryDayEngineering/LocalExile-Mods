@@ -46,9 +46,9 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
 - **Unmodifiable**: Magic, rare and unique Sentinels drop unidentified, and currency other than identification does
   not work on them.
 - **Unique Sentinels**: the 17 unique Sentinels drop only as Sentinel rewards, unidentified. The Cosmic Apex ones
-  empower only their own map boss and are destroyed when they do. The Benefactor grants all five of its auras, and the
-  enemies The Infested empowers release Blood Worms when they die. The Ancient Angler's fish and water have no effect,
-  as the server has no fishing.
+  empower only their own map boss and are destroyed when they do. The Benefactor grants all five of its auras (to you,
+  not yet to allies near you), and the enemies The Infested empowers release Blood Worms when they die. The Ancient
+  Angler's fish and water have no effect, as the server has no fishing.
 - **Power Cores and Recombinators**: drop as Sentinel rewards. Right-clicking one opens the assembly window, where you
   choose two Sentinels of one type (Power Cores) or two items of one class (Recombinators). The result keeps modifiers
   from both under the 3.18.0 rules. A Power Core can make a special base, raise a modifier's tier or add a modifier,
@@ -94,7 +94,7 @@ GGG never published these values. Every number below is ours and may change.
   burst. Less common rewards: each reward chance below the Sentinel's highest moves to the geometric mean of the two,
   keeping their total.
 - **The Infested**: its worms (the client's five Blood Worms, no items or experience) come out where each enemy it
-  empowered dies.
+  empowered dies. The worms of at most two deaths come each tick, and at most twelve deaths wait.
 - **Reward symbols**: 60% of the client's size and raised above the enemy, matched to 3.18 league footage.
 
 ## Client half

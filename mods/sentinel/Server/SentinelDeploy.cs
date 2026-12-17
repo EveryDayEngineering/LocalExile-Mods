@@ -848,7 +848,12 @@ internal static class SentinelDeploy
         try
         {
             Recover(player, deploys, now);
-            while (deploys.Worms.TryDequeue(out var worms)) await SpawnWorms(player, worms.At, worms.Level);
+            if (!deploys.Worms.IsEmpty)
+            {
+                List<((int X, int Y) At, byte Level)> deaths = [];
+                while (deaths.Count < WormDeathsPerTick && deploys.Worms.TryDequeue(out var death)) deaths.Add(death);
+                await SpawnWorms(player, deaths);
+            }
             foreach (string aura in deploys.EndedAuras)
                 // Another deployed Sentinel with the same aura keeps it.
                 if (!deploys.Active.Any(d => d is { AuraOn: true } && d.Auras.Contains(aura)) && BuffOf(aura) is { } spec)
@@ -903,17 +908,36 @@ internal static class SentinelDeploy
         drone.Refill = drone.Packs = false;
         if (refill)
         {
+            // The souls first, under the monsters' lock as core's own gains (VaalSouls.cs), where core lets them be gained.
+            bool gained = false;
+            if (CanGainSouls(player))
+                lock (player.Area.Monsters)
+                {
+                    RefreshVaalSouls(player);
+                    var open = player.VaalSouls.Read().Where(b => b.Current < b.Capacity).ToArray();
+                    if (open.Length > 0)
+                    {
+                        var only = new HashSet<uint> { open[Random.Shared.Next(open.Length)].ActiveSkillsRow };
+                        while (player.VaalSouls.GainEligible(only)) gained = true;
+                    }
+                }
+            if (gained) await SendVaalSouls(player);
             await GainFlaskCharges(player, (_, _) => 1000, "Pandemonium Sentinel deployed");
-            RefreshVaalSouls(player);
-            var open = player.VaalSouls.Read().Where(b => b.Current < b.Capacity).ToArray();
-            if (open.Length > 0)
-            {
-                var only = new HashSet<uint> { open[Random.Shared.Next(open.Length)].ActiveSkillsRow };
-                while (player.VaalSouls.GainEligible(only)) { }
-                await SendVaalSouls(player);
-            }
         }
         if (packs) await SpawnPacks(player);
+    }
+
+    /// <summary>Whether the character may gain Vaal souls now: core's checks on a kill's soul (VaalSouls.cs) — soul gain
+    /// prevention, Vaal Immortal Call and the cannot-gain-souls stats among them.</summary>
+    static bool CanGainSouls(Player player)
+    {
+        double now = AreaTime(player);
+        if (player.Closed || player.LeavingArea || player.VaalSoulsRetired || player.Paused || player.PlayerLife == 0
+            || InTown(player) || VaalImmortalCallActive(player, now) || player.VaalPreventionUntil > ProjectileWorldTime(player))
+            return false;
+        var stats = CharacterPlayerStats(player);
+        return stats.GetValueOrDefault(Stat.HasSoulGainPrevention) == 0 && stats.GetValueOrDefault(Stat.CannotGainSouls) == 0
+            && stats.GetValueOrDefault(Stat.VirtualCannotGainSouls) == 0;
     }
 
     // Ours (3.18 published no numbers): a Pandemonium's packs, of four to six Normal monsters each, this far from the
@@ -929,18 +953,26 @@ internal static class SentinelDeploy
         if (kinds.Count == 0) return;
         byte level = AreaLevel(player);
         var at = player.Walk.Position(AreaTime(player));
-        for (int pack = 0; pack < PandemoniumPacks; pack++)
-        {
-            var variety = kinds[Random.Shared.Next(kinds.Count)];
-            double angle = Random.Shared.NextDouble() * Math.Tau;
-            int cx = at.X + (int)Math.Round(Math.Cos(angle) * PackDistance), cy = at.Y + (int)Math.Round(Math.Sin(angle) * PackDistance);
-            for (int i = Random.Shared.Next(4, 7); i > 0; i--)
+        // In bulk (no wait for each birth) and counted once, as core populates an area.
+        using (HoldMonstersRemaining(player))
+            for (int pack = 0; pack < PandemoniumPacks; pack++)
             {
-                var spot = player.Layout.Near((cx + Random.Shared.Next(-4, 5), cy + Random.Shared.Next(-4, 5)));
-                await SpawnMonster(player, variety, level, MonsterRarity.Normal, spot.X, spot.Y, log: false, unrisen: false,
-                    alone: true, placement: MonsterPlacement.Established);
+                var variety = kinds[Random.Shared.Next(kinds.Count)];
+                // A centre on open ground: a few directions, else beside the character.
+                var centre = at;
+                for (int tries = 0; tries < 8; tries++)
+                {
+                    double angle = Random.Shared.NextDouble() * Math.Tau;
+                    int cx = at.X + (int)Math.Round(Math.Cos(angle) * PackDistance), cy = at.Y + (int)Math.Round(Math.Sin(angle) * PackDistance);
+                    if (player.Layout.WalkableFor(cx, cy, 1)) { centre = (cx, cy); break; }
+                }
+                for (int i = Random.Shared.Next(4, 7); i > 0; i--)
+                {
+                    var spot = player.Layout.Validated((centre.X + Random.Shared.Next(-4, 5), centre.Y + Random.Shared.Next(-4, 5)));
+                    await SpawnMonster(player, variety, level, MonsterRarity.Normal, spot.X, spot.Y, unrisen: false,
+                        alone: true, bulk: true);
+                }
             }
-        }
         await SendRemainingMonsters(player);
     }
 
@@ -1076,8 +1108,11 @@ internal static class SentinelDeploy
         if (!copy && drone.DuplicatePct > 0 && Duplicable(target) && Random.Shared.Next(100) < drone.DuplicatePct)
             (drone.Copies ??= []).Add((target, target.Walk.Position(now)));
         // The Controller's "Apex Sentinels Sap Enemies for X Seconds with maximum effect on Empowering them".
-        if (drone.SapSeconds > 0 && AlternateAilmentOf(AlternateKind.Sap) is var sap && target.Effects[sap.Immune] == 0
-            && target.Effects[sap.CannotBe] == 0 && target.Effects[Stat.ImmuneToElementalAilments] == 0)
+        // Core's immunities to Sap (MonsterAlternateAilments.AlternateImmune), and none while a monster enters.
+        if (drone.SapSeconds > 0 && AlternateAilmentOf(AlternateKind.Sap) is var sap && !target.EntranceGrace
+            && target.Effects[sap.Immune] == 0 && target.Effects[sap.CannotBe] == 0 && target.Effects[sap.BaseCannotBe] == 0
+            && target.Effects[sap.VirtualCannotBe] == 0 && target.Effects[Stat.ImmuneToElementalAilments] == 0
+            && target.Effects[Stat.CannotReceiveElementalAilments] == 0)
             target.RuleAilments.Add((int)AlternateKind.Sap, now, drone.SapSeconds, sap.Cap, source: player.Id);
         var stats = new Dictionary<uint, int>(Escalated(drone));
         foreach (var stat in TagMod(player, drone, target)) stats[stat.Id] = stats.GetValueOrDefault(stat.Id) + stat.Min;
@@ -1178,18 +1213,34 @@ internal static class SentinelDeploy
     /// <summary>The Infested ("Spawns Worms"): its modifier's 3.18 row names the daemon
     /// Metadata/Monsters/Daemon/SentinelWormSpawnerDaemon, whose SSMSentinelSummonWorm brings Blood Worms that give
     /// neither items nor experience. The wiki does not say when; ours: where each enemy it empowered dies.</summary>
-    static async Task SpawnWorms(Player player, (int X, int Y) at, byte level)
+    static async Task SpawnWorms(Player player, List<((int X, int Y) At, byte Level)> deaths)
     {
-        if (!CanAct(player) || ClientTables.TableOrNull("GrantedEffects")?.First("Id", "SSMSentinelSummonWorm") is not { } effect
-            || SkillsFor(player).MonsterSummon(effect.Index, Math.Clamp((int)level, 1, 100)) is not { } summon
-            || Monsters.Find(summon.Variety) is not { Supported: true } worm) return;
-        for (int i = 0; i < Math.Max(1, summon.Count); i++)
-        {
-            var spot = player.Layout.Near((at.X + Random.Shared.Next(-3, 4), at.Y + Random.Shared.Next(-3, 4)));
-            await SpawnMonster(player, worm, level, MonsterRarity.Normal, spot.X, spot.Y, log: false, unrisen: false,
-                alone: true, placement: MonsterPlacement.Established, owned: (_, body) => body.NoRewards = true);
-        }
+        if (!CanAct(player) || ClientTables.TableOrNull("GrantedEffects")?.First("Id", "SSMSentinelSummonWorm") is not { } effect)
+            return;
+        var skills = SkillsFor(player);
+        // In bulk (no wait for each birth) and counted once. The worms give nothing and do not hold the area uncleared.
+        using (HoldMonstersRemaining(player))
+            foreach (var (at, level) in deaths)
+            {
+                if (skills.MonsterSummon(effect.Index, Math.Clamp((int)level, 1, 100)) is not { } summon
+                    || Monsters.Find(summon.Variety) is not { Supported: true } worm)
+                {
+                    host?.Log($"Sentinel: no Blood Worm for SSMSentinelSummonWorm at level {level}");
+                    return;
+                }
+                for (int i = 0; i < Math.Max(1, summon.Count); i++)
+                {
+                    var spot = player.Layout.Validated((at.X + Random.Shared.Next(-3, 4), at.Y + Random.Shared.Next(-3, 4)));
+                    await SpawnMonster(player, worm, level, MonsterRarity.Normal, spot.X, spot.Y, unrisen: false, alone: true,
+                        bulk: true, owned: (_, body) => { body.NoRewards = true; body.ExcludedFromRemaining = true; });
+                }
+            }
+        await SendRemainingMonsters(player);
     }
+
+    /// <summary>At most this many deaths' worms each tick, and this many deaths waiting: an area-wide kill brings its worms
+    /// over a few ticks instead of holding the character's tick, and a long fight's beyond the cap are dropped.</summary>
+    const int WormDeathsPerTick = 2, WormDeathsQueued = 12;
 
     /// <summary>The Stalker's duplicates: another of each enemy's kind, level and rarity appears beside it, empowered as
     /// well (a Rare copy rolls its own modifiers: ours, 3.18 did not say).</summary>
@@ -1197,16 +1248,17 @@ internal static class SentinelDeploy
     {
         var copies = drone.Copies!;
         drone.Copies = null;
-        foreach (var (original, at) in copies)
-        {
-            var spot = player.Layout.Near((at.X + Random.Shared.Next(-4, 5), at.Y + Random.Shared.Next(-4, 5)));
-            uint copy = await SpawnMonster(player, original.Variety!, original.Level, original.Rarity, spot.X, spot.Y, log: false,
-                unrisen: false, alone: true, placement: MonsterPlacement.Established);
-            if (copy == 0) continue;
-            double now = AreaTime(player);
-            lock (player.Area.Monsters)
-                if (player.Area.Monsters.GetValueOrDefault(copy) is { } target) Tag(player, deploys, drone, copy, target, now, copy: true);
-        }
+        using (HoldMonstersRemaining(player))
+            foreach (var (original, at) in copies)
+            {
+                var spot = player.Layout.Validated((at.X + Random.Shared.Next(-4, 5), at.Y + Random.Shared.Next(-4, 5)));
+                uint copy = await SpawnMonster(player, original.Variety!, original.Level, original.Rarity, spot.X, spot.Y,
+                    unrisen: false, alone: true, bulk: true);
+                if (copy == 0) continue;
+                double now = AreaTime(player);
+                lock (player.Area.Monsters)
+                    if (player.Area.Monsters.GetValueOrDefault(copy) is { } target) Tag(player, deploys, drone, copy, target, now, copy: true);
+            }
         await SendRemainingMonsters(player);
     }
 
@@ -1272,6 +1324,8 @@ internal static class SentinelDeploy
     /// <summary>Whether a drone may empower this monster at all (where it stands is checked by the beam).</summary>
     static bool Empowerable(Drone drone, SpawnedMonster target) =>
         !(!target.Hostile || target.Dead || target.Life == 0 || target.Invulnerable || target.WorldHidden
+          // A body that gives nothing (The Infested's Blood Worms among them) would spend a tag on no reward.
+          || target.NoRewards
           || target.Effects[Stat.CannotBeTaggedBySentinel] != 0 || target.Effects[Stat.TaggedBySentinel] != 0
           || target.TemporaryStats.ContainsKey(TagKey)
           || (target.Variety is { } variety && Unempowerable.Contains(variety.Id))
@@ -1357,19 +1411,25 @@ internal static class SentinelDeploy
     /// enemy it empowered may give its modifiers to its killer for 20 seconds.</summary>
     static void Killed(KillContext kill)
     {
-        var player = kill.Player;
-        var monster = kill.Monster;
-        if (rewardDisplay != 0 && monster.TemporaryStats.ContainsKey(TagKey))
-            player.Area.Buffs.ClearRow(monster.ObjectId, rewardDisplay);
-        if (player.Instance is not null && monster.TemporaryStats.GetValueOrDefault(TagKey) is { } worms
-            && worms.GetValueOrDefault(Stat.LocalDisplaySentinelSpawnsWorms) != 0)
-            DeploysOf(player).Worms.Enqueue((kill.At, monster.Level));
-        if (monster.Rarity != MonsterRarity.Rare || player.PlayerLife == 0 || !KilledByPlayerOrOwned(kill)
-            || monster.TemporaryStats.GetValueOrDefault(TagKey) is not { } tag
-            || tag.GetValueOrDefault(Stat.SentinelMonsterGivesModsToKillerChancePct) is not (var chance and > 0)
-            || !monster.Mods.Affixes.Any() || Random.Shared.Next(100) >= chance)
-            return;
-        player.StolenMods.Steal(monster.Mods, ItemsFor(player).Mods, AreaTime(player), 20);
+        // Runs before the kill's experience and loot (GameEvents.Kill is not guarded): a failure here must not cost them.
+        try
+        {
+            var player = kill.Player;
+            var monster = kill.Monster;
+            if (rewardDisplay != 0 && monster.TemporaryStats.ContainsKey(TagKey))
+                player.Area.Buffs.ClearRow(monster.ObjectId, rewardDisplay);
+            if (player.Instance is not null && !monster.NoRewards && monster.TemporaryStats.GetValueOrDefault(TagKey) is { } worms
+                && worms.GetValueOrDefault(Stat.LocalDisplaySentinelSpawnsWorms) != 0
+                && DeploysOf(player).Worms is { Count: < WormDeathsQueued } queue)
+                queue.Enqueue((kill.At, monster.Level));
+            if (monster.Rarity != MonsterRarity.Rare || player.PlayerLife == 0 || !KilledByPlayerOrOwned(kill)
+                || monster.TemporaryStats.GetValueOrDefault(TagKey) is not { } tag
+                || tag.GetValueOrDefault(Stat.SentinelMonsterGivesModsToKillerChancePct) is not (var chance and > 0)
+                || !monster.Mods.Affixes.Any() || Random.Shared.Next(100) >= chance)
+                return;
+            player.StolenMods.Steal(monster.Mods, ItemsFor(player).Mods, AreaTime(player), 20);
+        }
+        catch (Exception e) { host?.Log($"Sentinel: kill handling failed: {e.Message}"); }
     }
 
     static void Rewards(DropRoll roll)

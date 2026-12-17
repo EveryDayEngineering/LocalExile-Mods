@@ -718,7 +718,8 @@ internal static class SentinelAssembly
         int prefixCount = picked.Count(p => p.Def.GenerationType == 1), suffixCount = picked.Count - prefixCount;
         var rarity = explicits.Count == 0 ? ItemRarity.Normal
             : prefixCount <= 1 && suffixCount <= 1 && explicits.Count <= 2 ? ItemRarity.Magic : ItemRarity.Rare;
-        var implicits = chosen.Mods.Where(m => m.Section is ModSection.Implicit or ModSection.Enchant).ToList();
+        // The chosen base keeps what is not an explicit: implicits, enchantments and a Scourged item's Scourge modifiers.
+        var implicits = chosen.Mods.Where(m => m.Section is ModSection.Implicit or ModSection.Enchant or ModSection.Scourge).ToList();
         IReadOnlyList<uint> words = rarity == ItemRarity.Rare
             ? chosen.Rarity == ItemRarity.Rare && chosen.NameWords.Count > 0 && rng.Next(2) == 0 ? chosen.NameWords : rolls.RareName(baseType, rng)
             : [];
