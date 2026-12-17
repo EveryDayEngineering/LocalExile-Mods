@@ -3,11 +3,12 @@
   "name": "Currency Aura",
   "description": "Auto-loots currency, and optionally divination cards, scarabs and fragments, near you like gold, with an optional delay so you still see the drops land.",
   "author": "EveryDayEngineering",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "compatibleClientVersions": [
     "0.7.3-beta",
     "0.8.0-beta",
-    "0.9.0-beta"
+    "0.9.0-beta",
+    "0.9.1-beta"
   ],
   "kind": "feature",
   "depends": ["Game"],

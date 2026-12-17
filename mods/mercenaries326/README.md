@@ -44,6 +44,6 @@ All-zone spawning skips The Twilight Strand, non-combat hubs, boss arenas withou
 
 ## Compatibility and optional client plugin
 
-Version **1.2.3** targets LocalExile **0.8.0-beta** and **0.9.0-beta** with the mercenary encounter, exile and reload hooks from `LocalExile/LocalExile#2256`. The optional client plugin targets Path of Exile 3.29.3c and 3.29.3d with **LECE 1.7.0** or later in the 1.x series.
+Version **1.2.4** targets LocalExile **0.8.0-beta**, **0.9.0-beta** and **0.9.1-beta** with the mercenary encounter, exile and reload hooks from `LocalExile/LocalExile#2256`. The optional client plugin targets Path of Exile 3.29.3c and 3.29.3d with **LECE 1.7.0** or later in the 1.x series.
 
 LECE adds the Exile control and unlocks the native Hire button. The client declares raw access for the two LECE hook chains that handle Hire visibility and unique body armour placement. Both wait for confirmation from the current server session. Native drag and Ctrl+click require an identified unique body armour and a permanent-only roster. With a temporary recruit present, use `/merc326 equip <slot>` for a permanent hire. Temporary equipment remains locked.

@@ -3,9 +3,10 @@
   "name": "Mirage",
   "description": "The Mirage league (3.28): Faridun's captive djinn, Wishes and mirage areas in maps, in every league and Standard.",
   "author": "ShadowGhost31",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "compatibleClientVersions": [
-    "0.9.0-beta"
+    "0.9.0-beta",
+    "0.9.1-beta"
   ],
   "kind": "feature",
   "depends": [

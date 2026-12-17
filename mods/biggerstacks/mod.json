@@ -3,10 +3,11 @@
   "name": "Bigger Stacks",
   "description": "Raises per-cell stack limits in the player inventory and normal stash tabs for ordinary stackable item types.",
   "author": "Qblolz",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "compatibleClientVersions": [
     "0.8.0-beta",
-    "0.9.0-beta"
+    "0.9.0-beta",
+    "0.9.1-beta"
   ],
   "kind": "feature",
   "depends": ["Game"],
