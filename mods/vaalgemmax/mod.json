@@ -3,10 +3,11 @@
   "name": "Vaal Gem Max",
   "description": "Applies customizable guaranteed outcomes (Max Level +1, 23% Quality, Vaal variant) when corrupting a Skill Gem with a Vaal Orb.",
   "author": "F.Becalli",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "compatibleClientVersions": [
     "0.7.3-beta",
-    "0.8.0-beta"
+    "0.8.0-beta",
+    "0.9.0-beta"
   ],
   "depends": [
     "Game"

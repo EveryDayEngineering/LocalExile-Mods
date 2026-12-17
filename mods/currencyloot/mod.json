@@ -3,7 +3,7 @@
   "name": "Currency Loot",
   "description": "Adds configurable bonus rolls for specific currencies on monster kills.",
   "author": "zj1022",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "compatibleClientVersions": [
     "0.5.2-beta",
     "0.6.0-beta",
@@ -12,7 +12,8 @@
     "0.7.1-beta",
     "0.7.2-beta",
     "0.7.3-beta",
-    "0.8.0-beta"
+    "0.8.0-beta",
+    "0.9.0-beta"
   ],
   "kind": "feature",
   "depends": [],

@@ -1,6 +1,6 @@
 # Loot Tools
 
-Pull nearby drops towards you, pick them up, or combine partial stacks on the ground. Loot Tools **1.2.0** targets **LocalExile 0.8.0-beta** and Path of Exile **3.29.3c** and **3.29.3d**. It uses the server's ground-item claim, publication, rollback and stacking APIs.
+Pull nearby drops towards you, pick them up, or combine partial stacks on the ground. Loot Tools **1.2.3** targets **LocalExile 0.8.0-beta** and **0.9.0-beta** and Path of Exile **3.29.3c** and **3.29.3d**. It uses the server's ground-item claim, publication, rollback and stacking APIs.
 
 Install the mod through Waypoint. The chat commands work with the server mod alone. For the HUD, shortcuts and local item filter, enable the matching Loot Tools client plugin with **LocalExile Client Extender (LECE) 1.7.0 or later in the 1.x series**.
 

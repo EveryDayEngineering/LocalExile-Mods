@@ -3,14 +3,15 @@
   "name": "Waypoint Tools",
   "description": "Lets Waypoint's tools reach the game without the client control bridge: the item crafter gives its items through it.",
   "author": "Waypoint",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "compatibleClientVersions": [
     "0.6.1-beta",
     "0.7.0-beta",
     "0.7.1-beta",
     "0.7.2-beta",
     "0.7.3-beta",
-    "0.8.0-beta"
+    "0.8.0-beta",
+    "0.9.0-beta"
   ],
   "kind": "feature",
   "depends": [
