@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
@@ -39,7 +40,7 @@ internal static class SentinelDeploy
     [
         Stat.BaseActorScalePlusPct, Stat.TaggedBySentinelUnique, Stat.MonsterSentinelExperiencePlusPct, Stat.ArchnemesisMonsterLifePlusPctFinal,
         Stat.SentinelTagNoDrops, Stat.SentinelTaggedSentinelExperiencePlusPct, Stat.SentinelMapQuantityAppliesToRewards,
-        Stat.SentinelMonsterGivesModsToKillerChancePct,
+        Stat.SentinelMonsterGivesModsToKillerChancePct, Stat.LocalDisplaySentinelSpawnsWorms,
         Stat.SentinelTaggedMonstersDropXCurrencyRewards, Stat.SentinelTaggedMonstersDropXUniqueRewards,
         Stat.SentinelTaggedMonstersDropXMapRewards, Stat.SentinelTaggedMonstersDropXDivinationCardRewards,
         Stat.SentinelTaggedMonstersDropXFragmentRewards, Stat.SentinelTaggedMonstersDropXScarabRewards,
@@ -253,9 +254,18 @@ internal static class SentinelDeploy
         /// charges change there): the buffs for so many milliseconds and the charges to fill.</summary>
         public List<(string Template, int Ms)>? Gifts;
         public List<(ChargeType Type, int Ms)>? Charges;
-        /// <summary>The auras it uses while deployed (BuffTemplates Ids), and whether its character has them yet.</summary>
+        /// <summary>The auras it uses while deployed (BuffTemplates Ids; The Benefactor's five), and whether its character
+        /// has them yet.</summary>
         public List<string> Auras = [];
         public bool AuraOn;
+        /// <summary>The Controller's: seconds an Apex saps the enemies it empowers, and the percent chance a Stalker
+        /// duplicates a non-unique one.</summary>
+        public int SapSeconds, DuplicatePct;
+        /// <summary>The Controller's Pandemonium nodes still to act on deployment: refill the flasks and a Vaal skill's
+        /// souls, and bring packs of monsters.</summary>
+        public bool Refill, Packs;
+        /// <summary>This pulse's enemies the Stalker rolled to duplicate, and where they stood.</summary>
+        public List<(SpawnedMonster Target, (int X, int Y) At)>? Copies;
         /// <summary>What every enemy it empowers gets, kept on the monster as its temporary stats under
         /// <see cref="TagKey"/>: the combat stats, <see cref="Stat.MonsterSlainExperiencePlusPct"/> and the reward-chance
         /// stats in permillage. The core reads slain experience from the monster's mods, so only this mod's hooks act on
@@ -286,6 +296,8 @@ internal static class SentinelDeploy
         public readonly HashSet<uint> Powered = [];
         /// <summary>The auras of drones that ended, taken off their character on the area's next frame.</summary>
         public readonly List<string> EndedAuras = [];
+        /// <summary>Where The Infested's empowered enemies died, and their level: worms come out there on the next frame.</summary>
+        public readonly ConcurrentQueue<((int X, int Y) At, byte Level)> Worms = new();
     }
 
     sealed class InstanceSentinels
@@ -663,6 +675,10 @@ internal static class SentinelDeploy
             if (Sum(stat) is int ms and > 0) (active.Charges ??= []).Add((charge, ms));
         foreach (var (stat, template) in DroneAuras)
             if (Sum(stat) > 0) active.Auras.Add(template);
+        if (type == 2) active.SapSeconds = Tree(Stat.SentinelCSapTaggedMonstersForXSeconds);
+        if (type == 0) active.DuplicatePct = Tree(Stat.SentinelADuplicateNonUniqueMonstersPct);
+        active.Refill = type == 1 && Tree(Stat.SentinelBRestoreFlaskChargesAndSoulsOnDeploy) != 0;
+        active.Packs = type == 1 && Tree(Stat.SentinelBSpawnPacksOnDeploy) != 0;
         active.NextPulse = now + active.Pulse;
         active.NextFollow = now + FollowSeconds;
         await RegisterMonsterType(player, (ushort)variety.Row, level, "Sentinel drone type");
@@ -728,12 +744,27 @@ internal static class SentinelDeploy
         foreach (var (stat, reward) in RewardStats)
             if ((int)Math.Round(sum(stat) * more * (reward == Reward.Sentinel ? sentinels : 1)) is > 0 and var permillage)
                 stats[stat] = permillage;
+        if (tree(Stat.SentinelRewardsMoreLikelyLessCommonTypes) != 0) LessCommon(stats);
         // Kept with the reward chances for the death: more rewards (Apex) and a chance to duplicate each.
         int rewardCount = sum(Stat.SentinelRewardCountPlusPct) + tree(Stat.SentinelRewardCountPlusPct);
         if (rewardCount > 0) stats[Stat.SentinelRewardCountPlusPct] = rewardCount;
         int duplicateChance = sum(Stat.SentinelTagDuplicateRewardChancePct) + tree(Stat.SentinelTagDuplicateRewardChancePct);
         if (duplicateChance > 0) stats[Stat.SentinelTagDuplicateRewardChancePct] = duplicateChance;
         return stats;
+    }
+
+    /// <summary>The Controller's "Rewards are more likely to be less common types" (3.18 published no numbers; ours):
+    /// each reward chance below the Sentinel's highest moves to the geometric mean of the two, then all are scaled
+    /// back to the total they had, so the rarer types gain what the common ones lose.</summary>
+    static void LessCommon(Dictionary<uint, int> stats)
+    {
+        var chances = RewardStats.Where(r => stats.ContainsKey(r.Stat)).Select(r => r.Stat).Distinct().ToList();
+        if (chances.Count < 2) return;
+        int top = chances.Max(s => stats[s]);
+        double before = chances.Sum(s => (double)stats[s]);
+        var moved = chances.ToDictionary(s => s, s => Math.Sqrt((double)stats[s] * top));
+        double scale = before / moved.Values.Sum();
+        foreach (var (stat, value) in moved) stats[stat] = Math.Max(1, (int)Math.Round(value * scale));
     }
 
     /// <summary>Escalation: each enemy empowered before makes the next one's empowerment and reward chances grow
@@ -810,13 +841,14 @@ internal static class SentinelDeploy
         if (player.Instance is null) return;
         var deploys = DeploysOf(player);
         double now = AreaTime(player);
-        bool due = deploys.Petrified.Count > 0 || deploys.EndedAuras.Count > 0;
+        bool due = deploys.Petrified.Count > 0 || deploys.EndedAuras.Count > 0 || !deploys.Worms.IsEmpty;
         foreach (var d in deploys.Active)
             if (d is not null && (now >= d.NextPulse || now >= d.NextFollow || now >= d.Until || Giving(d))) due = true;
         if (!due || !deploys.Gate.Wait(0)) return;
         try
         {
             Recover(player, deploys, now);
+            while (deploys.Worms.TryDequeue(out var worms)) await SpawnWorms(player, worms.At, worms.Level);
             foreach (string aura in deploys.EndedAuras)
                 // Another deployed Sentinel with the same aura keeps it.
                 if (!deploys.Active.Any(d => d is { AuraOn: true } && d.Auras.Contains(aura)) && BuffOf(aura) is { } spec)
@@ -825,6 +857,7 @@ internal static class SentinelDeploy
             for (int type = 0; type < 3; type++)
             {
                 if (deploys.Active[type] is { } giving && Giving(giving)) Give(player, giving, now);
+                if (deploys.Active[type] is { } arriving && (arriving.Refill || arriving.Packs)) await Arrive(player, arriving);
                 if (deploys.Active[type] is not { } drone) continue;
                 if (now < drone.NextPulse && now < drone.Until)
                 {
@@ -841,6 +874,7 @@ internal static class SentinelDeploy
                 if (drone.Passive) continue;
                 int before = drone.TagsLeft;
                 if (Empower(player, deploys, drone, now) is { } upgrades) await Upgrade(player, deploys, drone, upgrades);
+                if (drone.Copies is not null) await Duplicate(player, deploys, drone);
                 await Beam(player, drone);
                 if (drone.TagsLeft != before) await UpdateDrone(player, drone, now);
                 if (drone.Destroyed) await Destroy(player, drone.Type);
@@ -857,7 +891,58 @@ internal static class SentinelDeploy
         finally { deploys.Gate.Release(); }
     }
 
-    static bool Giving(Drone drone) => drone.Gifts is not null || drone.Charges is not null || (drone.Auras.Count > 0 && !drone.AuraOn);
+    static bool Giving(Drone drone) => drone.Gifts is not null || drone.Charges is not null || (drone.Auras.Count > 0 && !drone.AuraOn)
+        || drone.Refill || drone.Packs;
+
+    /// <summary>A Pandemonium's deployment with the Controller's nodes: "restore all of the Character's Flask Charges",
+    /// "grant maximum Vaal Souls to one of the Character's Vaal Skills" and "spawn packs of Monsters", in the area's
+    /// frame before its burst, which empowers those packs too.</summary>
+    static async Task Arrive(Player player, Drone drone)
+    {
+        bool refill = drone.Refill, packs = drone.Packs;
+        drone.Refill = drone.Packs = false;
+        if (refill)
+        {
+            await GainFlaskCharges(player, (_, _) => 1000, "Pandemonium Sentinel deployed");
+            RefreshVaalSouls(player);
+            var open = player.VaalSouls.Read().Where(b => b.Current < b.Capacity).ToArray();
+            if (open.Length > 0)
+            {
+                var only = new HashSet<uint> { open[Random.Shared.Next(open.Length)].ActiveSkillsRow };
+                while (player.VaalSouls.GainEligible(only)) { }
+                await SendVaalSouls(player);
+            }
+        }
+        if (packs) await SpawnPacks(player);
+    }
+
+    // Ours (3.18 published no numbers): a Pandemonium's packs, of four to six Normal monsters each, this far from the
+    // character in grid cells.
+    const int PandemoniumPacks = 2, PackDistance = 25;
+
+    /// <summary>Packs of the area's own kinds of monster at its level, a short way from the character.</summary>
+    static async Task SpawnPacks(Player player)
+    {
+        List<MonsterCatalog.Variety> kinds;
+        lock (player.Area.Monsters)
+            kinds = player.Area.Monsters.Values.Where(m => !m.Dead && Duplicable(m)).Select(m => m.Variety!).Distinct().ToList();
+        if (kinds.Count == 0) return;
+        byte level = AreaLevel(player);
+        var at = player.Walk.Position(AreaTime(player));
+        for (int pack = 0; pack < PandemoniumPacks; pack++)
+        {
+            var variety = kinds[Random.Shared.Next(kinds.Count)];
+            double angle = Random.Shared.NextDouble() * Math.Tau;
+            int cx = at.X + (int)Math.Round(Math.Cos(angle) * PackDistance), cy = at.Y + (int)Math.Round(Math.Sin(angle) * PackDistance);
+            for (int i = Random.Shared.Next(4, 7); i > 0; i--)
+            {
+                var spot = player.Layout.Near((cx + Random.Shared.Next(-4, 5), cy + Random.Shared.Next(-4, 5)));
+                await SpawnMonster(player, variety, level, MonsterRarity.Normal, spot.X, spot.Y, log: false, unrisen: false,
+                    alone: true, placement: MonsterPlacement.Established);
+            }
+        }
+        await SendRemainingMonsters(player);
+    }
 
     /// <summary>Gives a new deployment's buffs, charges and auras to its character, in the area's frame.</summary>
     static void Give(Player player, Drone drone, double now)
@@ -985,8 +1070,15 @@ internal static class SentinelDeploy
         return upgrades;
     }
 
-    static void Tag(Player player, Deploys deploys, Drone drone, uint id, SpawnedMonster target, double now)
+    static void Tag(Player player, Deploys deploys, Drone drone, uint id, SpawnedMonster target, double now, bool copy = false)
     {
+        // The Controller's "Stalker Sentinels have X% chance to duplicate non-unique Enemies when they are Empowered".
+        if (!copy && drone.DuplicatePct > 0 && Duplicable(target) && Random.Shared.Next(100) < drone.DuplicatePct)
+            (drone.Copies ??= []).Add((target, target.Walk.Position(now)));
+        // The Controller's "Apex Sentinels Sap Enemies for X Seconds with maximum effect on Empowering them".
+        if (drone.SapSeconds > 0 && AlternateAilmentOf(AlternateKind.Sap) is var sap && target.Effects[sap.Immune] == 0
+            && target.Effects[sap.CannotBe] == 0 && target.Effects[Stat.ImmuneToElementalAilments] == 0)
+            target.RuleAilments.Add((int)AlternateKind.Sap, now, drone.SapSeconds, sap.Cap, source: player.Id);
         var stats = new Dictionary<uint, int>(Escalated(drone));
         foreach (var stat in TagMod(player, drone, target)) stats[stat.Id] = stats.GetValueOrDefault(stat.Id) + stat.Min;
         // 3.18.0e: "Apex Sentinels now add slightly more rewards to Rare and Unique monsters based on the level of the
@@ -1082,6 +1174,46 @@ internal static class SentinelDeploy
                     drone.Beams[i] = (rare, drone.Beams[i].FromAt, drone.Beams[i].To, drone.Beams[i].ToAt);
         if (recount) await SendRemainingMonsters(player);
     }
+
+    /// <summary>The Infested ("Spawns Worms"): its modifier's 3.18 row names the daemon
+    /// Metadata/Monsters/Daemon/SentinelWormSpawnerDaemon, whose SSMSentinelSummonWorm brings Blood Worms that give
+    /// neither items nor experience. The wiki does not say when; ours: where each enemy it empowered dies.</summary>
+    static async Task SpawnWorms(Player player, (int X, int Y) at, byte level)
+    {
+        if (!CanAct(player) || ClientTables.TableOrNull("GrantedEffects")?.First("Id", "SSMSentinelSummonWorm") is not { } effect
+            || SkillsFor(player).MonsterSummon(effect.Index, Math.Clamp((int)level, 1, 100)) is not { } summon
+            || Monsters.Find(summon.Variety) is not { Supported: true } worm) return;
+        for (int i = 0; i < Math.Max(1, summon.Count); i++)
+        {
+            var spot = player.Layout.Near((at.X + Random.Shared.Next(-3, 4), at.Y + Random.Shared.Next(-3, 4)));
+            await SpawnMonster(player, worm, level, MonsterRarity.Normal, spot.X, spot.Y, log: false, unrisen: false,
+                alone: true, placement: MonsterPlacement.Established, owned: (_, body) => body.NoRewards = true);
+        }
+    }
+
+    /// <summary>The Stalker's duplicates: another of each enemy's kind, level and rarity appears beside it, empowered as
+    /// well (a Rare copy rolls its own modifiers: ours, 3.18 did not say).</summary>
+    static async Task Duplicate(Player player, Deploys deploys, Drone drone)
+    {
+        var copies = drone.Copies!;
+        drone.Copies = null;
+        foreach (var (original, at) in copies)
+        {
+            var spot = player.Layout.Near((at.X + Random.Shared.Next(-4, 5), at.Y + Random.Shared.Next(-4, 5)));
+            uint copy = await SpawnMonster(player, original.Variety!, original.Level, original.Rarity, spot.X, spot.Y, log: false,
+                unrisen: false, alone: true, placement: MonsterPlacement.Established);
+            if (copy == 0) continue;
+            double now = AreaTime(player);
+            lock (player.Area.Monsters)
+                if (player.Area.Monsters.GetValueOrDefault(copy) is { } target) Tag(player, deploys, drone, copy, target, now, copy: true);
+        }
+        await SendRemainingMonsters(player);
+    }
+
+    /// <summary>Only the area's own non-unique population is duplicated, as only it is upgraded (<see cref="Upgradable"/>).</summary>
+    static bool Duplicable(SpawnedMonster target) =>
+        target.Rarity != MonsterRarity.Unique && target.Variety is not null && target.PackId is > 0 and < EncounterPacks
+        && target.OwnerId is null && target.SummonerId is null && !target.Scripted;
 
     /// <summary>A monster taken out of the area without a kill, marked as core's silent despawns do, so an action, damage
     /// over time or petrification still holding it neither runs on nor kills it.</summary>
@@ -1229,6 +1361,9 @@ internal static class SentinelDeploy
         var monster = kill.Monster;
         if (rewardDisplay != 0 && monster.TemporaryStats.ContainsKey(TagKey))
             player.Area.Buffs.ClearRow(monster.ObjectId, rewardDisplay);
+        if (player.Instance is not null && monster.TemporaryStats.GetValueOrDefault(TagKey) is { } worms
+            && worms.GetValueOrDefault(Stat.LocalDisplaySentinelSpawnsWorms) != 0)
+            DeploysOf(player).Worms.Enqueue((kill.At, monster.Level));
         if (monster.Rarity != MonsterRarity.Rare || player.PlayerLife == 0 || !KilledByPlayerOrOwned(kill)
             || monster.TemporaryStats.GetValueOrDefault(TagKey) is not { } tag
             || tag.GetValueOrDefault(Stat.SentinelMonsterGivesModsToKillerChancePct) is not (var chance and > 0)
@@ -1261,7 +1396,7 @@ internal static class SentinelDeploy
             double exact = n * quantity;
             int total = (int)exact + (rng.NextDouble() < exact - (int)exact ? 1 : 0);
             for (int i = 0; i < total; i++)
-                if (Roll(reward) is { } made) roll.Made.Add(made);
+                if (Roll(reward) is { } made) Found(made);
         }
         foreach (var (stat, reward) in RewardStats)
         {
@@ -1272,9 +1407,15 @@ internal static class SentinelDeploy
             for (int i = 0; i < count; i++)
                 if (Roll(reward) is { } made)
                 {
-                    roll.Made.Add(made);
-                    if (duplicatePct > 0 && rng.Next(100) < duplicatePct) roll.Made.Add(made);
+                    Found(made);
+                    if (duplicatePct > 0 && rng.Next(100) < duplicatePct) Found(made);
                 }
+        }
+
+        // The Controller's nodes may duplicate a found Sentinel or Power Core.
+        void Found(Item made)
+        {
+            for (int n = SentinelItems.Copies(player, ItemsFor(player), made, rng); n > 0; n--) roll.Made.Add(made);
         }
 
         Item? Roll(Reward reward)
@@ -1307,15 +1448,8 @@ internal static class SentinelDeploy
             }
 
             Item? BaseSentinel() => SentinelItems.PickBase(ItemsFor(player), level, rng) is { } baseId
-                ? SentinelItems.Create(player, baseId, SentinelRarity(player, rng), level, rng) : null;
+                ? SentinelItems.Create(player, baseId, SentinelItems.FoundRarity(player, rng), level, rng) : null;
         }
-    }
-
-    static ItemRarity SentinelRarity(Player player, Random rng)
-    {
-        var rarity = SentinelItems.PickRarity(rng);
-        return rarity == ItemRarity.Normal && SentinelController.Own(player, Stat.NormalSentinelsDropAsMagic) > 0
-            ? ItemRarity.Magic : rarity;
     }
 
     static readonly HashSet<string> WeaponClasses = new(StringComparer.Ordinal)

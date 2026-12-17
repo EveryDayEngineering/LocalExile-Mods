@@ -37,13 +37,18 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
   rewards it won show as symbols above it until it dies.
 - **Sentinel Controller**: the first Sentinel Cache a character opens holds the Controller. Using it opens its power
   tree (the `'` key). Empowered enemies give Sentinel Power when they die, twice as much from Apex Sentinels, and the
-  filaments power the slots and the tree's bonuses.
+  filaments power the slots and the tree's bonuses. Every node acts, including the ones that upgrade found Normal
+  Sentinels to Magic and duplicate found Sentinels and Power Cores, Apex Sentinels sapping the enemies they empower,
+  Stalker Sentinels duplicating them, Pandemonium Sentinels refilling flasks and a Vaal skill's souls or bringing
+  packs of monsters on deployment, and rewards favouring less common kinds.
 - **Sentinel Caches**: league chests in the campaign's combat areas and maps, at the client's league chance. They hold
   Sentinels.
 - **Unmodifiable**: Magic, rare and unique Sentinels drop unidentified, and currency other than identification does
   not work on them.
 - **Unique Sentinels**: the 17 unique Sentinels drop only as Sentinel rewards, unidentified. The Cosmic Apex ones
-  empower only their own map boss and are destroyed when they do.
+  empower only their own map boss and are destroyed when they do. The Benefactor grants all five of its auras, and the
+  enemies The Infested empowers release Blood Worms when they die. The Ancient Angler's fish and water have no effect,
+  as the server has no fishing.
 - **Power Cores and Recombinators**: drop as Sentinel rewards. Right-clicking one opens the assembly window, where you
   choose two Sentinels of one type (Power Cores) or two items of one class (Recombinators). The result keeps modifiers
   from both under the 3.18.0 rules. A Power Core can make a special base, raise a modifier's tier or add a modifier,
@@ -84,6 +89,12 @@ GGG never published these values. Every number below is ours and may change.
 - **Beams**: a beam shows for 0.5 seconds from a Stalker, 0.8 from a Pandemonium and 1.2 from an Apex Sentinel.
 - **Drones**: a Stalker beams every 0.3 seconds, a Pandemonium bursts after 0.8 seconds and an Apex beams every 1.2
   seconds (their beam skills' cast times). A drone keeps 9 grid cells behind you and 5 to the side.
+- **Controller nodes**: the Stalker's duplicate is another of the enemy's kind beside it, empowered too. The
+  Pandemonium's packs are two of four to six Normal monsters of the area's own kinds, 25 grid cells away, before its
+  burst. Less common rewards: each reward chance below the Sentinel's highest moves to the geometric mean of the two,
+  keeping their total.
+- **The Infested**: its worms (the client's five Blood Worms, no items or experience) come out where each enemy it
+  empowered dies.
 - **Reward symbols**: 60% of the client's size and raised above the enemy, matched to 3.18 league footage.
 
 ## Client half

@@ -279,9 +279,9 @@ internal static class SentinelCaches
         int sentinels = 2 + (rng.Next(2) == 0 ? 1 : 0);
         for (int i = 0; i < sentinels; i++)
             if (SentinelItems.PickBase(catalog, box.Level, rng) is { } baseId
-                && SentinelItems.Create(player, baseId, SentinelItems.PickRarity(rng), box.Level, rng) is { } item
+                && SentinelItems.Create(player, baseId, SentinelItems.FoundRarity(player, rng), box.Level, rng) is { } item
                 && catalog.Find(baseId) is { } type)
-                drops.Add(new(item, type));
+                for (int n = SentinelItems.Copies(player, catalog, item, rng); n > 0; n--) drops.Add(new(item, type));
         string path = box.Quest ? QuestCachePath : CachePath;
         GameEvents.RunChestDrops(player, "sentinel_cache", path, drops);
         var placed = new List<(uint Id, WorldItemObject Ground, string Log)>();
