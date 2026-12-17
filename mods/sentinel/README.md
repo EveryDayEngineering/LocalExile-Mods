@@ -65,7 +65,9 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
 Configured via `settings.json`:
 
 - `dropRate` (default `1`, range `0–20`): multiplier on how often Sentinels drop. Zero turns drops off.
-- `unlockAllSlots` (default on): gives every character the Sentinel Controller and powers all three slots.
+- `unlockAllSlots` (default on): gives every character the Sentinel Controller and powers all three slots. With it
+  off, a character gets the Controller by picking it up from the first Sentinel Cache. A character that opened that
+  cache with version 0.2.1 or earlier but left the Controller on the ground needs this setting on.
 - `empowermentScale` (default `1`, range `0–5`): multiplier on what Empowerment does to an enemy.
 - `rewardChanceScale` (default `1`, range `0–10`): multiplier on the reward modifiers' chances.
 
