@@ -39,8 +39,8 @@ internal static class SentinelAssembly
 
     static bool ForSentinels(Kind kind) => kind <= Kind.AddMod;
 
-    /// <summary>Ours: a Power Core's chances (percent) of a special base, a tier upgrade and an added modifier. The wiki's
-    /// "about 5%" for the plain core's mutated base; a specialised core makes its own outcome much likelier.</summary>
+    /// <summary>Ours: a Power Core's chances (percent) of a special base, a tier upgrade and an added modifier; a
+    /// specialised core makes its own outcome much likelier (3.18 published no numbers).</summary>
     static (int Base, int Tier, int Add) PowerCoreOutcome(Kind kind) => kind switch
     {
         Kind.Mutate => (40, 5, 5),
@@ -49,8 +49,9 @@ internal static class SentinelAssembly
         _ => (5, 5, 5),
     };
 
-    /// <summary>Ours: a Recombinator's chances (percent) of moving one modifier a tier and of a recombinator-only modifier.</summary>
-    static readonly (int Tier, int Special) RecombinatorOutcome = (10, 4);
+    /// <summary>A Recombinator's chances (percent) of moving one modifier a tier (ours) and of a recombinator-only modifier
+    /// when the result has room for it (the wiki's estimate, about 2%).</summary>
+    static readonly (int Tier, int Special) RecombinatorOutcome = (10, 2);
 
     /// <summary>The number of modifiers kept from a side offering N (0..6): 3.18.0 measurements.</summary>
     static readonly double[][] CountChances =
@@ -314,8 +315,9 @@ internal static class SentinelAssembly
         if (!fits) return "not the right kind of item";
         if (!item.Identified) return "unidentified";
         if (item.Rarity == ItemRarity.Unique) return "unique";
-        if (item.Corrupted) return "corrupted";
-        if (item.Mirrored) return "mirrored";
+        // 3.18 Recombinators took corrupted and mirrored items (barred in 3.19 and 3.26); Sentinels are never either.
+        if (ForSentinels(kind) && item.Corrupted) return "corrupted";
+        if (ForSentinels(kind) && item.Mirrored) return "mirrored";
         if (item.MercenaryLocked || item.Reservation is not null) return "reserved";
         if (item.Stolen) return "contraband";
         if (ItemsOf(player).IsOffered(slot.Id)) return "offered in a trade";
@@ -622,9 +624,10 @@ internal static class SentinelAssembly
             ? catalog.Mods.ById(next) : null;
     }
 
-    /// <summary>Two items of one class into one (3.18.0 recombinator): a random input's base, both inputs' modifiers
-    /// on offer (crafted and fractured ones keep their status), a chance of a tier move and of a recombinator-only
-    /// modifier.</summary>
+    /// <summary>Two items of one class into one (3.18.0 recombinator): a random input's base, every explicit modifier of
+    /// both inputs on offer without restriction (drop-only, influenced and other bases' modifiers too, all counted;
+    /// crafted and fractured ones keep their status), a chance of a tier move and of a recombinator-only modifier. A
+    /// corrupted or mirrored input makes the result so.</summary>
     static (Item? Made, bool KeepA, string? Note) CombineItems(Player player, Item a, Item b, Random rng)
     {
         var catalog = ItemsFor(player);
@@ -634,8 +637,6 @@ internal static class SentinelAssembly
         if (catalog.ByHash(chosen.TypeHash) is not { } baseType) return (null, keepA, null);
         byte level = OutputLevel(a.ItemLevel, b.ItemLevel);
         string? note = null;
-        HashSet<ushort>? influenceLegal = chosen.Influences != ItemInfluence.None
-            ? rolls.Pool(baseType, level, chosen.Influences).Select(p => p.Mod.Hash).ToHashSet() : null;
         var (prefixCap, suffixCap) = rolls.RareMaxAffixes(chosen);
 
         var prefixes = new List<(ItemMod Mod, ModCatalog.Mod Def, bool Fractured)>();
@@ -647,8 +648,6 @@ internal static class SentinelAssembly
             {
                 var m = item.Mods[i];
                 if (m.Section != ModSection.Explicit || catalog.Mods.ByHash(m.Hash) is not { } def) continue;
-                bool legal = def.WeightFor(baseType.Tags) > 0 || influenceLegal?.Contains(m.Hash) == true;
-                if (def.Domain == baseType.ModDomain && !legal && !def.EssenceOnly && def.Domain != 9) continue;
                 if (def.GenerationType == 1) prefixes.Add((m, def, fractured.Contains(i)));
                 else if (def.GenerationType == 2) suffixes.Add((m, def, fractured.Contains(i)));
             }
@@ -656,7 +655,6 @@ internal static class SentinelAssembly
 
         var families = new HashSet<int>();
         var picked = new List<(ItemMod Mod, ModCatalog.Mod Def, bool Fractured)>();
-        bool essence = false;
         void Pick(List<(ItemMod Mod, ModCatalog.Mod Def, bool Fractured)> pool, int cap)
         {
             int count = Math.Min(cap, Count(pool.Count, rng));
@@ -665,10 +663,8 @@ internal static class SentinelAssembly
             foreach (var e in pool)
             {
                 if (taken >= count) break;
+                // 3.18.0 kept crafted modifiers as they were (six on one ring) and any number of essence-only ones.
                 if (e.Def.Families.Any(families.Contains) || picked.Any(p => p.Mod.Hash == e.Mod.Hash)) continue;
-                // 3.18.0 kept crafted modifiers as they were (six on one ring); an essence-only one stays alone.
-                if (e.Def.EssenceOnly && essence) continue;
-                essence |= e.Def.EssenceOnly;
                 foreach (int f in e.Def.Families) families.Add(f);
                 picked.Add((e.Mod with { Section = ModSection.Explicit }, e.Def, e.Fractured));
                 taken++;
@@ -708,17 +704,12 @@ internal static class SentinelAssembly
                 var special = options[rng.Next(options.Count)];
                 bool prefix = special.GenerationType == 1;
                 int side = picked.Count(p => (p.Def.GenerationType == 1) == prefix);
-                int cap = prefix ? prefixCap : suffixCap;
-                // At its side's limit it takes the place of an ordinary modifier there (or of one in its own group).
-                int replace = picked.FindIndex(p => !p.Fractured && p.Def.Families.Intersect(special.Families).Any());
-                if (replace < 0 && side >= cap)
+                // Only into an open affix: it never takes an ordinary modifier's place.
+                if (side < (prefix ? prefixCap : suffixCap) && !special.Families.Any(families.Contains))
                 {
-                    var same = picked.Select((p, i) => (p, i)).Where(x => (x.p.Def.GenerationType == 1) == prefix && !x.p.Fractured).ToList();
-                    replace = same.Count > 0 ? same[rng.Next(same.Count)].i : -1;
+                    picked.Add((special.Roll(ModSection.Explicit, rng), special, false));
+                    note = "a recombinator-only modifier was added";
                 }
-                var entry = (special.Roll(ModSection.Explicit, rng), special, false);
-                if (replace >= 0) { picked[replace] = entry; note = "a recombinator-only modifier was added"; }
-                else if (side < cap && !special.Families.Any(families.Contains)) { picked.Add(entry); note = "a recombinator-only modifier was added"; }
             }
         }
 
@@ -736,6 +727,8 @@ internal static class SentinelAssembly
             ItemLevel = level,
             Rarity = rarity,
             Identified = true,
+            Corrupted = a.Corrupted || b.Corrupted,
+            Mirrored = a.Mirrored || b.Mirrored,
             FracturedCount = (byte)fracturedKept.Count,
             Foreseeing = false,
             Intangibility = 0,
@@ -796,7 +789,8 @@ internal static class SentinelAssembly
         return mods;
     }
 
-    static byte OutputLevel(byte a, byte b) => (byte)Math.Clamp(Math.Min(Math.Max(a, b), (a + b) / 2 + 2), 1, 100);
+    /// <summary>The result's item level: the inputs' average (rounded down), as before 3.30.</summary>
+    static byte OutputLevel(byte a, byte b) => (byte)Math.Clamp((a + b) / 2, 1, 100);
 
     static int Count(int offered, Random rng)
     {

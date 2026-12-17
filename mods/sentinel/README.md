@@ -47,8 +47,10 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
 - **Power Cores and Recombinators**: drop as Sentinel rewards. Right-clicking one opens the assembly window, where you
   choose two Sentinels of one type (Power Cores) or two items of one class (Recombinators). The result keeps modifiers
   from both under the 3.18.0 rules. A Power Core can make a special base, raise a modifier's tier or add a modifier,
-  and the Transforming, Amplifying and Augmenting cores make their outcome likelier. A Recombinator can move a modifier
-  a tier and add a recombinator-only modifier of the item's class.
+  and the Transforming, Amplifying and Augmenting cores make their outcome likelier. A Recombinator takes corrupted
+  and mirrored items, offers every explicit modifier of both inputs (influenced, drop-only and recombinator-only ones
+  too), gives the inputs' average item level, can move a modifier a tier, and can add a recombinator-only modifier of
+  the item's class into an open affix.
 - **Rewards**: each reward modifier is a chance for an empowered enemy to drop one extra item of that kind: currency,
   a unique, a gem, a map, a divination card, a scarab, a Rare armour piece or weapon, or another Sentinel. Reward
   kinds this server has no generator for yet (essences, fossils, league currencies and others) drop currency.
@@ -75,7 +77,8 @@ GGG never published these values. Every number below is ours and may change.
   those, a plain Power Core weighs 60, each specialised core 10 and each Recombinator 3.
 - **Power Cores**: a special base, a tier upgrade and an added modifier at 5% each. The Transforming core raises the
   special base to 40%, the Amplifying core the tier upgrade and the Augmenting core the added modifier.
-- **Recombinators**: a modifier moves a tier at 10%, and a recombinator-only modifier is added at 4%.
+- **Recombinators**: a modifier moves a tier at 10%, and a recombinator-only modifier is added at 2% (the wiki's
+  estimate) when its side has room.
 - **Chaining**: a chain hops 35 grid cells before chaining range modifiers.
 - **Apex level rewards** (3.18.0e): Apex Sentinels give rare and unique enemies 0.4% more rewards per monster level.
 - **Beams**: a beam shows for 0.5 seconds from a Stalker, 0.8 from a Pandemonium and 1.2 from an Apex Sentinel.
