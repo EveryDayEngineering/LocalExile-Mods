@@ -4,7 +4,7 @@ Highlights dropped unique items that are missing from your Unique Stash Tab usin
 
 Supports both English and Chinese (`auto`, `en`, `zh`) for chat alerts and commands, with bilingual English/Chinese labels in `settings.json`.
 
-Works with LocalExile **0.8.0-beta**.
+Works with LocalExile **0.8.0-beta** and **0.9.0-beta**.
 
 ## Features
 

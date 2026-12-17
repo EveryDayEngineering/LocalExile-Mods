@@ -1,6 +1,6 @@
 # Forbidden Crafting
 
-Crafting currencies for LocalExile 0.8.0-beta, built on Exciting Items' effects, Siphon Orb's transfer and the
+Crafting currencies for LocalExile 0.9.0-beta, built on Exciting Items' effects, Siphon Orb's transfer and the
 Necropolis league's haunted modifiers, the Settlers league's runesmithing enchantments and the Scourge league's modifiers:
 
 - **Forbidden Orb of Siphoning** (Siphon Orb by mrnamwen, as Forbidden Crafting's own orb, beside siphon-orb) moves an
