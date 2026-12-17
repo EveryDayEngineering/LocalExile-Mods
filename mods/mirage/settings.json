@@ -4,13 +4,13 @@
   "settings": {
     "mirage_chance": {
       "type": "integer",
-      "default": 50,
-      "min": 0,
+      "default": -1,
+      "min": -1,
       "max": 100,
-      "step": 5,
+      "step": 1,
       "unit": "%",
       "label": "Captive Djinn Chance",
-      "description": "Chance for a map to hold a captive djinn guarded by Rotheld Wardens (Varashta's Wishes and a Mirage of the map). A map's map_mirage_chance_+% increases it."
+      "description": "Chance for a map to hold a captive djinn guarded by Rotheld Wardens (Varashta's Wishes and a Mirage of the map). -1: the game's chance (3.30): 5% in the Atlas's maps, 8% in older and tierless maps, 3% in Ruthless, none in unique maps. 0 to 100: that chance in every map. A map's map_mirage_chance_+% increases it."
     },
     "wish_rounds": {
       "type": "integer",
@@ -78,6 +78,31 @@
       "step": 1,
       "label": "Caches for Breaking the Chain",
       "description": "Djinn's Caches beside the Astral Chain once its wardens are dead. A map's map_mirage_additional_chain_caches adds more."
+    },
+    "empowered_chance": {
+      "type": "integer",
+      "default": 2,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "label": "Empowered Mirage Map Chance",
+      "description": "Chance for a dropped map without an implicit or an enchantment to carry \"Area contains an Empowered Mirage which covers the entire Map\". Such a map always holds a captive djinn, and its Mirage has no border: the whole map."
+    },
+    "afarud_packs": {
+      "type": "integer",
+      "default": 4,
+      "min": 0,
+      "max": 12,
+      "step": 1,
+      "label": "Afarud Packs per Mirage",
+      "description": "Packs of Afarud Shieldbearers and Bladedancers in each Mirage. Afarud monsters can drop the Afarud uniques; the Mirage's Astral monsters, its Astral Wardens and Ridan can drop the Restored Maraketh uniques."
+    },
+    "wish_offer": {
+      "type": "text",
+      "default": "",
+      "label": "Offered Wishes (testing)",
+      "description": "For testing: wish names separated by commas (for example \"Prosperity, Rust, Fortune\"). Each window offers the first ones of the list not chosen yet, whatever the area's level. Empty: random wishes."
     }
   }
 }

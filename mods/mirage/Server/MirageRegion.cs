@@ -31,6 +31,8 @@ static class MirageRegion
         public required bool[] Open;
         /// <summary>Walking distance from the captive's point (ortho 2, diagonal 3), or -1 out of reach.</summary>
         public required int[] Dist;
+        /// <summary>An Empowered Mirage: every point the captive's point reaches, and no ground closed.</summary>
+        public bool Whole;
         public bool Joined;
         public byte[]? Payload;
         /// <summary>The grid cells the client closes in a Mirage (<see cref="Closing"/>), once joined; by rows.</summary>
@@ -54,13 +56,14 @@ static class MirageRegion
         {
             if (Regions.TryGetValue(instance, out var made)) return made;
             var layout = player.Layout.Walkable?.Target is Confinement confined ? confined.Raw : player.Layout;
-            if (Build(layout, point) is not { } region) return null;
+            bool whole = MirageMaps.Empowered(instance.KeptAreaStats ?? (player.Instance == instance ? AreaLeagueStats(player) : null));
+            if (Build(layout, point, whole) is not { } region) return null;
             Regions.Add(instance, region);
             return region;
         }
     }
 
-    static Region? Build(AreaLayout layout, (int X, int Y) point)
+    static Region? Build(AreaLayout layout, (int X, int Y) point, bool whole)
     {
         if (layout.Walkable is not { } walkable || layout.GridW <= 0 || layout.GridH <= 0
             || layout.GridW % Tile != 0 || layout.GridH % Tile != 0) return null;
@@ -115,7 +118,7 @@ static class MirageRegion
                 }
         }
 
-        int budget = Math.Min(order.Count, Math.Max(Least, (int)(order.Count * Share)));
+        int budget = whole ? order.Count : Math.Min(order.Count, Math.Max(Least, (int)(order.Count * Share)));
         var inside = new bool[w * h];
         int last = -1;
         for (int k = 0; k < order.Count; k++)
@@ -125,7 +128,7 @@ static class MirageRegion
             inside[c] = true;
             last = dist[c];
         }
-        var region = new Region { W = w, H = h, Point = point, In = Grow(inside, w, h), Open = open, Dist = dist };
+        var region = new Region { W = w, H = h, Point = point, In = Grow(inside, w, h), Open = open, Dist = dist, Whole = whole };
         Fill(region.In, w, h);
         return region;
     }
@@ -266,10 +269,11 @@ static class MirageRegion
     /// </summary>
     static readonly (string Key, int Most)[] EncounterKeys =
     [
-        ("Ambush/boxes", 64), ("Essence/monoliths", 64), ("Legion", 3), ("Breach.Encounter", 3), ("Abyss.Pits", 1),
+        ("Ambush/boxes", 64), ("Essence/monoliths", 64), ("Legion", 3), ("Breach.Encounter", 3), ("Abyss.Pits", 16),
         ("Incursion.encounter.v1", 2), ("Betrayal.encounter.v1", 3), ("Bestiary/Altar", 1), ("Bestiary/Mission", 1),
         ("Ultimatum/Trial", 1), ("HeistCache.Boxes", 3), ("Harbinger/encounters", 3), ("Torment/spirits", 3),
         ("Mercenary.Encounter", 1), ("Deepwater/encounters", 2), ("Expedition.encounter.v1", 1), ("Blight", 1),
+        ("Ritual/altars", 4),
     ];
 
     static IEnumerable<(string Key, (int X, int Y) At)> Encounters(InstanceState instance)
@@ -317,6 +321,34 @@ static class MirageRegion
             if (property.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array) Points(property.Value, found, depth + 1);
     }
 
+    /// <summary>
+    /// The sub-areas a league module builds inside the map's grid and reaches through a transition, not on foot: a Hive
+    /// Fortress (Breach.Fortress). Each is put whole in the region, so the client does not close it off; its entrance on
+    /// the map side (the stalk) is returned as a point to join.
+    /// </summary>
+    static List<(int X, int Y)> SubAreas(InstanceState instance, Region region)
+    {
+        var entrances = new List<(int X, int Y)>();
+        if (instance.ContentState.GetValueOrDefault("Breach.Fortress") is not { Length: > 0 } saved) return entrances;
+        try
+        {
+            using var json = JsonDocument.Parse(saved);
+            var fortress = json.RootElement;
+            int Get(string name) =>
+                fortress.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) ? n : 0;
+            if (fortress.TryGetProperty("WholeArea", out var whole) && whole.ValueKind == JsonValueKind.True) return entrances;
+            int i0 = Math.Max(0, Get("SubX0") * 2 / Tile), j0 = Math.Max(0, Get("SubY0") * 2 / Tile);
+            int i1 = Math.Min(region.W - 1, (Get("SubX1") * 2 + Tile - 1) / Tile);
+            int j1 = Math.Min(region.H - 1, (Get("SubY1") * 2 + Tile - 1) / Tile);
+            for (int j = j0; j <= j1; j++)
+                for (int i = i0; i <= i1; i++)
+                    region.In[j * region.W + i] = true;
+            if (Get("StalkX") > 0 && Get("StalkY") > 0) entrances.Add((Get("StalkX"), Get("StalkY")));
+        }
+        catch (JsonException) { }
+        return entrances;
+    }
+
     /// <summary>The op 0 message for the instance: its region joined to the encounters it holds now (once).</summary>
     public static byte[]? Message(Player player, InstanceState instance, (int X, int Y) point, IEnumerable<(int X, int Y)> also)
     {
@@ -326,12 +358,13 @@ static class MirageRegion
             if (!region.Joined)
             {
                 var encounters = Encounters(instance).ToList();
-                var points = encounters.Select(e => e.At).Concat(also).ToList();
+                var entrances = SubAreas(instance, region);
+                var points = encounters.Select(e => e.At).Concat(entrances).Concat(also).ToList();
                 Join(region, points);
                 region.Joined = true;
                 int count = region.In.Count(b => b);
                 string kinds = string.Join(", ", encounters.GroupBy(e => e.Key).Select(g => $"{g.Key} {g.Count()}"));
-                MirageMod.Log($"{CharacterName(player)}: the Mirage's region in {player.Layout.Id} around ({point.X}, {point.Y}): "
+                MirageMod.Log($"{CharacterName(player)}: the {(region.Whole ? "Empowered " : "")}Mirage's region in {player.Layout.Id} around ({point.X}, {point.Y}): "
                     + $"{count} of {region.W}×{region.H} points ({count * 100 / region.In.Length}%), {points.Count} point(s) joined"
                     + (kinds.Length > 0 ? $" ({kinds})" : ""));
             }
@@ -465,7 +498,8 @@ static class MirageRegion
         if (layout.Walkable is null || layout.Walkable.Target is Confinement) return;
         Region? region;
         lock (Regions) Regions.TryGetValue(instance, out region);
-        if (region is null) return;
+        // An Empowered Mirage: the client closes nothing (map_is_overrun_by_faridun), so neither does the walk.
+        if (region is null || region.Whole) return;
         bool[]? closed;
         lock (region)
         {

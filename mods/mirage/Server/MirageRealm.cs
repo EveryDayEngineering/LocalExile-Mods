@@ -12,6 +12,7 @@ static class MirageRealm
 
     // ContentState keys of the mirage instance (they outlive a reload of the mod).
     const string KeyChain = "mirage.chain";           // "x,y"
+    const string KeyChainAt = "mirage.chainat";       // "x,y": where the broken anchors pulled the chain (R15)
     const string KeyAnomalies = "mirage.anomalies";   // "x,y;x,y;…"
     const string KeyTriggered = "mirage.triggered";   // the anomalies woken: "0,3"
     const string KeyWakes = "mirage.wakes";           // its anomalies wake on approach (a Mirage made before spawned them all)
@@ -72,6 +73,8 @@ static class MirageRealm
         public readonly List<Cache> Caches = [];
         public readonly List<Anomaly> Anomalies = [];
         public bool Complete;
+        /// <summary>Where the chain was pulled to as its anchors broke (null: where it was made).</summary>
+        public (int X, int Y)? ChainAt;
     }
 
     static readonly ConditionalWeakTable<InstanceState, State> States = new();
@@ -111,13 +114,15 @@ static class MirageRealm
         var taken = new List<(int X, int Y)>(area.Taken);
         // Made again after its instance closed, its chain broken before: the map's layout and monsters, the chain's anchors
         // standing broken, and nothing more to win (no wardens, anomalies or caches).
-        bool done = MirageSource.SourceOf(player.InstanceNumber) is { } source && MirageSource.Completed(source);
-        var tuning = MirageTuning.For(instance.KeptAreaStats);
+        var source = MirageSource.SourceOf(player.InstanceNumber);
+        bool done = source is not null && MirageSource.Completed(source);
+        var tuning = MirageTuning.WithSigils(MirageTuning.For(instance.KeptAreaStats), source is null ? [] : MirageSource.Chosen(source));
         int anomalies = done ? 0 : tuning.Anomalies(MirageMod.Settings.zarokh_anomalies + Stat(instance, MirageData.StatZarokhPacks));
         // Inside the region (the client blocks the ground outside it): the chain far along the walk from the captive,
         // the rest spread out. Without a walk map, anywhere. A Jewels wish's cache comes with the chain's reward.
         var region = ReturnLink.Parse(Get(instance, KeyReturn))?.Entry is { } entry ? MirageRegion.Of(player, instance, entry) : null;
-        var planned = region is null ? null : MirageRegion.Spots(player, region, 1 + anomalies, rng);
+        int wished = done ? 0 : MirageWishes.SpotsWanted(instance);
+        var planned = region is null ? null : MirageRegion.Spots(player, region, 1 + anomalies + wished, rng);
         int next = 0;
         // The chain always stands somewhere (a Mirage without it could not be completed): a region too small for a spot
         // places it like any encounter. Anomalies only go inside the region.
@@ -134,6 +139,7 @@ static class MirageRealm
         {
             instance.ContentState[KeyDone] = "1";
             instance.ContentState[KeyRewards] = "0";
+            MirageWishes.Spent(instance);
             MirageMod.Log($"{CharacterName(player)}: a Mirage of {player.Layout.Id} made again; its chain is broken already");
             return;
         }
@@ -141,6 +147,15 @@ static class MirageRealm
         for (int i = 0; i < anomalies; i++)
             if (Spot() is { } s) spots.Add(Text(s));
         instance.ContentState[KeyAnomalies] = string.Join(';', spots);
+        // The wishes' additions (oases, monsters, the fountain) take the spots after the anomalies'.
+        var wishSpots = new List<(int X, int Y)>();
+        for (int i = 0; i < wished; i++)
+            if (Spot() is { } s) wishSpots.Add(s);
+        MirageWishes.Plan(player, instance, wishSpots);
+        // A region too small for every spot leaves the last of them out (the Afarud packs first, then the wishes').
+        if (spots.Count < anomalies || wishSpots.Count < wished)
+            MirageMod.Log($"{CharacterName(player)}: the Mirage of {player.Layout.Id} had room for {spots.Count}/{anomalies} anomalies "
+                + $"and {wishSpots.Count}/{wished} of the wishes' and Afarud's spots");
         instance.ContentState[KeyWakes] = "1";
         instance.ContentState[KeyRewards] = tuning.ChainCaches.ToString(CultureInfo.InvariantCulture);
         MirageMod.Log($"{CharacterName(player)}: a Mirage of {player.Layout.Id}: chain at "
@@ -167,6 +182,7 @@ static class MirageRealm
     public static async Task Entered(Player player, bool arrival = true)
     {
         if (player.Instance is not { } instance || !MirageSource.IsMirage(player)) return;
+        long generation = MirageMod.Generation;
         // The region (op 0): the client draws its border and blocks the ground outside, and the server's walk is kept
         // inside it too, before the player moves. Whatever the Mirage placed (an older Mirage placed it anywhere) is
         // joined to it.
@@ -184,21 +200,35 @@ static class MirageRealm
             if (arrival) region = message;
         }
         await AreaEnvironments.Set(player, "mirage", MirageData.MirageEnvironment, 0f, "0x1cb Mirage environment");
+        if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
         if (region is not null)
             await MirageSource.Quietly(() => Send(player, region, "0x02c9 FaridunRules: the Mirage's region"));
-        bool builtBefore = States.TryGetValue(instance, out var known) && known.Built;
+        if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
         var state = await Build(player, instance);
-        if (arrival && builtBefore) await Resync(player, instance, state);
+        if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+        if (!state.Complete) await Resync(player, instance, state);
+        if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
         List<SharedObject> objects;
         lock (state.Caches)
             objects = [.. new[] { state.Exit, state.Chain }.Concat(state.Anchors).Concat(state.Caches.Select(c => c.Object))
                 .OfType<SharedObject>()];
+        if (MirageWishes.FountainOf(instance) is { Removed: false } fountain) objects.Add(fountain);
         foreach (var obj in objects) MirageObjects.Block(player, obj);
         // The way out is drawn for whoever its list reaches (a portal never listed is not drawn).
         if (state.Exit is { Removed: false } exit) ListExit(player, instance, exit);
         // What an earlier player could not finish (it left midway): a cache not made yet, the chain's removal.
         await MakeCaches(player, instance, state);
+        if (!MirageMod.IsCurrent(generation)) return;
         if (state.Complete && state.Chain is { Removed: false } chain) MirageObjects.Remove(instance, chain);
+        // A wished boss that never came to the broken chain (everyone left as it broke, a restart): it comes now.
+        if (state.Complete && (Cell(Get(instance, KeyChainAt)) ?? Cell(Get(instance, KeyChain))) is { } brokenAt)
+            _ = MirageSource.Settle(AreaFrames.Start(() => MirageMod.IsCurrent(generation)
+                ? MirageWishes.ChainBroken(player, instance, brokenAt) : Task.CompletedTask));
+        if (arrival)
+        {
+            MirageWishes.Arrived(player, instance);
+            MirageShockwave.Arm(player, instance);
+        }
     }
 
     /// <summary>
@@ -225,11 +255,12 @@ static class MirageRealm
     {
         var state = States.GetValue(instance, _ => new State());
         bool breakNow = false;
+        long generation = MirageMod.Generation;
         await state.Gate.WaitAsync();
         try
         {
-            if (state.Built || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return state;
-            state.Built = true;
+            if (state.Built || !MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea
+                || !ReferenceEquals(player.Instance, instance)) return state;
             bool first = instance.SetState(KeyBuilt);
             state.Complete = Get(instance, KeyDone) == "1";
             byte level = MirageSource.Level(player);
@@ -258,14 +289,19 @@ static class MirageRealm
                     state.Caches.AddRange(Get(instance, KeyCaches).Split(';', StringSplitOptions.RemoveEmptyEntries)
                         .Select(Cache.Parse).OfType<Cache>());
             await MakeCaches(player, instance, state);
+            if (!MirageMod.IsCurrent(generation)) return state;
             await MakeAnomalies(player, instance, state);
+            if (!MirageMod.IsCurrent(generation)) return state;
+            await MirageWishes.Build(player, instance, state.Complete);
+            if (MirageMod.IsCurrent(generation)) state.Built = true;
         }
         catch (Exception e) when (e is not (IOException or ObjectDisposedException or OperationCanceledException))
         {
+            state.Built = false;
             MirageMod.Log($"{CharacterName(player)}: the Mirage could not be built: {e}");
         }
         finally { state.Gate.Release(); }
-        if (breakNow) _ = MirageSource.Settle(Complete(player, instance, state));
+        if (breakNow && MirageMod.IsCurrent(generation)) _ = MirageSource.Settle(Complete(player, instance, state));
         return state;
     }
 
@@ -318,20 +354,28 @@ static class MirageRealm
     {
         var broken = complete ? Enumerable.Range(0, AnchorOffsets.Length).ToHashSet() : Broken(instance);
         int alive = complete ? 0 : spawn ? AnchorOffsets.Length : int.TryParse(Get(instance, KeyWardens), out int w) ? w : 0;
-        if (!complete && MirageObjects.Describe(MirageData.Chain, at.X, at.Y, clickable: false) is { States.Names: { Count: > 0 } names })
+        // Made again (a reload, the instance reopened): where its broken anchors had pulled it.
+        var pulled = Cell(Get(instance, KeyChainAt));
+        var chainAt = pulled ?? at;
+        if (!complete && MirageObjects.Describe(MirageData.Chain, chainAt.X, chainAt.Y, clickable: false) is { States.Names: { Count: > 0 } names })
         {
             // R15: the first state counts the wardens left (3 → 0).
-            var chain = MirageObjects.Describe(MirageData.Chain, at.X, at.Y, clickable: false, (names[0], alive));
-            if (chain is not null && await MirageObjects.Create(player, chain, $"Mirage: the Astral Chain at ({at.X}, {at.Y})"))
+            var chain = MirageObjects.Describe(MirageData.Chain, chainAt.X, chainAt.Y, clickable: false, (names[0], alive));
+            if (chain is not null && await MirageObjects.Create(player, chain, $"Mirage: the Astral Chain at ({chainAt.X}, {chainAt.Y})"))
+            {
                 state.Chain = chain;
+                lock (state) state.ChainAt = pulled;
+            }
         }
         var guard = Monsters.Find(MirageData.ChainGuard) is { Supported: true } g ? g : null;
+        var anchorCells = new (int X, int Y)[AnchorOffsets.Length];
         try
         {
             for (int i = 0; i < AnchorOffsets.Length; i++)
             {
                 var (dx, dy) = AnchorOffsets[i];
                 var anchorAt = MirageObjects.Walkable(player, (at.X + dx, at.Y + dy));
+                anchorCells[i] = anchorAt;
                 if (MirageObjects.Describe(MirageData.Anchor, anchorAt.X, anchorAt.Y, clickable: false,
                         ("connect_chain", 1), ("anomaly_broken", broken.Contains(i) ? 2 : 1)) is { } anchor
                     && await MirageObjects.Create(player, anchor, $"Mirage: an Astral Chain anchor at ({anchorAt.X}, {anchorAt.Y})"))
@@ -343,6 +387,27 @@ static class MirageRealm
                 uint id = await SpawnMonster(player, guard, level, MonsterRarity.Rare, wardenAt.X, wardenAt.Y, alone: false,
                     placement: MonsterPlacement.Established, instanceOwned: true);
                 if (id != 0) lock (state.Wardens) state.Wardens[id] = i;
+            }
+            // A reload keeps KeyBuilt; find the wardens still standing in the area so their deaths still break the
+            // chain (Resync then handles any already dead). Nearest unbroken anchor gives its index as on first spawn.
+            if (!spawn && guard is not null && !complete && alive > 0)
+            {
+                var area = player.Area;
+                lock (area.Monsters)
+                    foreach (var (id, m) in area.Monsters)
+                    {
+                        if (m.Dead || m.Life == 0 || m.Variety?.Id != guard.Id) continue;
+                        var pos = m.Walk.Position(AreaTime(player));
+                        int best = -1;
+                        double bestDistance = double.MaxValue;
+                        for (int i = 0; i < AnchorOffsets.Length; i++)
+                        {
+                            if (broken.Contains(i)) continue;
+                            double distance = MirageObjects.Distance(pos, anchorCells[i]);
+                            if (distance < bestDistance) (bestDistance, best) = (distance, i);
+                        }
+                        if (best >= 0) lock (state.Wardens) state.Wardens[id] = best;
+                    }
             }
         }
         finally
@@ -363,6 +428,7 @@ static class MirageRealm
             for (int i = 0; i < AnchorOffsets.Length; i++)
                 if (guarded.Contains(i) && state.Anchors[i] is { } anchor) await MirageObjects.SetStates(player, anchor, ("anomaly_broken", 2));
             if (state.Chain is { States.Names: { Count: > 0 } names2 } chain) await MirageObjects.SetStates(player, chain, (names2[0], alive));
+            await PullChain(player, instance, state);
         }
         if (complete) return false;
         await MakeBeams(player, instance, state);
@@ -418,7 +484,7 @@ static class MirageRealm
         return w.ToArray();
     }
 
-    static void RemoveBeam(InstanceState instance, State state, int index)
+    static void RemoveBeam(InstanceState instance, State state, int index, bool destroy = false)
     {
         SharedObject? beam;
         lock (state.Beams)
@@ -426,7 +492,64 @@ static class MirageRealm
             beam = state.Beams[index];
             state.Beams[index] = null;
         }
-        if (beam is not null) MirageObjects.Remove(instance, beam);
+        if (beam is not null) MirageObjects.Remove(instance, beam, destroy);
+    }
+
+    /// <summary>
+    /// R15 (3.30 capture): as a warden dies its beam plays clip 0 (the chain rig's "break", S→C 0x1b2 kind 0, speed 1)
+    /// and is destroyed (0x1a8 + 0x2bd) about 0.4 s later.
+    /// </summary>
+    static async Task BreakBeam(Player player, InstanceState instance, State state, int index)
+    {
+        long generation = MirageMod.Generation;
+        SharedObject? beam;
+        lock (state.Beams) beam = state.Beams[index];
+        if (beam is not { Removed: false }) return;
+        foreach (var member in MirageObjects.Members(player).ToList())
+        {
+            if (!MirageMod.IsCurrent(generation)) return;
+            await MirageSource.Animate(member, beam.Id, "Astral Chain beam", (0, MirageData.ChainBreakClip));
+        }
+        if (!MirageMod.IsCurrent(generation)) return;
+        _ = MirageSource.Settle(AreaFrames.Start(async () =>
+        {
+            if (!MirageMod.IsCurrent(generation)) return;
+            if (await Present(player, instance, BeamBreakSeconds) is null) return;
+            if (!MirageMod.IsCurrent(generation)) return;
+            lock (state.Beams)
+                if (!ReferenceEquals(state.Beams[index], beam)) return;
+            RemoveBeam(instance, state, index, destroy: true);
+        }));
+    }
+
+    const double BeamBreakSeconds = 0.4, ChainPullSeconds = 0.3;
+
+    /// <summary>
+    /// R15: each broken anchor lets the chain be pulled, in 0.3 s (S→C 0x1ba), to the middle of the anchors that still hold
+    /// it (3.30: (1187,462) → (1187,472) between the two left → (1204,472) at the last one). With none left it stays; the
+    /// reward cache appears where it ended. The height follows the terrain (3.30 sent its own markers, 75 and 76).
+    /// </summary>
+    static async Task PullChain(Player player, InstanceState instance, State state)
+    {
+        long generation = MirageMod.Generation;
+        if (!MirageMod.IsCurrent(generation) || state.Chain is not { Removed: false } chain) return;
+        var broken = Broken(instance);
+        var holding = Enumerable.Range(0, AnchorOffsets.Length)
+            .Where(i => !broken.Contains(i) && state.Anchors[i] is { Removed: false })
+            .Select(i => state.Anchors[i]!).ToList();
+        if (holding.Count == 0) return;
+        var to = ((int)Math.Round(holding.Average(a => a.X)), (int)Math.Round(holding.Average(a => a.Y)));
+        lock (state)
+        {
+            if (state.ChainAt == to) return;
+            state.ChainAt = to;
+        }
+        instance.ContentState[KeyChainAt] = $"{to.Item1},{to.Item2}";
+        // One record for the shared object, like SetStates: the area replays it to the others.
+        if (!MirageMod.IsCurrent(generation)) return;
+        await MirageSource.Quietly(() => SendWorldRecord(player, chain.Id,
+            InstanceProtocol.MoveTo(chain.Id, to.Item1, to.Item2, (float)ChainPullSeconds, InstanceProtocol.FollowTerrain),
+            $"0x01ba Astral Chain 0x{chain.Id:x} pulled to ({to.Item1}, {to.Item2})"));
     }
 
     // ── Zarokh's anomalies ─────────────────────────────────────────────────────────────────────────────────────
@@ -436,7 +559,8 @@ static class MirageRealm
     /// <summary>The anomalies where Populated put them; the ones not woken yet stand (after a reload too).</summary>
     static async Task MakeAnomalies(Player player, InstanceState instance, State state)
     {
-        if (Get(instance, KeyWakes) != "1") return;   // made by an older version: its packs came with the Mirage
+        long generation = MirageMod.Generation;
+        if (!MirageMod.IsCurrent(generation) || Get(instance, KeyWakes) != "1") return;   // made by an older version: its packs came with the Mirage
         var woken = Indices(instance, KeyTriggered);
         var spots = Get(instance, KeyAnomalies).Split(';', StringSplitOptions.RemoveEmptyEntries);
         var anomalies = new List<Anomaly>();
@@ -449,6 +573,7 @@ static class MirageRealm
         }
         foreach (var anomaly in anomalies)
         {
+            if (!MirageMod.IsCurrent(generation)) return;
             if (anomaly.Triggered) continue;
             // Without the object (client data lacks it) the anomaly still wakes: its pack and cache come all the same.
             if (MirageObjects.Describe(MirageData.ZarokhSpawner, anomaly.At.X, anomaly.At.Y, clickable: false) is not { } obj)
@@ -459,6 +584,7 @@ static class MirageRealm
             }
             if (!await MirageObjects.Create(player, obj, $"Mirage: Zarokh's anomaly {anomaly.Index} at ({anomaly.At.X}, {anomaly.At.Y})"))
                 continue;
+            if (!MirageMod.IsCurrent(generation)) return;
             bool late;
             lock (state.Anomalies)
             {
@@ -474,14 +600,17 @@ static class MirageRealm
     public static Func<Player, double, Task>? Watch(Player player)
     {
         if (!MirageSource.IsMirage(player)) return null;
+        long generation = MirageMod.Generation;
         double wait = 0;
         return (p, seconds) =>
         {
+            if (!MirageMod.IsCurrent(generation)) return Task.CompletedTask;
             if ((wait -= seconds) > 0) return Task.CompletedTask;
             wait = WatchSeconds;
-            if (p.Closed || p.LeavingArea || p.Instance is not { } instance || !States.TryGetValue(instance, out var state))
-                return Task.CompletedTask;
+            if (p.Closed || p.LeavingArea || p.Instance is not { } instance) return Task.CompletedTask;
             var here = p.Walk.Position(AreaTime(p));
+            MirageShockwave.Check(p, here);
+            if (!States.TryGetValue(instance, out var state)) return Task.CompletedTask;
             Anomaly? woke = null;
             lock (state.Anomalies)
                 foreach (var anomaly in state.Anomalies)
@@ -493,7 +622,8 @@ static class MirageRealm
                     break;
                 }
             // In the area's frame (its pack changes the area's state), after this tick.
-            if (woke is not null) _ = MirageSource.Settle(AreaFrames.Start(() => Wake(p, instance, state, woke)));
+            if (woke is not null) _ = MirageSource.Settle(AreaFrames.Start(() => MirageMod.IsCurrent(generation)
+                ? Wake(p, instance, state, woke) : Task.CompletedTask));
             return Task.CompletedTask;
         };
     }
@@ -504,6 +634,8 @@ static class MirageRealm
     /// </summary>
     static async Task Wake(Player waker, InstanceState instance, State state, Anomaly anomaly)
     {
+        long generation = MirageMod.Generation;
+        if (!MirageMod.IsCurrent(generation)) return;
         // The pack comes through a player in the instance: the one who woke it, or another if it left meanwhile. With none
         // left the anomaly sleeps again, for whoever comes next.
         var player = !waker.Closed && !waker.LeavingArea && ReferenceEquals(waker.Instance, instance)
@@ -522,15 +654,24 @@ static class MirageRealm
         if (obj is not null)
         {
             await MirageObjects.SetStates(player, obj, ("activated", 2));
+            if (!MirageMod.IsCurrent(generation)) return;
             if (instance.SetState(KeyZarokh))
                 foreach (var member in MirageObjects.Members(player).ToList())
+                {
+                    if (!MirageMod.IsCurrent(generation)) return;
                     await MirageSource.Quietly(() => Send(member, InstanceNpcs.TextAudio(obj.Id, MirageData.ZarokhRow, MirageData.AudioZarokhAnomaly),
                         "0x01d4 Zarokh: an anomaly wakes"));
+                }
         }
-        var tuning = MirageTuning.For(instance.KeptAreaStats);
+        if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+        var tuning = MirageTuning.WithSigils(MirageTuning.For(instance.KeptAreaStats),
+            MirageSource.SourceOf(player.InstanceNumber) is { } source ? MirageSource.Chosen(source) : []);
         var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ RealmSalt ^ (0x100 + anomaly.Index));
         int spawned = await MirageSource.SpawnPack(player, MirageData.ZarokhPacks[rng.Next(MirageData.ZarokhPacks.Length)], anomaly.At,
-            MirageSource.Level(player), rng, tuning.AnomalyRarity);
+            MirageSource.Level(player), rng, tuning.AnomalyRarity, MirageWishes.AnomalyIds(instance));
+        if (!MirageMod.IsCurrent(generation)) return;
+        // Kept: a Kelari sigil's gold and the Restored Maraketh uniques know the Astral monsters by their ids.
+        if (spawned > 0) MirageWishes.KeepAnomalies(instance);
         string? chest = null;
         if (rng.Next(100) < tuning.CacheChance)
         {
@@ -543,6 +684,7 @@ static class MirageRealm
             }
             await MakeCaches(player, instance, state);
         }
+        if (!MirageMod.IsCurrent(generation)) return;
         MirageMod.Log($"{CharacterName(player)}: Zarokh's anomaly {anomaly.Index} wakes at ({anomaly.At.X}, {anomaly.At.Y}): "
             + $"{spawned} monsters{(chest is null ? "" : $", {chest[(chest.LastIndexOf('/') + 1)..]}")}");
     }
@@ -553,10 +695,12 @@ static class MirageRealm
     /// <summary>Makes the caches that have no object yet (unopened ones; after a reload too).</summary>
     static async Task MakeCaches(Player player, InstanceState instance, State state)
     {
+        long generation = MirageMod.Generation;
         List<Cache> pending;
         lock (state.Caches) pending = [.. state.Caches.Where(c => c.Object is null && !c.Opened)];
         foreach (var cache in pending)
         {
+            if (!MirageMod.IsCurrent(generation)) return;
             if (MirageObjects.DescribeChest(cache.Chest, cache.At.X, cache.At.Y) is not { } obj) continue;
             lock (state.Caches)
             {
@@ -565,6 +709,11 @@ static class MirageRealm
             }
             if (!await MirageObjects.Create(player, obj, $"Mirage: {cache.Chest} at ({cache.At.X}, {cache.At.Y})"))
                 lock (state.Caches) cache.Object = null;
+            if (!MirageMod.IsCurrent(generation))
+            {
+                lock (state.Caches) cache.Object = null;
+                return;
+            }
         }
     }
 
@@ -604,38 +753,63 @@ static class MirageRealm
             MirageMod.Log($"{CharacterName(player)}: Astral Warden 0x{id:x} died unheard; its anchor breaks");
             await WardenDied(player, instance, state, id, null);
         }
+        // After a reload, a warden killed while KeyBuilt was set was never given a new id in state.Wardens: its anchor
+        // has no living warden mapped to it, so break that anchor through the by-variety fallback.
+        int missing;
+        lock (state.Wardens)
+        {
+            var broken = Broken(instance);
+            missing = Enumerable.Range(0, AnchorOffsets.Length).Count(i => !broken.Contains(i) && !state.Wardens.Values.Contains(i));
+        }
+        string? guardVariety = Monsters.Find(MirageData.ChainGuard)?.Id;
+        int alive = int.TryParse(Get(instance, KeyWardens), out int left) ? left : 0;
+        for (int i = 0; i < missing && alive > 0 && guardVariety is not null; i++)
+        {
+            MirageMod.Log($"{CharacterName(player)}: an Astral Warden died unheard; its anchor breaks");
+            await WardenDied(player, instance, state, 0, guardVariety);
+        }
     }
 
     static async Task WardenDied(Player player, InstanceState instance, State state, uint id, string? variety)
     {
+        long generation = MirageMod.Generation;
         int anchor, left;
         lock (state.Wardens)
         {
             int alive = int.TryParse(Get(instance, KeyWardens), out int w) ? w : 0;
             var broken = Broken(instance);
             if (id != 0 && state.Wardens.Remove(id, out anchor)) { }
-            // After a reload the ids are gone: a warden still alive is known by its variety, and breaks the next anchor.
-            else if (state.Wardens.Count == 0 && alive > 0 && variety is not null && variety == Monsters.Find(MirageData.ChainGuard)?.Id
+            // After a reload the ids are gone: a warden still alive is known by its variety, and breaks the next anchor
+            // that has no living warden mapped to it.
+            else if (alive > 0 && variety is not null && variety == Monsters.Find(MirageData.ChainGuard)?.Id
                      && (id == 0 || state.Seen.Add(id)))
-                anchor = Enumerable.Range(0, AnchorOffsets.Length).FirstOrDefault(i => !broken.Contains(i), -1);
+                anchor = Enumerable.Range(0, AnchorOffsets.Length).FirstOrDefault(i => !broken.Contains(i) && !state.Wardens.ContainsValue(i), -1);
             else return;
             left = Math.Max(0, alive - 1);
             instance.ContentState[KeyWardens] = left.ToString();
             if (anchor >= 0) broken.Add(anchor);
             instance.ContentState[KeyBroken] = string.Join(',', broken.Where(i => i >= 0).Order());
         }
-        // R15: the anchor's beam lets go of the chain as its warden dies.
-        if (anchor >= 0 && anchor < state.Beams.Length) RemoveBeam(instance, state, anchor);
+        // R15: the anchor's beam lets go of the chain as its warden dies: it plays its break and goes 0.4 s later, and the
+        // chain is pulled toward the anchors that still hold it.
+        if (anchor >= 0 && anchor < state.Beams.Length) await BreakBeam(player, instance, state, anchor);
+        if (!MirageMod.IsCurrent(generation)) return;
         if (anchor >= 0 && anchor < state.Anchors.Length && state.Anchors[anchor] is { } broke)
             await MirageObjects.SetStates(player, broke, ("connect_chain", 1), ("anomaly_broken", 2));
+        if (!MirageMod.IsCurrent(generation)) return;
+        await PullChain(player, instance, state);
+        if (!MirageMod.IsCurrent(generation)) return;
         if (state.Chain is { States.Names: { Count: > 0 } names } chain)
             await MirageObjects.SetStates(player, chain, (names[0], left));
+        if (!MirageMod.IsCurrent(generation)) return;
         // In the background: the reward waits on the area clock, and the kill path must not.
         if (left == 0) _ = MirageSource.Settle(Complete(player, instance, state));
     }
 
     static async Task Complete(Player player, InstanceState instance, State state)
     {
+        long generation = MirageMod.Generation;
+        if (!MirageMod.IsCurrent(generation)) return;
         lock (state)
         {
             if (state.Complete) return;
@@ -646,7 +820,10 @@ static class MirageRealm
         MirageMod.Log($"{CharacterName(player)}: MIRAGE COMPLETE in {player.Layout.Id}");
         // R15: the reward cache appears at the chain a moment later, and the chain goes ~2 s after that. The cache is kept
         // first, so whoever enters next gets it if nobody is here to see it made.
-        var at = state.Chain is { } chain ? (chain.X, chain.Y) : Cell(Get(instance, KeyChain)) ?? (player.Layout.SpawnX, player.Layout.SpawnY);
+        // Where the chain ended up (3.30: the cache at (1203,472), the chain pulled to (1204,472)).
+        (int, int)? pulledTo;
+        lock (state) pulledTo = state.ChainAt;
+        var at = pulledTo ?? (state.Chain is { } chain ? (chain.X, chain.Y) : Cell(Get(instance, KeyChain)) ?? (player.Layout.SpawnX, player.Layout.SpawnY));
         // The first at the chain as in 3.30; more (the setting, a map's stat) in a ring around it. Wiki: "Wishes that spawn
         // an Astral Cache will do so near the Astral Chain's location after completing the mirage; otherwise, it will
         // spawn a Bronze, Silver, or Gold Djinn's Cache containing random items." So a Jewels wish's cache takes the
@@ -670,20 +847,45 @@ static class MirageRealm
             var (chest, kind, tier) = MirageCaches.Minor(Random.Shared);
             rewards.Add(new Cache(chest, kind, tier, cell, false));
         }
+        // The wishes' Astral caches (Fortune, Augury, Eminence, the coins, ...) in an inner ring.
+        var wished = MirageWishes.ChainCaches(player, instance);
+        for (int i = 0; i < wished.Count; i++)
+        {
+            double angle = Math.PI * 2 * i / wished.Count;
+            var cell = MirageObjects.Walkable(player, (at.Item1 + (int)Math.Round(Math.Cos(angle) * 6), at.Item2 + (int)Math.Round(Math.Sin(angle) * 6)));
+            rewards.Add(new Cache(wished[i].Chest, wished[i].Kind, 3, cell, false));
+        }
         lock (state.Caches)
         {
             state.Caches.AddRange(rewards);
             Save(instance, state);
         }
         foreach (var member in MirageObjects.Members(player).ToList())
+        {
+            if (!MirageMod.IsCurrent(generation)) return;
             await MirageSource.Quietly(() => Send(member, InstanceRulesets.Data(MirageData.RulesetRow, [MirageData.OpComplete]),
                 "0x2c9 FaridunRules op 2: mirage complete"));
-        for (int i = 0; i < state.Beams.Length; i++) RemoveBeam(instance, state, i);
+        }
+        if (!MirageMod.IsCurrent(generation)) return;
+        // Each beam broke with its warden (BreakBeam); one left here (a warden counted by variety after a reload) goes
+        // the same way. The chain dissolves from its broken 0 state (its .ot's chain_dissolve effect pack).
+        for (int i = 0; i < state.Beams.Length; i++)
+        {
+            if (!MirageMod.IsCurrent(generation)) return;
+            await BreakBeam(player, instance, state, i);
+        }
 
-        if (await Present(player, instance, 0.3) is not { } maker) return;
+        if (!MirageMod.IsCurrent(generation) || await Present(player, instance, 0.3) is not { } maker) return;
+        if (!MirageMod.IsCurrent(generation)) return;
         await MakeCaches(maker, instance, state);
-        if (await Present(maker, instance, 1.7) is null) return;
-        if (state.Chain is { } gone) MirageObjects.Remove(instance, gone);
+        if (!MirageMod.IsCurrent(generation)) return;
+        // Rust's Ridan and Terror's pinnacle boss come to the broken chain.
+        _ = MirageSource.Settle(AreaFrames.Start(() => MirageMod.IsCurrent(generation)
+            ? MirageWishes.ChainBroken(maker, instance, (at.Item1, at.Item2)) : Task.CompletedTask));
+        // R15: the chain is destroyed (0x1a8 + 0x2bd) about 2 s after the last warden.
+        if (!MirageMod.IsCurrent(generation) || await Present(maker, instance, 1.7) is null) return;
+        if (!MirageMod.IsCurrent(generation)) return;
+        if (state.Chain is { } gone) MirageObjects.Remove(instance, gone, destroy: true);
     }
 
     /// <summary>Waits on a player of the instance, then gives one still in it (null when none is).</summary>
@@ -713,12 +915,15 @@ static class MirageRealm
         lock (state.Caches) hit = state.Caches.FirstOrDefault(c => c.Object is { } o && o.Id == use.TargetId);
         if (hit is not { Object: { } obj }) return false;
         if (!await MirageCaches.WalkUp(player, use, requestedAt, obj)) return true;
-        if (await MirageCaches.Open(player, obj, hit.Kind, hit.Tier))
+        // Kept opened as soon as its items are on the ground (before the show, which may fail), so it is never made again.
+        await MirageCaches.Open(player, obj, hit.Kind, hit.Tier, () =>
+        {
             lock (state.Caches)
             {
                 hit.Opened = true;
                 Save(instance, state);
             }
+        });
         return true;
     }
 
@@ -752,6 +957,8 @@ static class MirageRealm
     static async Task ReturnToEntrance(Player player, InstanceTransfer.UseSkillOnObject use, double requestedAt)
     {
         var instance = player.Instance;
+        long generation = MirageMod.Generation;
+        if (!MirageMod.IsCurrent(generation)) return;
         // F7 (or the HUD button) pressed again during the cast: the client sends every press, and each is a new action.
         // The cast already under way goes on; only a move or another skill stops it.
         lock (Returning)
@@ -777,19 +984,20 @@ static class MirageRealm
                     use.SkillId, use.Sequence, use.Flags, targetObjectId: player.Id), "0x01ab Return to Mirage Portal",
                     still: () => PlayerActionCurrent(player, cast.Action));
             await AreaDelay(player, MirageData.ReturnCastSeconds);
-            if (!PlayerActionCurrent(player, cast.Action) || !ReferenceEquals(player.Instance, instance))
+            if (!MirageMod.IsCurrent(generation) || !PlayerActionCurrent(player, cast.Action) || !ReferenceEquals(player.Instance, instance))
             {
                 MirageMod.Log($"{CharacterName(player)}: the return to the Mirage's entrance was cancelled");
                 return;
             }
             await SendWorldRecord(player, player.Id, InstanceProtocol.ActionEnded(player.Id), null);
+            if (!MirageMod.IsCurrent(generation)) return;
             (int X, int Y) to = ReturnLink.Parse(instance?.ContentState.GetValueOrDefault(KeyReturn))?.Entry is { } entry
                 ? MirageObjects.Walkable(player, entry)
                 : instance is not null && States.TryGetValue(instance, out var state) && state.Exit is { } exit
                     ? MirageObjects.Walkable(player, (exit.X - 6, exit.Y - 6))
                     : (player.Layout.SpawnX, player.Layout.SpawnY);
             if (await FadeTeleportPlayer(player, to, "Return to Mirage Portal",
-                    still: () => ReferenceEquals(player.Instance, instance) && player.ActionCount == cast.Action))
+                    still: () => MirageMod.IsCurrent(generation) && ReferenceEquals(player.Instance, instance) && player.ActionCount == cast.Action))
                 MirageMod.Log($"{CharacterName(player)}: returns to the Mirage's entrance ({to.X}, {to.Y})");
         }
         finally

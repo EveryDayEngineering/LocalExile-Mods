@@ -17,8 +17,22 @@ sealed record MirageTuning(
     int AnomaliesIncreased,
     MonsterRarity AnomalyRarity,
     int CacheChance,
-    int ChainCaches)
+    int ChainCaches,
+    bool Empowered = false,
+    int AnomalyGoldIncreased = 0,
+    int ChanceIncreased = 0)
 {
+    /// <summary><see cref="Chance"/> of the setting that stands for the game's chance in each map (<see cref="MirageChance"/>).</summary>
+    public const int GameChance = -1;
+
+    /// <summary>
+    /// The chance for a captive in a map whose own chance is <paramref name="areaChance"/>: the setting's, or the area's
+    /// with <see cref="GameChance"/>, increased by the map's stat the way the client increases a league's chance
+    /// (rounded down); an Empowered Mirage map always holds one.
+    /// </summary>
+    public int ChanceIn(int areaChance) =>
+        Empowered ? 100 : (int)Math.Clamp((Chance == GameChance ? areaChance : Chance) * (100L + ChanceIncreased) / 100, 0, 100);
+
     /// <summary>Wish windows at most, one after another.</summary>
     public const int MaxRounds = 5;
 
@@ -40,14 +54,37 @@ sealed record MirageTuning(
     public const string RareAnomaliesStat = "map_mirage_astral_anomaly_monsters_are_at_least_rare";
     public const string CacheChanceStat = "map_mirage_djinn_cache_chance_+%";
     public const string ChainCachesStat = "map_mirage_additional_chain_caches";
+    public const string AnomalyGoldStat = "map_mirage_astral_anomaly_monsters_gold_+%";
 
-    sealed record Ids(uint Chance, uint Rounds, uint Choices, uint Effect, uint Anomalies, uint Magic, uint Rare, uint CacheChance, uint ChainCaches);
+    sealed record Ids(uint Chance, uint Rounds, uint Choices, uint Effect, uint Anomalies, uint Magic, uint Rare, uint CacheChance,
+        uint ChainCaches, uint Gold);
 
     // Resolved once (Stat.Of is a catalog lookup, not for every read).
     static readonly Lazy<Ids> StatIds = new(() => new(
         global::Stat.Of(ChanceStat), global::Stat.Of(RoundsStat), global::Stat.Of(ChoicesStat), global::Stat.Of(EffectStat),
         global::Stat.Of(AnomaliesStat), global::Stat.Of(MagicAnomaliesStat), global::Stat.Of(RareAnomaliesStat),
-        global::Stat.Of(CacheChanceStat), global::Stat.Of(ChainCachesStat)));
+        global::Stat.Of(CacheChanceStat), global::Stat.Of(ChainCachesStat), global::Stat.Of(AnomalyGoldStat)));
+
+    /// <summary>
+    /// The sigil of a wish's djinn (3.30.0), applied mod-side rather than through server-only client-bound stats:
+    /// Kelari, the anomalies' monsters drop 500% increased gold; Navira, they are at least magic; Ruzhan, 100% more
+    /// anomalies.
+    /// </summary>
+    public static MirageTuning WithSigil(MirageTuning tuning, int djinn) => djinn switch
+    {
+        MirageData.Kelari => tuning with { AnomalyGoldIncreased = tuning.AnomalyGoldIncreased + 500 },
+        MirageData.Navira => tuning with { AnomalyRarity = tuning.AnomalyRarity < MonsterRarity.Magic ? MonsterRarity.Magic : tuning.AnomalyRarity },
+        MirageData.Ruzhan => tuning with { AnomaliesIncreased = tuning.AnomaliesIncreased + 100 },
+        _ => tuning,
+    };
+
+    /// <summary>Applies the sigils of the chosen FaridunWishes rows (each djinn once per chosen wish).</summary>
+    public static MirageTuning WithSigils(MirageTuning tuning, IEnumerable<int> wishRows)
+    {
+        foreach (int row in wishRows.Distinct())
+            if (MirageData.ByRow(row) is { } wish) tuning = WithSigil(tuning, wish.Djinn);
+        return tuning;
+    }
 
     public static MirageTuning For(IReadOnlyDictionary<uint, int>? stats) => For(stats, MirageMod.Settings);
 
@@ -60,15 +97,20 @@ sealed record MirageTuning(
         var rarity = settings.anomaly_rarity switch { "rare" => MonsterRarity.Rare, "magic" => MonsterRarity.Magic, _ => MonsterRarity.Normal };
         if (Get(i => i.Magic) > 0 && rarity < MonsterRarity.Magic) rarity = MonsterRarity.Magic;
         if (Get(i => i.Rare) > 0) rarity = MonsterRarity.Rare;
+        // An Empowered Mirage map (map_is_overrun_by_faridun) always holds the captive djinn.
+        bool empowered = MirageMaps.Empowered(stats);
         return new(
-            Chance: Math.Clamp(Increased(settings.mirage_chance, Get(i => i.Chance)), 0, 100),
+            Chance: settings.mirage_chance,
             WishRounds: Math.Clamp(settings.wish_rounds + Get(i => i.Rounds), 1, MaxRounds),
             WishChoices: Math.Clamp(settings.wish_choices + Get(i => i.Choices), 1, MaxChoices),
             WishEffect: Math.Clamp(settings.wish_effect + Get(i => i.Effect), -100, StatBound),
             AnomaliesIncreased: Math.Clamp(Get(i => i.Anomalies), -100, StatBound),
             AnomalyRarity: rarity,
             CacheChance: Math.Clamp(Increased(settings.cache_chance, Get(i => i.CacheChance)), 0, 100),
-            ChainCaches: Math.Clamp(settings.chain_caches + Get(i => i.ChainCaches), 0, MaxChainCaches));
+            ChainCaches: Math.Clamp(settings.chain_caches + Get(i => i.ChainCaches), 0, MaxChainCaches),
+            Empowered: empowered,
+            AnomalyGoldIncreased: Math.Clamp(Get(i => i.Gold), -100, StatBound),
+            ChanceIncreased: Math.Clamp(Get(i => i.Chance), -100, StatBound));
     }
 
     const int StatBound = 10_000;
@@ -82,6 +124,8 @@ sealed record MirageTuning(
     static int Increased(int value, int percent) => (int)Math.Round(value * Math.Max(0, 100 + percent) / 100.0, MidpointRounding.AwayFromZero);
 
     public override string ToString() =>
-        $"chance {Chance}%, {WishRounds} wish(es) of {WishChoices}, wish effect +{WishEffect}%, anomalies +{AnomaliesIncreased}% "
-        + $"({AnomalyRarity} or better), cache chance {CacheChance}%, {ChainCaches} chain cache(s)";
+        $"chance {(Chance == GameChance ? "the game's" : $"{Chance}%")}{(ChanceIncreased != 0 ? $" +{ChanceIncreased}%" : "")}, {WishRounds} wish(es) of {WishChoices}, wish effect +{WishEffect}%, anomalies +{AnomaliesIncreased}% "
+        + $"({AnomalyRarity} or better{(AnomalyGoldIncreased != 0 ? $", {AnomalyGoldIncreased}% increased gold" : "")}), "
+        + $"cache chance {CacheChance}%, {ChainCaches} chain cache(s)"
+        + (Empowered ? ", empowered (the whole map)" : "");
 }
