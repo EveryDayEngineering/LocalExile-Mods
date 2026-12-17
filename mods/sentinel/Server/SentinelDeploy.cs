@@ -284,6 +284,8 @@ internal static class SentinelDeploy
         /// those two.</summary>
         public required IReadOnlyDictionary<uint, int> Empowers;
         public required Player Owner;
+        /// <summary>The load it deployed in: once that closes, it empowers, saps and brings nothing more.</summary>
+        public required ModLoad Load;
         /// <summary>Unique Sentinels': the one monster a Cosmic Apex may empower (MonsterVarieties HASH16, from this
         /// level) and whether that destroys it; Escalation's growth per enemy empowered before (permillage of
         /// empowerment and of reward chance); The Basilisk's petrification; The Benefactor empowering nothing.</summary>
@@ -323,26 +325,39 @@ internal static class SentinelDeploy
         public readonly ConcurrentDictionary<uint, (SpawnedMonster Body, Player Owner)> Brought = new();
     }
 
-    /// <summary>Remembers a monster a Sentinel brought, once its spawn answered with its id. One whose spawn answers after
-    /// the mod unloaded (<see cref="Clear"/> has run) leaves at once.</summary>
-    static void Brought(Player player, uint id)
+    /// <summary>One load of the mod, from <see cref="Register"/> until <see cref="Clear"/> closes it. Core stops a module
+    /// without waiting for a tick, deploy or spawn already running, so what must not outlive the unload (a deployed
+    /// drone, a monster a Sentinel brought, a drone's Sap) is recorded under this lock, and only while it is open, by
+    /// work started in this load: one recorded before Clear closes it is in the tables Clear reads after, and one that
+    /// finds it closed is undone at once or not done.</summary>
+    sealed class ModLoad
+    {
+        public volatile bool Closed;
+    }
+
+    static ModLoad load = new();
+
+    /// <summary>Remembers a monster a Sentinel brought, once its spawn answered with its id. One whose spawn answers once
+    /// its load closed leaves at once.</summary>
+    static void Brought(Player player, uint id, ModLoad current)
     {
         if (id == 0 || player.Instance is not { } instance) return;
         var area = player.Area;
         SpawnedMonster? body;
         lock (area.Monsters) body = area.Monsters.GetValueOrDefault(id);
         if (body is null) return;
-        var all = Of(instance);
-        all.Area ??= area;
-        // Killed forgets the ones that die; the dead it missed are forgotten now and then.
-        if (all.Brought.Count >= 256)
-            foreach (var (old, entry) in all.Brought)
-                if (entry.Body.Dead) all.Brought.TryRemove(old, out _);
-        all.Brought[id] = (body, player);
-        // Checked after: an unload between the spawn and here either still finds it in the table or left this check
-        // null (retiring twice changes nothing).
-        if (host is not null) return;
-        all.Brought.TryRemove(id, out _);
+        lock (current)
+            if (!current.Closed)
+            {
+                var all = Of(instance);
+                all.Area ??= area;
+                // Killed forgets the ones that die; the dead it missed are forgotten now and then.
+                if (all.Brought.Count >= 256)
+                    foreach (var (old, entry) in all.Brought)
+                        if (entry.Body.Dead) all.Brought.TryRemove(old, out _);
+                all.Brought[id] = (body, player);
+                return;
+            }
         List<(uint, SpawnedMonster, Player)> late = [(id, body, player)];
         if (area.Driven && !area.Owned) area.Defer(a => Retire(a, instance, late, null));
         else Retire(area, instance, late, null);
@@ -394,6 +409,10 @@ internal static class SentinelDeploy
     /// area, and the characters lose the deployment buffs and auras.</summary>
     internal static void Clear()
     {
+        // First: from here on nothing deploys or records a brought monster or a drone's Sap (see ModLoad), so the tables
+        // read below hold every one recorded.
+        var ending = Volatile.Read(ref load);
+        lock (ending) ending.Closed = true;
         ushort[] glows = [.. visuals.Append(rewardDisplay).Where(row => row != 0)];
         byte currentRules = rules;
         var logTo = host;
@@ -554,6 +573,7 @@ internal static class SentinelDeploy
 
     internal static void Register(string id, IModuleContext module)
     {
+        Volatile.Write(ref load, new ModLoad());
         host = module;
         if (ClientTables.TableOrNull("Rulesets")?.First("Id", "SentinelRules") is not { Index: <= byte.MaxValue } ruleset)
         {
@@ -612,8 +632,9 @@ internal static class SentinelDeploy
         }
     }
 
+    /// <summary>Sends to the Sentinel HUD; nothing once the mod unloaded (<see cref="Clear"/> zeroes the ruleset).</summary>
     internal static Task Hud(Player player, byte[] payload) =>
-        Send(player, InstanceRulesets.Data(rules, payload), $"Sentinel HUD {payload[0]}");
+        rules is var row and not 0 ? Send(player, InstanceRulesets.Data(row, payload), $"Sentinel HUD {payload[0]}") : Task.CompletedTask;
 
     /// <summary>The HUD's slots; byte 1 shows "Sentinel Configuration locked in until next area", which holds once a
     /// Sentinel has deployed in this area.</summary>
@@ -662,9 +683,9 @@ internal static class SentinelDeploy
             Recover(player, deploys, double.MaxValue);
             // Every slot is settled before the first removal, which may fail on a closed connection.
             for (int type = 0; type < 3; type++)
-                if (deploys.Active[type] is { } drone)
+                // Taken as Clear takes it, so an unload at the same moment removes it only once.
+                if (Interlocked.Exchange(ref deploys.Active[type], null) is { } drone)
                 {
-                    deploys.Active[type] = null;
                     deploys.Slots[type] = Spent;
                     (gone ??= []).Add(drone);
                 }
@@ -709,6 +730,8 @@ internal static class SentinelDeploy
 
     static async Task<bool> Deploy(Player player, Deploys deploys, int type)
     {
+        var current = Volatile.Read(ref load);
+        if (current.Closed) return true;
         if (varieties[type] is not { } variety || !SentinelController.SlotUnlocked(player, type)
             || SentinelItems.Equipped(player, type) is not { } equipped) return false;
         var catalog = ItemsFor(player);
@@ -750,7 +773,7 @@ internal static class SentinelDeploy
             SkipNormal = Tree(Stat.SentinelACannotTagNormal) != 0,
             SkipRare = Tree(Stat.SentinelCCannotTagRare) != 0,
             Redeploy = Tree(Stat.SentinelCCanBeRedeployedAfterDismissal) != 0,
-            Empowers = Empowers(empowerment, Sum, Tree), Owner = player,
+            Empowers = Empowers(empowerment, Sum, Tree), Owner = player, Load = current,
             // The Benefactor empowers nothing and stays for its duration.
             Passive = Sum(Stat.LocalSentinelCannotTagAnything) != 0,
             Specific = Sum(Stat.SentinelTagSpecificMonsterVarietyHash) is int hash and not 0 ? (ushort)hash : null,
@@ -804,10 +827,24 @@ internal static class SentinelDeploy
             await SendWorldRecord(player, active.Id, InstanceProtocol.ActionStartedNow(active.Id, at.X, at.Y, at.X, at.Y,
                 emerge, player.NextActionSequence(), 0x0800, active.Id), null);
 
-        deploys.Active[type] = active;
-        deploys.Slots[type] = Deployed;
-        deploys.Count[type]++;
-        await Hud(player, new BlobWriter().U8(1).U8((byte)type).U32(active.Id).ToArray());
+        // Published only while its load is open: Clear, which closes it first, then finds it here and removes it; one
+        // that finds it closed leaves the world again, its charge given back.
+        bool published;
+        lock (current)
+            if (published = !current.Closed)
+            {
+                deploys.Active[type] = active;
+                deploys.Slots[type] = Deployed;
+                deploys.Count[type]++;
+            }
+        if (!published)
+        {
+            await RemoveFromWorld(player, player.Instance, active.Id, "Sentinel removed as its mod unloads");
+            if (spend) await RefundCharge(player, equipped.Slot.Id, drone, mods);
+            return true;
+        }
+        // Not once an unload closed it since: Clear has already shown the slot spent.
+        if (!current.Closed) await Hud(player, new BlobWriter().U8(1).U8((byte)type).U32(active.Id).ToArray());
         return true;
     }
 
@@ -952,7 +989,8 @@ internal static class SentinelDeploy
 
     static async Task Tick(Player player, double _)
     {
-        if (player.Instance is null) return;
+        var current = Volatile.Read(ref load);
+        if (player.Instance is null || current.Closed) return;
         var deploys = DeploysOf(player);
         double now = AreaTime(player);
         bool due = deploys.Petrified.Count > 0 || deploys.EndedAuras.Count > 0 || !deploys.Worms.IsEmpty;
@@ -966,7 +1004,7 @@ internal static class SentinelDeploy
             {
                 List<((int X, int Y) At, byte Level)> deaths = [];
                 while (deaths.Count < WormDeathsPerTick && deploys.Worms.TryDequeue(out var death)) deaths.Add(death);
-                await SpawnWorms(player, deaths);
+                await SpawnWorms(player, deaths, current);
             }
             foreach (string aura in deploys.EndedAuras)
                 // Another deployed Sentinel with the same aura keeps it.
@@ -975,8 +1013,18 @@ internal static class SentinelDeploy
             deploys.EndedAuras.Clear();
             for (int type = 0; type < 3; type++)
             {
-                if (deploys.Active[type] is { } giving && Giving(giving)) Give(player, giving, now);
-                else if (deploys.Active[type] is { AuraOn: true } shining) ShowAuras(player, shining);
+                // The unload's own removal (Clear) takes over from here.
+                if (current.Closed) break;
+                if (deploys.Active[type] is { } giving && Giving(giving))
+                {
+                    Give(player, giving, now);
+                    Settle(player, giving);
+                }
+                else if (deploys.Active[type] is { AuraOn: true } shining)
+                {
+                    ShowAuras(player, shining);
+                    Settle(player, shining);
+                }
                 if (deploys.Active[type] is { } arriving && (arriving.Refill || arriving.Packs)) await Arrive(player, arriving);
                 if (deploys.Active[type] is not { } drone) continue;
                 if (now < drone.NextPulse && now < drone.Until)
@@ -984,6 +1032,7 @@ internal static class SentinelDeploy
                     if (now >= drone.NextFollow) await Follow(player, drone, now);
                     continue;
                 }
+                if (current.Closed) break;
                 if (!CanAct(player) || now >= drone.Until || drone.Done || (drone.TagsLeft <= 0 && !drone.Passive))
                 {
                     await Expire(player, deploys, drone);
@@ -996,6 +1045,8 @@ internal static class SentinelDeploy
                 if (Empower(player, deploys, drone, now) is { } upgrades) await Upgrade(player, deploys, drone, upgrades);
                 if (drone.Copies is not null) await Duplicate(player, deploys, drone);
                 await Beam(player, drone);
+                // Clear undid this pulse's tags: a Cosmic Apex is not used up by them.
+                if (current.Closed) break;
                 if (drone.TagsLeft != before) await UpdateDrone(player, drone, now);
                 if (drone.Destroyed) await Destroy(player, drone.Type);
                 // A spent drone (a Pandemonium empowers everything in reach with one burst) goes once its last beams,
@@ -1021,6 +1072,7 @@ internal static class SentinelDeploy
     {
         bool refill = drone.Refill, packs = drone.Packs;
         drone.Refill = drone.Packs = false;
+        if (drone.Load.Closed) return;
         if (refill)
         {
             // The souls first, under the monsters' lock as core's own gains (VaalSouls.cs), where core lets them be gained.
@@ -1039,7 +1091,7 @@ internal static class SentinelDeploy
             if (gained) await SendVaalSouls(player);
             await GainFlaskCharges(player, (_, _) => 1000, "Pandemonium Sentinel deployed");
         }
-        if (packs) await SpawnPacks(player);
+        if (packs) await SpawnPacks(player, drone.Load);
     }
 
     /// <summary>Whether the character may gain Vaal souls now: core's checks on a kill's soul (VaalSouls.cs) — soul gain
@@ -1061,7 +1113,7 @@ internal static class SentinelDeploy
     const double PackInner = 3, PackOuter = 7;
 
     /// <summary>Packs of the area's own kinds of monster at its level, a short way from the character.</summary>
-    static async Task SpawnPacks(Player player)
+    static async Task SpawnPacks(Player player, ModLoad current)
     {
         var kinds = PackKinds(player);
         if (kinds.Count == 0) return;
@@ -1089,14 +1141,14 @@ internal static class SentinelDeploy
                 int count = Random.Shared.Next(4, 7);
                 double turn = Random.Shared.NextDouble() * Math.Tau;
                 // Stops when the mod unloads (Brought sends the ones already on the way away again).
-                for (int i = 0; i < count && host is not null; i++)
+                for (int i = 0; i < count && !current.Closed; i++)
                 {
                     double angle = turn + i * Math.Tau / count + (Random.Shared.NextDouble() - .5) * .8;
                     double reach = PackInner + Random.Shared.NextDouble() * (PackOuter - PackInner);
                     if (Ground(player, (centre.X + (int)Math.Round(Math.Cos(angle) * reach),
                         centre.Y + (int)Math.Round(Math.Sin(angle) * reach))) is not { } spot) continue;
                     Brought(player, await SpawnMonster(player, variety, level, MonsterRarity.Normal, spot.X, spot.Y,
-                        unrisen: false, alone: true, rotation: (float)(Random.Shared.NextDouble() * Math.Tau), bulk: true));
+                        unrisen: false, alone: true, rotation: (float)(Random.Shared.NextDouble() * Math.Tau), bulk: true), current);
                 }
             }
         await SendRemainingMonsters(player);
@@ -1154,6 +1206,17 @@ internal static class SentinelDeploy
                     { AuraRadius = AuraRadius, AuraFilter = AuraAllies });
                 player.Area.Buffs.Keep(player.Id, new(spec.Row, drone.Id));
             }
+    }
+
+    /// <summary>After <see cref="Give"/> or <see cref="ShowAuras"/>: if the mod began unloading meanwhile, takes back what
+    /// they gave. The lock orders this with <see cref="Clear"/>: either the load was still open here, and Clear, which
+    /// closes it first, then sees the drone's auras and ends them, or it was closed and this ends them.</summary>
+    static void Settle(Player player, Drone drone)
+    {
+        lock (drone.Load)
+            if (!drone.Load.Closed) return;
+        RemoveBuffs(player);
+        player.Area.Buffs.ClearSource(player.Id, drone.Id);
     }
 
     /// <summary>The Basilisk's petrified enemies whose time is up move again.</summary>
@@ -1250,16 +1313,19 @@ internal static class SentinelDeploy
                     (upgrades ??= []).Add(new(id, target, at, from.Id, from.At));
                     continue;
                 }
-                Tag(player, deploys, drone, id, target, now);
-                drone.Beams.Add((from.Id, from.At, id, at));
+                if (Tag(player, deploys, drone, id, target, now)) drone.Beams.Add((from.Id, from.At, id, at));
             }
         }
         drone.TagsLeft -= count;
         return upgrades;
     }
 
-    static void Tag(Player player, Deploys deploys, Drone drone, uint id, SpawnedMonster target, double now, bool copy = false)
+    /// <summary>Empowers one enemy; false once the drone's load closed (the mod is unloading), when it does nothing.</summary>
+    static bool Tag(Player player, Deploys deploys, Drone drone, uint id, SpawnedMonster target, double now, bool copy = false)
     {
+        // Called under the area's monster lock, which the unload's Unempower takes after closing the load: an enemy
+        // empowered before that is undone with the rest, and none is empowered after.
+        if (drone.Load.Closed) return false;
         // The Controller's "Stalker Sentinels have X% chance to duplicate non-unique Enemies when they are Empowered".
         if (!copy && drone.DuplicatePct > 0 && Duplicable(target) && Random.Shared.Next(100) < drone.DuplicatePct)
             (drone.Copies ??= []).Add((target, target.Walk.Position(now)));
@@ -1273,9 +1339,14 @@ internal static class SentinelDeploy
             // Held under the drone's id, credited to its character: an application of its own, which the mod's unload
             // releases (Unempower) and a Sap of the character's own neither replaces nor is replaced by. It lasts the
             // node's seconds exactly: a held effect ends at its time, which the enemy's ailment expiry rate leaves alone.
-            target.RuleAilments.Hold((int)AlternateKind.Sap, drone.Id, now, now + drone.SapSeconds, sap.Cap, player.Id);
-            var drones = sappedBy.GetOrCreateValue(target);
-            lock (drones) drones.Add(drone.Id);
+            // Held and recorded only while the load is open (Clear reads the record right after closing it).
+            lock (drone.Load)
+                if (!drone.Load.Closed)
+                {
+                    target.RuleAilments.Hold((int)AlternateKind.Sap, drone.Id, now, now + drone.SapSeconds, sap.Cap, player.Id);
+                    var drones = sappedBy.GetOrCreateValue(target);
+                    lock (drones) drones.Add(drone.Id);
+                }
         }
         var stats = new Dictionary<uint, int>(Escalated(drone));
         foreach (var stat in TagMod(player, drone, target)) stats[stat.Id] = stats.GetValueOrDefault(stat.Id) + stat.Min;
@@ -1308,6 +1379,7 @@ internal static class SentinelDeploy
         }
         drone.Tagged++;
         if (drone.DestroyOnTag && drone.Specific is not null) drone.Destroyed = true;
+        return true;
     }
 
     /// <summary>A Normal enemy a beam rolled to upgrade to Rare, and where that beam came from.</summary>
@@ -1322,6 +1394,7 @@ internal static class SentinelDeploy
         bool recount = false;
         foreach (var (id, old, at, from, fromAt) in upgrades)
         {
+            if (drone.Load.Closed) break;
             if (!Alive(player, id, old)) continue;
             uint source = moved.GetValueOrDefault(from, from);
             uint rare = await SpawnMonster(player, old.Variety!, old.Level, MonsterRarity.Rare, at.X, at.Y, log: false,
@@ -1349,11 +1422,8 @@ internal static class SentinelDeploy
             {
                 // No Rare could be placed: the beam empowers the Normal as it is.
                 lock (player.Area.Monsters)
-                    if (Alive(player, id, old))
-                    {
-                        Tag(player, deploys, drone, id, old, now);
+                    if (Alive(player, id, old) && Tag(player, deploys, drone, id, old, now))
                         drone.Beams.Add((source, fromAt, id, at));
-                    }
                 continue;
             }
             player.Instance?.World.MonsterOrigins.TryRemove(id, out _);
@@ -1364,8 +1434,7 @@ internal static class SentinelDeploy
                 {
                     // Still the Normal's pack's: the same drone's duplication may copy it.
                     adopted.AddOrUpdate(target, new(old.PackId));
-                    Tag(player, deploys, drone, rare, target, now);
-                    drone.Beams.Add((source, fromAt, rare, at));
+                    if (Tag(player, deploys, drone, rare, target, now)) drone.Beams.Add((source, fromAt, rare, at));
                 }
         }
         if (moved.Count > 0)
@@ -1378,7 +1447,7 @@ internal static class SentinelDeploy
     /// <summary>The Infested ("Spawns Worms"): its modifier's 3.18 row names the daemon
     /// Metadata/Monsters/Daemon/SentinelWormSpawnerDaemon, whose SSMSentinelSummonWorm brings Blood Worms that give
     /// neither items nor experience. The wiki does not say when; ours: where each enemy it empowered dies.</summary>
-    static async Task SpawnWorms(Player player, List<((int X, int Y) At, byte Level)> deaths)
+    static async Task SpawnWorms(Player player, List<((int X, int Y) At, byte Level)> deaths, ModLoad current)
     {
         if (wormEffect < 0)
             wormEffect = ClientTables.TableOrNull("GrantedEffects")?.First("Id", "SSMSentinelSummonWorm")?.Index ?? int.MaxValue;
@@ -1395,11 +1464,11 @@ internal static class SentinelDeploy
                     continue;
                 }
                 // The skill's count, from one to five: an odd or edited row cannot flood the area.
-                for (int i = 0; i < Math.Clamp(summon.Count, 1, WormsPerDeath) && host is not null; i++)
+                for (int i = 0; i < Math.Clamp(summon.Count, 1, WormsPerDeath) && !current.Closed; i++)
                     if (Ground(player, (at.X + Random.Shared.Next(-3, 4), at.Y + Random.Shared.Next(-3, 4))) is { } spot)
                         Brought(player, await SpawnMonster(player, worm, level, MonsterRarity.Normal, spot.X, spot.Y,
                             unrisen: false, alone: true, bulk: true,
-                            owned: (_, body) => { body.NoRewards = true; body.ExcludedFromRemaining = true; }));
+                            owned: (_, body) => { body.NoRewards = true; body.ExcludedFromRemaining = true; }), current);
             }
         await SendRemainingMonsters(player);
     }
@@ -1433,13 +1502,13 @@ internal static class SentinelDeploy
         using (HoldMonstersRemaining(player))
             foreach (var (original, at) in copies)
             {
-                if (host is null) break;
+                if (drone.Load.Closed) break;
                 if (Ground(player, (at.X + Random.Shared.Next(-4, 5), at.Y + Random.Shared.Next(-4, 5))) is not { } spot) continue;
                 uint copy = await SpawnMonster(player, original.Variety!, original.Level, original.Rarity, spot.X, spot.Y,
                     unrisen: false, alone: true, bulk: true);
                 if (copy == 0) continue;
-                Brought(player, copy);
-                if (host is null) break;
+                Brought(player, copy, drone.Load);
+                if (drone.Load.Closed) break;
                 double now = AreaTime(player);
                 lock (player.Area.Monsters)
                     if (player.Area.Monsters.GetValueOrDefault(copy) is { } target) Tag(player, deploys, drone, copy, target, now, copy: true);
@@ -1537,7 +1606,8 @@ internal static class SentinelDeploy
 
     static async Task Expire(Player player, Deploys deploys, Drone drone, bool dismissed = false)
     {
-        deploys.Active[drone.Type] = null;
+        // Taken as Clear takes it: an unload that took it first removes it.
+        if (Interlocked.CompareExchange(ref deploys.Active[drone.Type], null, drone) != drone) return;
         if (drone.AuraOn && drone.Auras.Count > 0)
         {
             deploys.EndedAuras.AddRange(drone.Auras);
