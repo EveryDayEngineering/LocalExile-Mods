@@ -286,6 +286,9 @@ internal static class SentinelDeploy
         public required Player Owner;
         /// <summary>The load it deployed in: once that closes, it empowers, saps and brings nothing more.</summary>
         public required ModLoad Load;
+        /// <summary>The Sentinel slots' item it deployed from (its id stays through charge changes): what a Cosmic Apex
+        /// destroys.</summary>
+        public required uint ItemId;
         /// <summary>Unique Sentinels': the one monster a Cosmic Apex may empower (MonsterVarieties HASH16, from this
         /// level) and whether that destroys it; Escalation's growth per enemy empowered before (permillage of
         /// empowerment and of reward chance); The Basilisk's petrification; The Benefactor empowering nothing.</summary>
@@ -329,7 +332,10 @@ internal static class SentinelDeploy
     /// without waiting for a tick, deploy or spawn already running, so what must not outlive the unload (a deployed
     /// drone, a monster a Sentinel brought, a drone's Sap) is recorded under this lock, and only while it is open, by
     /// work started in this load: one recorded before Clear closes it is in the tables Clear reads after, and one that
-    /// finds it closed is undone at once or not done.</summary>
+    /// finds it closed is undone at once or not done. What Clear cannot undo (an upgrade's Normal leaving, a Cosmic
+    /// Apex's item destroyed) is likewise done under it only while it is open. Lock order: area.Monsters, then this,
+    /// then what it guards (an enemy's ailments; the save database, then the inventory, as a Cosmic Apex's item is
+    /// destroyed and saved under it).</summary>
     sealed class ModLoad
     {
         public volatile bool Closed;
@@ -773,7 +779,7 @@ internal static class SentinelDeploy
             SkipNormal = Tree(Stat.SentinelACannotTagNormal) != 0,
             SkipRare = Tree(Stat.SentinelCCannotTagRare) != 0,
             Redeploy = Tree(Stat.SentinelCCanBeRedeployedAfterDismissal) != 0,
-            Empowers = Empowers(empowerment, Sum, Tree), Owner = player, Load = current,
+            Empowers = Empowers(empowerment, Sum, Tree), Owner = player, Load = current, ItemId = equipped.Slot.Id,
             // The Benefactor empowers nothing and stays for its duration.
             Passive = Sum(Stat.LocalSentinelCannotTagAnything) != 0,
             Specific = Sum(Stat.SentinelTagSpecificMonsterVarietyHash) is int hash and not 0 ? (ushort)hash : null,
@@ -1048,7 +1054,7 @@ internal static class SentinelDeploy
                 // Clear undid this pulse's tags: a Cosmic Apex is not used up by them.
                 if (current.Closed) break;
                 if (drone.TagsLeft != before) await UpdateDrone(player, drone, now);
-                if (drone.Destroyed) await Destroy(player, drone.Type);
+                if (drone.Destroyed) await Destroy(player, drone);
                 // A spent drone (a Pandemonium empowers everything in reach with one burst) goes once its last beams,
                 // which leave from its core, have shown: on its next pulse, above.
                 if (drone.Destroyed || drone.TagsLeft <= 0 || (drone.Burst && drone.TagsLeft != before))
@@ -1232,14 +1238,23 @@ internal static class SentinelDeploy
             });
     }
 
-    /// <summary>A Cosmic Apex that empowered its monster is destroyed: the Sentinel leaves its slot.</summary>
-    static async Task Destroy(Player player, int type)
+    /// <summary>A Cosmic Apex that empowered its monster is destroyed: the item it deployed from leaves its slot, if it is
+    /// still there. Taken under its load's lock, and only while that is open (see <see cref="ModLoad"/>): once an unload
+    /// closed it, Clear undoes the pulse's empowerment and the item stays. The client hears of it outside the lock.</summary>
+    static async Task Destroy(Player player, Drone drone)
     {
-        if (SentinelItems.Equipped(player, type) is not { } equipped) return;
         var items = ItemsOf(player);
-        if (items.ConsumeOne(SentinelItems.DroneRow, equipped.Slot.Id) is not { } taken) return;
+        PlayerInventories.Consumption? taken;
+        bool closed;
+        lock (drone.Load)
+            taken = (closed = drone.Load.Closed) ? null : items.ConsumeOne(SentinelItems.DroneRow, drone.ItemId);
+        if (taken is null)
+        {
+            if (!closed) host?.Log($"Sentinel: the Cosmic Apex 0x{drone.Id:x}'s item 0x{drone.ItemId:x} is no longer in its slot");
+            return;
+        }
         await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(SentinelItems.DroneRow),
-            items.NextRevision(SentinelItems.DroneRow), [equipped.Slot.Id], taken.Left is { } left ? [left] : []),
+            items.NextRevision(SentinelItems.DroneRow), [drone.ItemId], taken.Left is { } left ? [left] : []),
             "Sentinel destroyed on empowering its monster");
     }
 
@@ -1371,7 +1386,8 @@ internal static class SentinelDeploy
         taggedBy.AddOrUpdate(target, new(drone.Type));
         // The setter publishes the life change.
         target.Life = target.MaxLife;
-        if (visuals[drone.Type] != 0) player.Area.Buffs.Set(id, BuffRows.Spec(visuals[drone.Type], id, null));
+        // Read once: an unload zeroes the rows.
+        if (visuals[drone.Type] is var visual and not 0) player.Area.Buffs.Set(id, BuffRows.Spec(visual, id, null));
         if (drone.PetrifyMs > 0)
         {
             target.SetTemporaryStats(PetrifyKey, Petrify);
@@ -1399,24 +1415,6 @@ internal static class SentinelDeploy
             uint source = moved.GetValueOrDefault(from, from);
             uint rare = await SpawnMonster(player, old.Variety!, old.Level, MonsterRarity.Rare, at.X, at.Y, log: false,
                 unrisen: false, alone: true, placement: MonsterPlacement.Established);
-            bool removed = false;
-            if (rare != 0)
-                using (ProjectileMutation(player))
-                    lock (player.Area.Monsters)
-                        if (Alive(player, id, old) && player.Area.Monsters.Remove(id)) removed = Despawned(old);
-            // The Rare's spawn counted both it and the Normal still standing: the client's remaining count is resent
-            // once the pulse is done.
-            recount |= rare != 0;
-            if (rare != 0 && !removed)
-            {
-                // The Normal died meanwhile: its Rare goes again.
-                using (ProjectileMutation(player))
-                    lock (player.Area.Monsters)
-                        if (player.Area.Monsters.Remove(rare, out var gone)) Despawned(gone);
-                player.Instance?.World.MonsterOrigins.TryRemove(rare, out _);
-                await SendWorldRemoval(player, rare, null);
-                continue;
-            }
             double now = AreaTime(player);
             if (rare == 0)
             {
@@ -1426,16 +1424,44 @@ internal static class SentinelDeploy
                         drone.Beams.Add((source, fromAt, id, at));
                 continue;
             }
+            // The Rare's spawn counted both it and the Normal still standing: the client's remaining count is resent
+            // once the pulse is done.
+            recount = true;
+            // One step, ordered with Clear by the load's lock (see ModLoad): while the load is open the Normal leaves and
+            // its Rare, still the Normal's pack's (the same drone's duplication may copy it), is empowered unless it was
+            // already killed; once it closed, or if the Normal died or the Rare is gone meanwhile, the Normal stays as it is.
+            bool replaced = false;
+            using (ProjectileMutation(player))
+                lock (player.Area.Monsters)
+                    lock (drone.Load)
+                        if (!drone.Load.Closed && Alive(player, id, old)
+                            && player.Area.Monsters.GetValueOrDefault(rare) is { } target
+                            && player.Area.Monsters.Remove(id))
+                        {
+                            replaced = true;
+                            Despawned(old);
+                            if (!target.Dead)
+                                try
+                                {
+                                    adopted.AddOrUpdate(target, new(old.PackId));
+                                    if (Tag(player, deploys, drone, rare, target, now)) drone.Beams.Add((source, fromAt, rare, at));
+                                }
+                                // The Normal has left the area: it leaves the replay and the clients below all the same.
+                                catch (Exception e) { host?.Log($"Sentinel: empowering the upgraded Rare 0x{rare:x} failed: {e.Message}"); }
+                        }
+            if (!replaced)
+            {
+                // The Rare goes again, from the area and from the replay to whoever enters later.
+                using (ProjectileMutation(player))
+                    lock (player.Area.Monsters)
+                        if (player.Area.Monsters.Remove(rare, out var gone)) Despawned(gone);
+                player.Instance?.World.MonsterOrigins.TryRemove(rare, out _);
+                await SendWorldRemoval(player, rare, null);
+                continue;
+            }
             player.Instance?.World.MonsterOrigins.TryRemove(id, out _);
             await SendWorldRemoval(player, id, $"0x02bd Sentinel upgrades 0x{id:x} to Rare 0x{rare:x}");
             moved[id] = rare;
-            lock (player.Area.Monsters)
-                if (player.Area.Monsters.GetValueOrDefault(rare) is { } target)
-                {
-                    // Still the Normal's pack's: the same drone's duplication may copy it.
-                    adopted.AddOrUpdate(target, new(old.PackId));
-                    if (Tag(player, deploys, drone, rare, target, now)) drone.Beams.Add((source, fromAt, rare, at));
-                }
         }
         if (moved.Count > 0)
             for (int i = 0; i < drone.Beams.Count; i++)
