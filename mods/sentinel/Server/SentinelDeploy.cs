@@ -606,7 +606,8 @@ internal static class SentinelDeploy
         var mods = catalog.Mods;
         var item = equipped.Slot.Item;
         var drone = equipped.Drone;
-        if (player.Pools.Level < RequiredLevel(player, catalog, item)) return false;
+        // 3.18.0d: the character's level no longer keeps a Sentinel from deploying in Act areas.
+        if (!IsCampaignCombatArea(player.Layout.Id) && player.Pools.Level < RequiredLevel(player, catalog, item)) return false;
         int left = SentinelItems.ChargesLeft(item, mods, drone);
         if (left <= 0) return false;
 

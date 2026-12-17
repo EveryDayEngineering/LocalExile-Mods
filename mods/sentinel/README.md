@@ -18,8 +18,8 @@ levels, the base drop levels and the modifier texts match the 3.18.0 client's ow
   slot. Once a Sentinel has deployed in an area, the slots stay locked there.
 - **Deploying**: the Sentinel HUD deploys each equipped Sentinel once per area. A deployed Sentinel spends a charge,
   follows you and empowers enemies within its beam range. It stops when it reaches its enemy limit, when its duration
-  ends, or when you dismiss it. The drone plays the client's own animations: its core pops open as it deploys, and it
-  casts its beam skill at each enemy it empowers.
+  ends, or when you dismiss it. In Act areas it deploys at any character level (3.18.0d). The drone plays the
+  client's own animations: its core pops open as it deploys, and it casts its beam skill at each enemy it empowers.
   - Stalker: one enemy at a time.
   - Pandemonium: every enemy in reach at once, then it is spent.
   - Apex: only rare and unique enemies, one more of them than at launch (3.18.0e).
