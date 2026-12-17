@@ -83,7 +83,8 @@ GGG never published these values. Every number below is ours and may change.
 - **League rewards**: a Sentinel reward is a unique Sentinel at 3%, and a Power Core or Recombinator at 35%. Among
   those, a plain Power Core weighs 60, each specialised core 10 and each Recombinator 3.
 - **Power Cores**: a special base, a tier upgrade and an added modifier at 5% each. The Transforming core raises the
-  special base to 40%, the Amplifying core the tier upgrade and the Augmenting core the added modifier.
+  special base to 40%, the Amplifying core the tier upgrade and the Augmenting core the added modifier. The Sentinel's
+  item level is the inputs' average plus two, at most the higher input's.
 - **Recombinators**: a modifier moves a tier at 10%, and a recombinator-only modifier is added at 2% (the wiki's
   estimate) when its side has room.
 - **Chaining**: a chain hops 35 grid cells before chaining range modifiers.
@@ -91,12 +92,15 @@ GGG never published these values. Every number below is ours and may change.
 - **Beams**: a beam shows for 0.5 seconds from a Stalker, 0.8 from a Pandemonium and 1.2 from an Apex Sentinel.
 - **Drones**: a Stalker beams every 0.3 seconds, a Pandemonium bursts after 0.8 seconds and an Apex beams every 1.2
   seconds (their beam skills' cast times). A drone keeps 9 grid cells behind you and 5 to the side.
-- **Controller nodes**: the Stalker's duplicate is another of the enemy's kind beside it, empowered too. The
-  Pandemonium's packs are two of four to six Normal monsters of the area's own kinds, 25 grid cells away, before its
-  burst. Less common rewards: each reward chance below the Sentinel's highest moves to the geometric mean of the two,
-  keeping their total.
-- **The Infested**: its worms (the client's five Blood Worms, no items or experience) come out where each enemy it
-  empowered dies. The worms of at most two deaths come each tick, and at most twelve deaths wait.
+- **Controller nodes**: the Stalker's duplicate is another of the enemy's kind beside it, empowered too; an enemy it
+  upgrades to Rare can be duplicated as well. The Pandemonium's packs are two of four to six Normal monsters of the
+  kinds in the area's packs (also once the area is cleared), 25 grid cells away, before its burst; a cleared area the
+  server draws no packs for gets none. Less common
+  rewards: each reward chance below the Sentinel's highest moves to the geometric mean of the two, keeping their total.
+- **The Infested**: its worms (the client's Blood Worms, at most five, no items or experience) come out where each
+  enemy it empowered dies. The worms of at most two deaths come each tick, and at most twelve deaths wait.
+- **Turning the mod off**: the monsters the Sentinels brought (packs, worms and copies) leave the area, and the
+  enemies they empowered lose their Empowerment and the Apex's Sap.
 - **Reward symbols**: 60% of the client's size and raised above the enemy, matched to 3.18 league footage.
 
 ## Client half

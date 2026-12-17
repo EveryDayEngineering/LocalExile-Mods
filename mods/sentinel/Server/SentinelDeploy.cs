@@ -317,11 +317,46 @@ internal static class SentinelDeploy
         public readonly Dictionary<string, Deploys> Characters = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>The instance's area, whose empowered monsters lose their stats when the mod unloads.</summary>
         public GameArea? Area;
+        /// <summary>The monsters the Sentinels brought into the area (a Pandemonium's packs, The Infested's worms, the
+        /// Stalker's copies) by id, with the character whose Sentinel brought them: the ones still alive leave the area
+        /// when the mod unloads.</summary>
+        public readonly ConcurrentDictionary<uint, (SpawnedMonster Body, Player Owner)> Brought = new();
+    }
+
+    /// <summary>Remembers a monster a Sentinel brought, once its spawn answered with its id. One whose spawn answers after
+    /// the mod unloaded (<see cref="Clear"/> has run) leaves at once.</summary>
+    static void Brought(Player player, uint id)
+    {
+        if (id == 0 || player.Instance is not { } instance) return;
+        var area = player.Area;
+        SpawnedMonster? body;
+        lock (area.Monsters) body = area.Monsters.GetValueOrDefault(id);
+        if (body is null) return;
+        var all = Of(instance);
+        all.Area ??= area;
+        // Killed forgets the ones that die; the dead it missed are forgotten now and then.
+        if (all.Brought.Count >= 256)
+            foreach (var (old, entry) in all.Brought)
+                if (entry.Body.Dead) all.Brought.TryRemove(old, out _);
+        all.Brought[id] = (body, player);
+        // Checked after: an unload between the spawn and here either still finds it in the table or left this check
+        // null (retiring twice changes nothing).
+        if (host is not null) return;
+        all.Brought.TryRemove(id, out _);
+        List<(uint, SpawnedMonster, Player)> late = [(id, body, player)];
+        if (area.Driven && !area.Owned) area.Defer(a => Retire(a, instance, late, null));
+        else Retire(area, instance, late, null);
     }
 
     static readonly ConditionalWeakTable<InstanceState, InstanceSentinels> instances = new();
     /// <summary>Which Sentinel type empowered a monster, for the Sentinel Power its death gives.</summary>
     static readonly ConditionalWeakTable<SpawnedMonster, StrongBox<int>> taggedBy = new();
+    /// <summary>The Rares upgrades put in place of a natural pack's Normal enemy, with that pack: SpawnMonster gives a new
+    /// monster no pack, and the Rare is still the area's own population (<see cref="Natural"/>).</summary>
+    static readonly ConditionalWeakTable<SpawnedMonster, StrongBox<int>> adopted = new();
+    /// <summary>The Apex drones whose Sap each enemy holds (one held application per drone, by its id), released when
+    /// the mod unloads without touching a Sap of the character's own.</summary>
+    static readonly ConditionalWeakTable<SpawnedMonster, HashSet<uint>> sappedBy = new();
     static byte rules;
     static IModuleContext? host;
     static MonsterCatalog.Variety?[] varieties = new MonsterCatalog.Variety?[3];
@@ -355,11 +390,17 @@ internal static class SentinelDeploy
     ];
 
     /// <summary>Unload or reload: drones still out leave the world, since nothing would tick or remove them, the
-    /// enemies they empowered lose their stats and glow, and the characters lose the deployment buffs and auras.</summary>
+    /// enemies they empowered lose their stats, glow and the Apex's Sap, the monsters the Sentinels brought leave the
+    /// area, and the characters lose the deployment buffs and auras.</summary>
     internal static void Clear()
     {
         ushort[] glows = [.. visuals.Append(rewardDisplay).Where(row => row != 0)];
         byte currentRules = rules;
+        var logTo = host;
+        // Taken now: the tables are emptied below, before a deferred undo runs.
+        var saps = new Dictionary<SpawnedMonster, uint[]>(ReferenceEqualityComparer.Instance);
+        foreach (var (monster, drones) in sappedBy)
+            lock (drones) saps[monster] = [.. drones];
         foreach (var (instance, all) in instances)
         {
             List<Deploys> characters;
@@ -379,9 +420,12 @@ internal static class SentinelDeploy
                 var players = instance.PlayersSnapshot;
                 void Undo(GameArea a)
                 {
-                    Unempower(a, glows);
+                    Unempower(a, glows, saps);
                     foreach (var player in players) RemoveBuffs(player);
                     foreach (var (owner, drone) in shown) a.Buffs.ClearSource(owner, drone);
+                    // Read here: a spawn that answers before this frame is still in the table.
+                    Retire(a, instance, [.. all.Brought.Select(e => (e.Key, e.Value.Body, e.Value.Owner))], logTo);
+                    all.Brought.Clear();
                 }
                 if (area.Driven && !area.Owned) area.Defer(Undo);
                 else Undo(area);
@@ -389,6 +433,8 @@ internal static class SentinelDeploy
         }
         instances.Clear();
         taggedBy.Clear();
+        adopted.Clear();
+        sappedBy.Clear();
         varieties = new MonsterCatalog.Variety?[3];
         Array.Clear(visuals);
         rewardDisplay = 0;
@@ -406,7 +452,7 @@ internal static class SentinelDeploy
                 await Send(owner, InstanceRulesets.Data(rulesetRow, [2, type]), "Sentinel HUD 2 (unload)");
         }
         catch (Exception) { }
-        await RemoveDrone(owner, instance, id, "Sentinel removed as its mod unloads");
+        await RemoveFromWorld(owner, instance, id, "Sentinel removed as its mod unloads");
     }
 
     /// <summary>Ends the timed buffs a deployment gave (<see cref="BuffOf"/>'s "sentinel." ids), in the area's frame.</summary>
@@ -416,18 +462,52 @@ internal static class SentinelDeploy
         foreach (var (_, template) in DroneAuras) RemoveTimedBuffLocked(player, "sentinel." + template);
     }
 
-    static void Unempower(GameArea area, ushort[] glows)
+    static void Unempower(GameArea area, ushort[] glows, Dictionary<SpawnedMonster, uint[]> saps)
     {
         lock (area.Monsters)
             foreach (var (id, monster) in area.Monsters)
             {
                 monster.RemoveTemporaryStats(PetrifyKey);
+                // Only the drones' own applications: a Sap the character applied stays.
+                if (saps.TryGetValue(monster, out var drones))
+                    foreach (uint drone in drones) monster.RuleAilments.Release((int)AlternateKind.Sap, drone);
                 if (!monster.RemoveTemporaryStats(TagKey)) continue;
                 foreach (ushort row in glows) area.Buffs.ClearRow(id, row);
                 Resize(area, id, monster);
                 foreach (uint stat in Shown)
                     if (area.Stats.WrittenValue(id, stat) != 0) area.Stats.Set(id, stat, 0);
             }
+    }
+
+    /// <summary>The monsters the Sentinels brought that still live leave the area, in its frame: out of its monsters, out
+    /// of the instance's replay of them to whoever enters later (MonsterOrigins), and off every client in the area (as
+    /// core retires a Maven's actors); with nobody in it, only its record is dropped. The remaining count then goes out
+    /// once for all of them.</summary>
+    static void Retire(GameArea area, InstanceState instance, IEnumerable<(uint Id, SpawnedMonster Body, Player Owner)> brought,
+        IModuleContext? logTo)
+    {
+        List<(uint Id, Player Owner)> gone = [];
+        lock (area.Monsters)
+            foreach (var (id, body, owner) in brought)
+                if (!body.Dead && ReferenceEquals(area.Monsters.GetValueOrDefault(id), body) && area.Monsters.Remove(id))
+                {
+                    Despawned(body);
+                    gone.Add((id, owner));
+                }
+        foreach (var (id, owner) in gone)
+        {
+            instance.World.MonsterOrigins.TryRemove(id, out _);
+            var remove = InstanceProtocol.RemoveObject(id);
+            string log = $"Sentinel's monster 0x{id:x} leaves as its mod unloads";
+            if (area.Driven) area.Delta.RemoveSharedObject(id, remove, log);
+            else area.Objects.RecordDirect(id, remove, AreaDelta.Kind.Remove, owner, log);
+        }
+        if (gone.Count > 0 && LiveAreaPlayer(gone[0].Owner, instance) is { } live)
+            _ = Task.Run(async () =>
+            {
+                try { await SendRemainingMonsters(live); }
+                catch (Exception e) { logTo?.Log($"Sentinel: the remaining count after unloading failed: {e.Message}"); }
+            });
     }
 
     // The reward symbols' size (% of their row's scale) and raise: estimates matched to the 3.18 league footage.
@@ -454,10 +534,10 @@ internal static class SentinelDeploy
             ActorScale.Derive(after.ActorScalePct, after[Stat.CappedActorScalePlusPct],
                 after[Stat.MetamorphosisBossActorScalePlusPctPermyriad], after[Stat.ActorScalePlusPctLimit])));
 
-    /// <summary>Removes a drone from the world through a player still in the instance. The owner may be leaving or gone
-    /// (a shared record from them is refused), so with nobody left only the area's retained create is dropped, which
-    /// keeps the drone from being replayed to whoever enters later.</summary>
-    static async Task RemoveDrone(Player owner, InstanceState instance, uint id, string log)
+    /// <summary>Removes a drone, beam or monster the Sentinels brought from the world through a player still in the
+    /// instance. The owner may be leaving or gone (a shared record from them is refused), so with nobody left only the
+    /// area's retained create is dropped, which keeps it from being replayed to whoever enters later.</summary>
+    static async Task RemoveFromWorld(Player owner, InstanceState instance, uint id, string log)
     {
         try
         {
@@ -590,7 +670,7 @@ internal static class SentinelDeploy
                 }
             if (gone is null) return;
             foreach (var drone in gone)
-                try { await RemoveDrone(player, instance, drone.Id, "Sentinel left with its owner"); }
+                try { await RemoveFromWorld(player, instance, drone.Id, "Sentinel left with its owner"); }
                 catch (Exception e) { host?.Log($"Sentinel: removing drone 0x{drone.Id:x} failed: {e.Message}"); }
         }
         finally { deploys.Gate.Release(); }
@@ -772,16 +852,33 @@ internal static class SentinelDeploy
 
     /// <summary>The Controller's "Rewards are more likely to be less common types" (3.18 published no numbers; ours):
     /// each reward chance below the Sentinel's highest moves to the geometric mean of the two, then all are scaled
-    /// back to the total they had, so the rarer types gain what the common ones lose.</summary>
+    /// back to the total they had, so the rarer types gain what the common ones lose. Whole permillages: each takes its
+    /// share rounded down (at least 1), and what rounding left goes to the largest remainders, so the total stays.</summary>
     static void LessCommon(Dictionary<uint, int> stats)
     {
         var chances = RewardStats.Where(r => stats.ContainsKey(r.Stat)).Select(r => r.Stat).Distinct().ToList();
         if (chances.Count < 2) return;
         int top = chances.Max(s => stats[s]);
-        double before = chances.Sum(s => (double)stats[s]);
+        int total = chances.Sum(s => stats[s]);
         var moved = chances.ToDictionary(s => s, s => Math.Sqrt((double)stats[s] * top));
-        double scale = before / moved.Values.Sum();
-        foreach (var (stat, value) in moved) stats[stat] = Math.Max(1, (int)Math.Round(value * scale));
+        double scale = total / moved.Values.Sum();
+        var shares = chances.Select(s => (Stat: s, Exact: moved[s] * scale)).ToList();
+        foreach (var (stat, exact) in shares) stats[stat] = Math.Max(1, (int)Math.Floor(exact));
+        int left = total - chances.Sum(s => stats[s]);
+        foreach (var (stat, _) in shares.OrderByDescending(s => s.Exact - Math.Floor(s.Exact)).ThenBy(s => s.Stat))
+        {
+            if (left <= 0) break;
+            stats[stat]++;
+            left--;
+        }
+        // The floor of 1 took more than rounding left: the largest give it back.
+        foreach (var (stat, _) in shares.OrderByDescending(s => s.Exact).ThenBy(s => s.Stat))
+        {
+            if (left >= 0) break;
+            int give = Math.Min(-left, stats[stat] - 1);
+            stats[stat] -= give;
+            left += give;
+        }
     }
 
     /// <summary>Escalation: each enemy empowered before makes the next one's empowerment and reward chances grow
@@ -966,9 +1063,7 @@ internal static class SentinelDeploy
     /// <summary>Packs of the area's own kinds of monster at its level, a short way from the character.</summary>
     static async Task SpawnPacks(Player player)
     {
-        List<MonsterCatalog.Variety> kinds;
-        lock (player.Area.Monsters)
-            kinds = player.Area.Monsters.Values.Where(m => !m.Dead && Duplicable(m)).Select(m => m.Variety!).Distinct().ToList();
+        var kinds = PackKinds(player);
         if (kinds.Count == 0) return;
         byte level = AreaLevel(player);
         var at = player.Walk.Position(AreaTime(player));
@@ -993,17 +1088,34 @@ internal static class SentinelDeploy
                 // Its monsters loosely around the centre, each facing its own way.
                 int count = Random.Shared.Next(4, 7);
                 double turn = Random.Shared.NextDouble() * Math.Tau;
-                for (int i = 0; i < count; i++)
+                // Stops when the mod unloads (Brought sends the ones already on the way away again).
+                for (int i = 0; i < count && host is not null; i++)
                 {
                     double angle = turn + i * Math.Tau / count + (Random.Shared.NextDouble() - .5) * .8;
                     double reach = PackInner + Random.Shared.NextDouble() * (PackOuter - PackInner);
                     if (Ground(player, (centre.X + (int)Math.Round(Math.Cos(angle) * reach),
                         centre.Y + (int)Math.Round(Math.Sin(angle) * reach))) is not { } spot) continue;
-                    await SpawnMonster(player, variety, level, MonsterRarity.Normal, spot.X, spot.Y, unrisen: false,
-                        alone: true, rotation: (float)(Random.Shared.NextDouble() * Math.Tau), bulk: true);
+                    Brought(player, await SpawnMonster(player, variety, level, MonsterRarity.Normal, spot.X, spot.Y,
+                        unrisen: false, alone: true, rotation: (float)(Random.Shared.NextDouble() * Math.Tau), bulk: true));
                 }
             }
         await SendRemainingMonsters(player);
+    }
+
+    /// <summary>The kinds of monster the instance's own packs hold, as drawn for it (<see cref="InstancePacks"/>), whether
+    /// or not any still stands: a cleared area brings its packs too. Without a draw (an area the pack catalog does not
+    /// know), the kinds of the area's natural monsters still alive.</summary>
+    static List<MonsterCatalog.Variety> PackKinds(Player player)
+    {
+        var kinds = new List<MonsterCatalog.Variety>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (InstancePacks(player)?.Scattered is { Count: > 0 } scattered)
+            foreach (var (pack, _) in scattered)
+                foreach (var (row, _) in pack.Entries)
+                    if (Monsters.Find(row.ToString()) is { Supported: true } kind && seen.Add(kind.Id)) kinds.Add(kind);
+        if (kinds.Count > 0) return kinds;
+        lock (player.Area.Monsters)
+            return [.. player.Area.Monsters.Values.Where(m => !m.Dead && Duplicable(m)).Select(m => m.Variety!).Distinct()];
     }
 
     /// <summary>Gives a new deployment's buffs, charges and auras to its character, in the area's frame.</summary>
@@ -1157,7 +1269,14 @@ internal static class SentinelDeploy
             && target.Effects[sap.Immune] == 0 && target.Effects[sap.CannotBe] == 0 && target.Effects[sap.BaseCannotBe] == 0
             && target.Effects[sap.VirtualCannotBe] == 0 && target.Effects[Stat.ImmuneToElementalAilments] == 0
             && target.Effects[Stat.CannotReceiveElementalAilments] == 0)
-            target.RuleAilments.Add((int)AlternateKind.Sap, now, drone.SapSeconds, sap.Cap, source: player.Id);
+        {
+            // Held under the drone's id, credited to its character: an application of its own, which the mod's unload
+            // releases (Unempower) and a Sap of the character's own neither replaces nor is replaced by. It lasts the
+            // node's seconds exactly: a held effect ends at its time, which the enemy's ailment expiry rate leaves alone.
+            target.RuleAilments.Hold((int)AlternateKind.Sap, drone.Id, now, now + drone.SapSeconds, sap.Cap, player.Id);
+            var drones = sappedBy.GetOrCreateValue(target);
+            lock (drones) drones.Add(drone.Id);
+        }
         var stats = new Dictionary<uint, int>(Escalated(drone));
         foreach (var stat in TagMod(player, drone, target)) stats[stat.Id] = stats.GetValueOrDefault(stat.Id) + stat.Min;
         // 3.18.0e: "Apex Sentinels now add slightly more rewards to Rare and Unique monsters based on the level of the
@@ -1243,6 +1362,8 @@ internal static class SentinelDeploy
             lock (player.Area.Monsters)
                 if (player.Area.Monsters.GetValueOrDefault(rare) is { } target)
                 {
+                    // Still the Normal's pack's: the same drone's duplication may copy it.
+                    adopted.AddOrUpdate(target, new(old.PackId));
                     Tag(player, deploys, drone, rare, target, now);
                     drone.Beams.Add((source, fromAt, rare, at));
                 }
@@ -1273,16 +1394,21 @@ internal static class SentinelDeploy
                     host?.Log($"Sentinel: no Blood Worm for SSMSentinelSummonWorm at level {level}");
                     continue;
                 }
-                for (int i = 0; i < Math.Max(1, summon.Count); i++)
+                // The skill's count, from one to five: an odd or edited row cannot flood the area.
+                for (int i = 0; i < Math.Clamp(summon.Count, 1, WormsPerDeath) && host is not null; i++)
                     if (Ground(player, (at.X + Random.Shared.Next(-3, 4), at.Y + Random.Shared.Next(-3, 4))) is { } spot)
-                        await SpawnMonster(player, worm, level, MonsterRarity.Normal, spot.X, spot.Y, unrisen: false, alone: true,
-                            bulk: true, owned: (_, body) => { body.NoRewards = true; body.ExcludedFromRemaining = true; });
+                        Brought(player, await SpawnMonster(player, worm, level, MonsterRarity.Normal, spot.X, spot.Y,
+                            unrisen: false, alone: true, bulk: true,
+                            owned: (_, body) => { body.NoRewards = true; body.ExcludedFromRemaining = true; }));
             }
         await SendRemainingMonsters(player);
     }
 
     // SSMSentinelSummonWorm's GrantedEffects row once looked up (int.MaxValue: this client has none).
     static int wormEffect = -1;
+
+    /// <summary>Blood Worms per death: SSMSentinelSummonWorm's five (live 2026-12-17: 60 worms from 12 deaths).</summary>
+    const int WormsPerDeath = 5;
 
     /// <summary>Open ground at or near a spot, or none when the nearest is far off: the layout's last resort is the area's
     /// entrance, where a worm, copy or pack monster does not belong.</summary>
@@ -1307,10 +1433,13 @@ internal static class SentinelDeploy
         using (HoldMonstersRemaining(player))
             foreach (var (original, at) in copies)
             {
+                if (host is null) break;
                 if (Ground(player, (at.X + Random.Shared.Next(-4, 5), at.Y + Random.Shared.Next(-4, 5))) is not { } spot) continue;
                 uint copy = await SpawnMonster(player, original.Variety!, original.Level, original.Rarity, spot.X, spot.Y,
                     unrisen: false, alone: true, bulk: true);
                 if (copy == 0) continue;
+                Brought(player, copy);
+                if (host is null) break;
                 double now = AreaTime(player);
                 lock (player.Area.Monsters)
                     if (player.Area.Monsters.GetValueOrDefault(copy) is { } target) Tag(player, deploys, drone, copy, target, now, copy: true);
@@ -1318,10 +1447,16 @@ internal static class SentinelDeploy
         await SendRemainingMonsters(player);
     }
 
-    /// <summary>Only the area's own non-unique population is duplicated, as only it is upgraded (<see cref="Upgradable"/>).</summary>
-    static bool Duplicable(SpawnedMonster target) =>
-        target.Rarity != MonsterRarity.Unique && target.Variety is not null && target.PackId is > 0 and < EncounterPacks
+    /// <summary>The area's own population: a monster of one of its packs, or the Rare an upgrade put in one's place; not
+    /// summoned, scripted or an encounter's. Only it is duplicated or upgraded: those other monsters are tracked by their
+    /// id, which an upgrade would take away without a kill. The population numbers its packs from 1 up; an encounter's
+    /// packs (a Heist cache's guards, counted until they die) come from the top of the range.</summary>
+    static bool Natural(SpawnedMonster target) =>
+        target.Variety is not null && (target.PackId is > 0 and < EncounterPacks || adopted.TryGetValue(target, out _))
         && target.OwnerId is null && target.SummonerId is null && !target.Scripted;
+
+    /// <summary>The Stalker duplicates the area's own non-unique enemies.</summary>
+    static bool Duplicable(SpawnedMonster target) => target.Rarity != MonsterRarity.Unique && Natural(target);
 
     /// <summary>A monster taken out of the area without a kill, marked as core's silent despawns do, so an action, damage
     /// over time or petrification still holding it neither runs on nor kills it.</summary>
@@ -1339,12 +1474,8 @@ internal static class SentinelDeploy
             return !monster.Dead && ReferenceEquals(player.Area.Monsters.GetValueOrDefault(id), monster);
     }
 
-    /// <summary>Only the area's own population is replaced by a Rare: a summoned, scripted or encounter monster is
-    /// tracked by its id, which an upgrade would take away without a kill. The population numbers its packs from 1 up;
-    /// an encounter's packs (a Heist cache's guards, counted until they die) come from the top of the range.</summary>
-    static bool Upgradable(SpawnedMonster target) =>
-        target.Rarity == MonsterRarity.Normal && target.Variety is not null && target.PackId is > 0 and < EncounterPacks
-        && target.OwnerId is null && target.SummonerId is null && !target.Scripted;
+    /// <summary>An upgrade replaces the area's own Normal enemies with a Rare.</summary>
+    static bool Upgradable(SpawnedMonster target) => target.Rarity == MonsterRarity.Normal && Natural(target);
 
     const int EncounterPacks = int.MaxValue / 2;
 
@@ -1373,7 +1504,7 @@ internal static class SentinelDeploy
             if (!await SendWorldCreate(player, id, () => create,
                 $"0x02bb {BeamIds[drone.Type]} 0x{id:x} from 0x{from:x} to 0x{to:x}", awaitBirth: false)) continue;
             await SendWorldRecord(player, id, InstanceProtocol.EnterWakeZone(id), null);
-            SendAfter(player, BeamSeconds[drone.Type], () => RemoveDrone(player, instance, id, $"0x02bd {BeamIds[drone.Type]} 0x{id:x} ends"));
+            SendAfter(player, BeamSeconds[drone.Type], () => RemoveFromWorld(player, instance, id, $"0x02bd {BeamIds[drone.Type]} 0x{id:x} ends"));
         }
     }
 
@@ -1421,7 +1552,7 @@ internal static class SentinelDeploy
         try { await Hud(player, [2, (byte)drone.Type]); }
         finally
         {
-            if (player.Instance is { } instance) await RemoveDrone(player, instance, drone.Id, "Sentinel expired");
+            if (player.Instance is { } instance) await RemoveFromWorld(player, instance, drone.Id, "Sentinel expired");
         }
         await State(player, deploys);
     }
@@ -1477,6 +1608,8 @@ internal static class SentinelDeploy
         {
             var player = kill.Player;
             var monster = kill.Monster;
+            if (player.Instance is { } instance && instances.TryGetValue(instance, out var all))
+                all.Brought.TryRemove(monster.ObjectId, out _);
             if (rewardDisplay != 0 && monster.TemporaryStats.ContainsKey(TagKey))
                 player.Area.Buffs.ClearRow(monster.ObjectId, rewardDisplay);
             if (player.Instance is not null && !monster.NoRewards && monster.TemporaryStats.GetValueOrDefault(TagKey) is { } worms

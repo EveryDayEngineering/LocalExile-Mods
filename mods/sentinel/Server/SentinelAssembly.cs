@@ -15,8 +15,9 @@ namespace GameServer.Mods.Sentinel;
 ///
 /// The result takes one input's base at random and a share of both inputs' modifiers: per side (prefixes, suffixes)
 /// the count comes from the number on offer, as the 3.18.0 recombinators' measured table (u/TheDiabeetusKing and
-/// u/Butsicles, "The Complete Guide to Recombinators", which 3.25 kept), families stay unique, item level is the
-/// inputs' average + 2 up to the higher one. "Sometimes, the resultant item is modified unpredictably": a Power Core may
+/// u/Butsicles, "The Complete Guide to Recombinators", which 3.25 kept), families stay unique. Item level: a Power
+/// Core's Sentinel has the inputs' average + 2 up to the higher one (<see cref="CoreLevel"/>), a Recombinator's item
+/// the plain average (<see cref="RecombinedLevel"/>). "Sometimes, the resultant item is modified unpredictably": a Power Core may
 /// make a special base (Cryptic, Primeval or Ancient), raise a modifier's tier or add a modifier, each likelier with the
 /// Transforming, Amplifying and Augmenting core. A Recombinator may move a modifier a tier up or down and may add a
 /// recombinator-only modifier (wiki, List of recombinator-only modifiers). GGG never published these chances; ours
@@ -501,7 +502,7 @@ internal static class SentinelAssembly
         bool keepA = rng.Next(2) == 0;
         var chosen = keepA ? a : b;
         if (catalog.ByHash(chosen.TypeHash) is not { } baseType || SentinelItems.DroneOf(catalog, chosen) is not { } drone) return (null, keepA, null);
-        byte level = OutputLevel(a.ItemLevel, b.ItemLevel);
+        byte level = CoreLevel(a.ItemLevel, b.ItemLevel);
         var (baseChance, tierChance, addChance) = PowerCoreOutcome(kind);
         string? note = null;
 
@@ -635,7 +636,7 @@ internal static class SentinelAssembly
         bool keepA = rng.Next(2) == 0;
         var chosen = keepA ? a : b;
         if (catalog.ByHash(chosen.TypeHash) is not { } baseType) return (null, keepA, null);
-        byte level = OutputLevel(a.ItemLevel, b.ItemLevel);
+        byte level = RecombinedLevel(a.ItemLevel, b.ItemLevel);
         string? note = null;
         var (prefixCap, suffixCap) = rolls.RareMaxAffixes(chosen);
 
@@ -790,8 +791,12 @@ internal static class SentinelAssembly
         return mods;
     }
 
-    /// <summary>The result's item level: the inputs' average (rounded down), as before 3.30.</summary>
-    static byte OutputLevel(byte a, byte b) => (byte)Math.Clamp((a + b) / 2, 1, 100);
+    /// <summary>A Power Core's Sentinel's item level: the inputs' average (rounded down) plus two, at most the higher
+    /// input's. No 3.18 source gives the Sentinels' own rule; this is the mod's since 0.2.</summary>
+    static byte CoreLevel(byte a, byte b) => (byte)Math.Clamp(Math.Min(Math.Max(a, b), (a + b) / 2 + 2), 1, 100);
+
+    /// <summary>A Recombinator's item level: the inputs' average (rounded down), as before 3.30 (poewiki, Recombinator).</summary>
+    static byte RecombinedLevel(byte a, byte b) => (byte)Math.Clamp((a + b) / 2, 1, 100);
 
     static int Count(int offered, Random rng)
     {
