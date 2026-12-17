@@ -3,7 +3,7 @@
   "name": "Fast Campaign",
   "description": "A faster campaign: 5x kill experience, +50% movement speed, and /fast lists the commands that skip ahead.",
   "author": "LocalExile",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "compatibleClientVersions": [
     "0.6.0-beta",
     "0.6.1-beta",
@@ -12,7 +12,8 @@
     "0.7.2-beta",
     "0.7.3-beta",
     "0.8.0-beta",
-    "0.9.0-beta"
+    "0.9.0-beta",
+    "0.9.1-beta"
   ],
   "kind": "feature",
   "depends": [],

@@ -75,7 +75,7 @@ still choose a class directly, and `/ascendancy_points all` grants the Labyrinth
 Native Labyrinth selection needs LocalExile's Phrecia selector support
 ([LocalExile #2403](https://github.com/LocalExile/LocalExile/pull/2403)), and the client half needs LECE
 `>=1.7.0 <2.0.0` for Path of Exile 3.29.3c or 3.29.3d. It works with LocalExile
-v0.7.0-beta, v0.7.1-beta, v0.7.2-beta, v0.7.3-beta, v0.8.0-beta and v0.9.0-beta; 1.0.0 works with v0.6.1-beta. While a LocalExile
+v0.7.0-beta, v0.7.1-beta, v0.7.2-beta, v0.7.3-beta, v0.8.0-beta, v0.9.0-beta and v0.9.1-beta; 1.0.0 works with v0.6.1-beta. While a LocalExile
 still has the Legacy module, that module runs and this mod waits ("LocalExile has a module of that id"), and
 LocalExile's own Phrecia league is the one used.
 

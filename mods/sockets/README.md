@@ -36,6 +36,6 @@ Changes take effect immediately when enabled or when settings are edited; no ser
 
 ## Compatibility
 
-- LocalExile `0.7.1-beta`, `0.7.2-beta`, `0.7.3-beta`, `0.8.0-beta` and `0.9.0-beta`.
+- LocalExile `0.7.1-beta`, `0.7.2-beta`, `0.7.3-beta`, `0.8.0-beta`, `0.9.0-beta` and `0.9.1-beta`.
 - No mod dependencies.
 - Originally authored by `mingyue8621` in `mingyue8621/LocalExile-Mods`.
