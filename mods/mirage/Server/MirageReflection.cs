@@ -31,7 +31,7 @@ static class MirageReflection
 
     static readonly ConditionalWeakTable<InstanceState, SharedObject> Mists = new();
 
-    /// <summary>Removes the Mists; the next load makes them again from the instances' ContentState.</summary>
+    /// <summary>Removes the Mists and closes the Mist windows; the next load makes them again from ContentState.</summary>
     public static void Clear()
     {
         lock (Mists)
@@ -40,6 +40,19 @@ static class MirageReflection
                 if (!mist.Removed) MirageObjects.Remove(instance, mist);
             Mists.Clear();
         }
+        foreach (var instance in global::Program.Instances.Snapshot())
+            foreach (var player in instance.InGamePlayers())
+            {
+                if (player.ModuleWindow == WindowKey)
+                {
+                    player.ModuleWindow = null;
+                    player.ModuleWindowAnchor = null;
+                }
+                bool shown = instance.ClearState(KeyShown(player));
+                if (shown && !player.Closed)
+                    _ = MirageSource.Settle(Send(player, InstanceInventories.RemoveInventory(LakeInventory),
+                        "0x00c1 Mirage: close the Reflecting Mist on unload"));
+            }
     }
 
     static bool Wished(InstanceState instance) => (instance.KeptAreaStats?.GetValueOrDefault(Stat) ?? 0) > 0;
@@ -92,12 +105,14 @@ static class MirageReflection
             }
             Mists.AddOrUpdate(instance, mist = described);
         }
+        long generation = MirageMod.Generation;
         if (!await MirageObjects.Create(player, mist, $"0x02bb Mirage: the Reflecting Mist at ({mist.X}, {mist.Y})"))
         {
             lock (Mists)
                 if (Mists.TryGetValue(instance, out var same) && ReferenceEquals(same, mist)) Mists.Remove(instance);
             return;
         }
+        if (!MirageMod.IsCurrent(generation)) return;
         MirageMod.Log($"{CharacterName(player)}: the Wish for Reflection brings the Reflecting Mist at ({mist.X}, {mist.Y})");
     }
 
@@ -121,8 +136,9 @@ static class MirageReflection
     {
         if (player.Instance is not { } instance || !MistOf(instance, out var mist) || mist.Id != use.TargetId) return false;
         if (IsSpent(instance) || !CanUse(player)) return true;
-        if (!await MirageCaches.WalkUp(player, use, requestedAt, mist) || !ReferenceEquals(player.Instance, instance)
-            || !CanUse(player) || IsSpent(instance) || mist.Removed) return true;
+        long generation = MirageMod.Generation;
+        if (!await MirageCaches.WalkUp(player, use, requestedAt, mist) || !MirageMod.IsCurrent(generation)
+            || !ReferenceEquals(player.Instance, instance) || !CanUse(player) || IsSpent(instance) || mist.Removed) return true;
         if (!Free(player))
         {
             await PlayerOf(player).Tell("Close your other windows first.");
@@ -213,6 +229,8 @@ static class MirageReflection
     static async Task<bool> Choose(Player player, uint itemId, bool quick)
     {
         if (!Open(player, out var instance, out var mist)) return true;
+        long generation = MirageMod.Generation;
+        if (!MirageMod.IsCurrent(generation)) return true;
         var pair = Pair(player, instance);
         if (pair.FirstOrDefault(i => i.Id == itemId) is not { } pick) return true;
         var items = ItemsOf(player);
@@ -245,6 +263,7 @@ static class MirageReflection
         // lost connection must not leave the others' open).
         foreach (var viewer in Viewers(player, instance))
         {
+            if (!MirageMod.IsCurrent(generation)) return true;
             try
             {
                 if (instance.HasState(KeyShown(viewer)))
@@ -257,6 +276,7 @@ static class MirageReflection
                 MirageMod.Log($"Mirage: closing the Reflecting Mist for {CharacterName(viewer)}: {e.Message}");
             }
         }
+        if (!MirageMod.IsCurrent(generation)) return true;
         await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), items.NextRevision(row), [], [received]),
             "0x00bf Mirage: keep one reflection");
         await GameEvents.RunInventoryChanged(player, row);

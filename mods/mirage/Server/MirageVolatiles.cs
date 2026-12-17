@@ -64,10 +64,12 @@ static class MirageVolatiles
     public static Func<Player, double, Task>? Watch(Player player)
     {
         if (!MirageSource.IsMirage(player)) return null;
+        long generation = MirageMod.Generation;
         double wait = 0;
         bool adopted = false;
         return (p, seconds) =>
         {
+            if (!MirageMod.IsCurrent(generation)) return Task.CompletedTask;
             if ((wait -= seconds) > 0) return Task.CompletedTask;
             wait = WatchSeconds;
             if (p.Closed || p.LeavingArea || p.Instance is not { } instance) return Task.CompletedTask;
@@ -117,25 +119,32 @@ static class MirageVolatiles
             }
             // In the area's frame (a kill and a walk change the area's state), after this tick.
             if (touch is not null || run is not null)
-                _ = MirageSource.Settle(AreaFrames.Start(() => Act(p, instance, herd, touch, run)));
+                _ = MirageSource.Settle(AreaFrames.Start(() => MirageMod.IsCurrent(generation)
+                    ? Act(p, instance, herd, touch, run, generation) : Task.CompletedTask));
             return Task.CompletedTask;
         };
     }
 
-    static async Task Act(Player player, InstanceState instance, Herd herd, List<uint>? touch, List<uint>? run)
+    static async Task Act(Player player, InstanceState instance, Herd herd, List<uint>? touch, List<uint>? run, long generation)
     {
-        if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+        if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
         foreach (uint id in touch ?? [])
-            await Touch(player, instance, herd, id);
+        {
+            if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+            await Touch(player, instance, herd, id, generation);
+        }
         foreach (uint id in run ?? [])
+        {
+            if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
             await Run(player, herd, id);
+        }
     }
 
     /// <summary>The player touches it: it dies by the ordinary path (its death, the kill's experience and events), its
     /// loot cancelled, and a pile of gold lies where it was.</summary>
-    static async Task Touch(Player player, InstanceState instance, Herd herd, uint id)
+    static async Task Touch(Player player, InstanceState instance, Herd herd, uint id, long generation)
     {
-        if (!player.Area.Monsters.TryGetValue(id, out var m) || m.Dead || m.Life == 0) return;
+        if (!MirageMod.IsCurrent(generation) || !player.Area.Monsters.TryGetValue(id, out var m) || m.Dead || m.Life == 0) return;
         lock (herd)
         {
             if (!herd.Touched.Add(id)) return;
@@ -151,29 +160,32 @@ static class MirageVolatiles
             return;
         }
         await NotifyMonsterHit(player, id, m, hit, damage, "Mirage: an Opulent Volatile touched", log: false);
-        if (hit.Life != 0)
+        if (hit.Life != 0 || !MirageMod.IsCurrent(generation))
         {
             lock (herd) herd.Touched.Remove(id);
             return;
         }
-        lock (herd) { herd.Ids.Remove(id); herd.Ran.Remove(id); }
-        if (Environment.GetEnvironmentVariable("Game_DROPS") == "0" || !GameEvents.AllowsLoot(player)
-            || DropsFor(player).Gold(level, MonsterRarity.Rare, AreaRng(player), GoldMultiplier / RareGoldTimes) is not { } gold)
+        lock (herd) { herd.Ids.Remove(id); herd.Ran.Remove(id); herd.Touched.Remove(id); }
+        var live = !player.Closed && !player.LeavingArea && ReferenceEquals(player.Instance, instance)
+            ? player : instance.InGamePlayers().FirstOrDefault();
+        if (live is null) return;
+        if (Environment.GetEnvironmentVariable("Game_DROPS") == "0" || !GameEvents.AllowsLoot(live)
+            || DropsFor(live).Gold(level, MonsterRarity.Rare, AreaRng(live), GoldMultiplier / RareGoldTimes) is not { } gold)
         {
-            MirageMod.Log($"{CharacterName(player)}: touched an Opulent Volatile 0x{id:x} at ({at.X}, {at.Y}) (no loot)");
+            MirageMod.Log($"{CharacterName(live)}: touched an Opulent Volatile 0x{id:x} at ({at.X}, {at.Y}) (no loot)");
             return;
         }
-        var spot = player.Layout.Near(at);
+        var spot = live.Layout.Near(at);
         var ground = new WorldItemObject(spot.X, spot.Y, gold.Item);
-        uint gid = instance.Ground.Add(ground, player, shared: true);
-        MirageMod.Log($"{CharacterName(player)}: touched an Opulent Volatile 0x{id:x} at ({at.X}, {at.Y}); it turns to {gold.Item.StackSize} gold");
-        await PresentDrops(player, [(gid, ground, "Mirage: an Opulent Volatile turns to gold")], 0.2);
+        uint gid = instance.Ground.Add(ground, live, shared: true);
+        MirageMod.Log($"{CharacterName(live)}: touched an Opulent Volatile 0x{id:x} at ({at.X}, {at.Y}); it turns to {gold.Item.StackSize} gold");
+        await PresentDrops(live, [(gid, ground, "Mirage: an Opulent Volatile turns to gold")], 0.2);
     }
 
     /// <summary>It runs from the player: to a floor cell away from it (the game's flee point), along a clear line.</summary>
     static async Task Run(Player player, Herd herd, uint id)
     {
-        if (!player.Area.Monsters.TryGetValue(id, out var m) || m.Dead || m.Life == 0) return;
+        if (player.Closed || player.LeavingArea || player.Instance is null || !player.Area.Monsters.TryGetValue(id, out var m) || m.Dead || m.Life == 0) return;
         double now = AreaTime(player);
         var from = m.Walk.Position(now);
         var away = player.Walk.Position(now);

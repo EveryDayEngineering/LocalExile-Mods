@@ -246,8 +246,10 @@ static class MirageData
                 yield return wish;
     }
 
-    /// <summary>The stats the mirage copy adds to its source's: the mirage's own (<see cref="Fixed"/>) and the chosen
-    /// wishes', their percentages scaled by the wishes' increased effect, and each wish's sigil.</summary>
+    /// <summary>The client-bound stats the mirage copy adds to its source's: the mirage's own (<see cref="Fixed"/>) and
+    /// the chosen wishes', their percentages scaled by the wishes' increased effect. The djinn sigils are applied
+    /// mod-side by <see cref="MirageTuning.WithSigils"/>: their stat names are server-only, so they must not be sent in
+    /// the client's area stats.</summary>
     public static Dictionary<uint, int> MirageStats(IReadOnlyList<Wish> wishes, MirageTuning tuning)
     {
         var stats = new Dictionary<uint, int>
@@ -259,13 +261,8 @@ static class MirageData
         };
         foreach (var (stat, value) in Fixed) stats[stat] = value;
         foreach (var wish in wishes)
-        {
             foreach (var (stat, value) in wish.Stats)
                 stats[stat] = stats.GetValueOrDefault(stat) + (wish.Scales ? tuning.Scaled(value) : value);
-            // 3.30's sigil of the wish's djinn (the hand-over stats MirageTuning reads in the mirage).
-            if (MirageTuning.Sigil(wish.Djinn) is { } sigil)
-                stats[sigil.Stat] = stats.GetValueOrDefault(sigil.Stat) + sigil.Value;
-        }
         return stats;
     }
 

@@ -21,10 +21,11 @@ static class MirageShockwave
     // A stun's 0.35 s with +400% duration; always lands (no stun threshold, no energy shield avoidance).
     static readonly StunHit Stun = new(1, DurationPct: 400, Guaranteed: true) { PreRolledWon = true };
 
-    sealed class Armed(InstanceState instance, (int X, int Y)? from)
+    sealed class Armed(InstanceState instance, (int X, int Y)? from, long generation)
     {
         public readonly InstanceState Instance = instance;
         public (int X, int Y)? From = from;
+        public readonly long Generation = generation;
     }
 
     static readonly ConditionalWeakTable<Player, Armed> Waiting = new();
@@ -32,10 +33,11 @@ static class MirageShockwave
     /// <summary>A player arrived in a Mirage: its first step sends out the shockwave.</summary>
     public static void Arm(Player player, InstanceState instance)
     {
+        if (!MirageMod.IsCurrent(MirageMod.Generation)) return;
         (int X, int Y)? from = null;
         try { from = player.Walk.Position(AreaTime(player)); }
         catch (InvalidOperationException) { }
-        Waiting.AddOrUpdate(player, new Armed(instance, from));
+        Waiting.AddOrUpdate(player, new Armed(instance, from, MirageMod.Generation));
     }
 
     public static void Clear() => Waiting.Clear();
@@ -45,7 +47,7 @@ static class MirageShockwave
     public static void Check(Player player, (int X, int Y) here)
     {
         if (!Waiting.TryGetValue(player, out var armed)) return;
-        if (!ReferenceEquals(player.Instance, armed.Instance))
+        if (!MirageMod.IsCurrent(armed.Generation) || !ReferenceEquals(player.Instance, armed.Instance))
         {
             Waiting.Remove(player);
             return;
@@ -57,12 +59,13 @@ static class MirageShockwave
         }
         if (MirageObjects.Distance(from, here) < StepCells) return;
         Waiting.Remove(player);
-        _ = MirageSource.Settle(AreaFrames.Start(() => Fire(player, armed.Instance)));
+        _ = MirageSource.Settle(AreaFrames.Start(() => MirageMod.IsCurrent(armed.Generation)
+            ? Fire(player, armed.Instance, armed.Generation) : Task.CompletedTask));
     }
 
-    static async Task Fire(Player player, InstanceState instance)
+    static async Task Fire(Player player, InstanceState instance, long generation)
     {
-        if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+        if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
         double now = AreaTime(player);
         var at = player.Walk.Position(now);
         // The effect goes out alongside the stun and push, not before them: a failed effect must not cost the shockwave.
@@ -89,6 +92,7 @@ static class MirageShockwave
             }
         var flinches = stunned.Select(s => SendMonsterFlinch(player, s.Id, s.Monster, Stun, log: false));
         await Task.WhenAll(flinches.Append(effect));
+        if (!MirageMod.IsCurrent(generation)) return;
         MirageMod.Log($"Mirage: {CharacterName(player)}'s first step sends out the shockwave at ({at.X}, {at.Y}): "
             + $"{stunned.Count} monster(s) stunned, {pushed} pushed back");
     }

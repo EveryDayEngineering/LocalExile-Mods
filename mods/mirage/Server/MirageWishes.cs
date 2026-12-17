@@ -101,12 +101,34 @@ static class MirageWishes
 
     static State StateOf(InstanceState instance) => States.GetValue(instance, i => new State(i));
 
-    /// <summary>Removes the fountains; the next load makes them again from the instances' ContentState.</summary>
+    /// <summary>An instance's fountain object, if this load made it (for blocking each arrival).</summary>
+    public static SharedObject? FountainOf(InstanceState instance) =>
+        States.TryGetValue(instance, out var state) ? state.Fountain : null;
+
+    static bool StillIn(Player player, InstanceState instance) =>
+        !player.Closed && !player.LeavingArea && ReferenceEquals(player.Instance, instance);
+
+    // A fixed owner for the Oasis grounds (not the per-connection Player.Id): every arrival expires the previous visit's
+    // grounds, and unload can expire them too without knowing which connection placed them.
+    const uint OasisOwner = 0x4F415349;   // "OASI"
+
+    /// <summary>Removes the fountains and oasis ground and ends the wishes' timed buffs; the next load makes them again
+    /// from the instances' ContentState.</summary>
     public static void Clear()
     {
         foreach (var (instance, state) in States)
             if (state.Fountain is { Removed: false } fountain) MirageObjects.Remove(instance, fountain);
         States.Clear();
+        foreach (var instance in global::Program.Instances.Snapshot())
+            foreach (var player in instance.InGamePlayers())
+            {
+                if (player.Closed) continue;
+                ExpireHostileGrounds(player, OasisOwner);
+                foreach (var (_, template) in BuffWishes)
+                    if (Buff(template) is { } spec) RemoveTimedBuffLocked(player, spec.Id);
+            }
+        Buffs.Clear();
+        Told.Clear();
     }
 
     /// <summary>A completed Mirage made again (its instance closed): its wishes gave their bosses already.</summary>
@@ -204,10 +226,13 @@ static class MirageWishes
         var plan = Planned(instance);
         if (plan.Count == 0) return;
         var state = StateOf(instance);
+        long generation = MirageMod.Generation;
         await state.Gate.WaitAsync();
         try
         {
+            if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) return;
             if (!complete) await SpawnAll(player, instance, plan);
+            if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) return;
             if (state.Fountain is null && instance.ContentState.GetValueOrDefault(KeyFountainUsed) != "1"
                 && plan.FirstOrDefault(p => p.Kind == "fountain") is { Kind: not null } fountain)
             {
@@ -233,6 +258,7 @@ static class MirageWishes
     /// </summary>
     static async Task SpawnAll(Player player, InstanceState instance, List<(string Kind, (int X, int Y) At)> plan)
     {
+        long generation = MirageMod.Generation;
         int start = int.TryParse(instance.ContentState.GetValueOrDefault(KeySpawned), NumberStyles.Integer, CultureInfo.InvariantCulture,
             out int made) ? Math.Max(0, made) : 0;
         if (start >= plan.Count) return;
@@ -241,7 +267,7 @@ static class MirageWishes
         int risk = 0, croaks = 0, titans = 0, afarud = 0;
         for (int index = start; index < plan.Count; index++)
         {
-            if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) break;
+            if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) break;
             var (kind, at) = plan[index];
             var rng = new Random(seed ^ (index * 0x9e37));
             switch (kind)
@@ -270,8 +296,8 @@ static class MirageWishes
                     }
                     break;
             }
-            // Interrupted (the player left during the spawn): the entry comes again with the next build.
-            if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) break;
+            // Interrupted (the player left or the mod reloaded during the spawn): the entry comes again with the next build.
+            if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) break;
             instance.ContentState[KeySpawned] = (index + 1).ToString(CultureInfo.InvariantCulture);
         }
         if (risk + croaks + titans > 0)
@@ -301,12 +327,16 @@ static class MirageWishes
             return;
         }
         var stats = new Dictionary<uint, int> { [life] = magnitude * 12, [mana] = magnitude * 12 };
+        long generation = MirageMod.Generation;
         _ = MirageSource.Settle(AreaFrames.Start(async () =>
         {
-            if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
-            ExpireHostileGrounds(player, player.Id);
+            if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) return;
+            ExpireHostileGrounds(player, OasisOwner);
             foreach (var at in spots)
-                await PlaceHostileGround(player, player.Id, kind, stats, at, OasisRadius, 3600);
+            {
+                if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) return;
+                await PlaceHostileGround(player, OasisOwner, kind, stats, at, OasisRadius, 3600);
+            }
         }));
     }
 
@@ -338,11 +368,13 @@ static class MirageWishes
     public static Func<Player, double, Task>? Watch(Player player)
     {
         if (!In(player, out var instance)) return null;
+        long generation = MirageMod.Generation;
         var buffs = BuffWishes.Where(b => Stat(instance, b.Stat) > 0).Select(b => Buff(b.Template)).OfType<BuffSpec>().ToArray();
         if (buffs.Length == 0) return null;
         double wait = 0;
         return (p, seconds) =>
         {
+            if (!MirageMod.IsCurrent(generation)) return Task.CompletedTask;
             if ((wait -= seconds) > 0) return Task.CompletedTask;
             wait = BuffEverySeconds;
             // The tick runs in the area's frame already.
@@ -387,20 +419,23 @@ static class MirageWishes
         byte level = monster.Level;
         var rarity = monster.Rarity;
         var mods = monster.Mods;
+        long generation = MirageMod.Generation;
         kill.Later(() =>
         {
             // Not awaited: the kill's later work runs in order, and a spawn waits on the area's frame.
             _ = MirageSource.Settle(AreaFrames.Start(async () =>
             {
-                if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+                if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) return;
                 if (rise)
                 {
                     // Kept as it is added (before it can die), so a risen monster never rises again.
                     uint risen = await SpawnMonster(player, variety, level, rarity, at.X, at.Y, log: false, alone: false, mods: mods,
                         placement: MonsterPlacement.Established, instanceOwned: true,
                         owned: (id, _) => { lock (state.Reborn) state.Reborn.Add(id); });
+                    if (!MirageMod.IsCurrent(generation)) return;
                     if (risen != 0) Keep(instance, state.Reborn, KeyReborn);
                 }
+                if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) return;
                 if (release && Monsters.Find(Volatile) is { Supported: true } opulent)
                     await MirageVolatiles.Spawn(player, opulent, level, at);
                 else if (release) Once("volatile", "the Opulent Volatile is not supported");
@@ -429,7 +464,8 @@ static class MirageWishes
         bool anomalous;
         lock (state.Anomalous) anomalous = roll.Monster.ObjectId != 0 && state.Anomalous.Contains(roll.Monster.ObjectId);
         MirageAfarud.Drops(roll, mirage: true, astral: anomalous);
-        if (anomalous && MirageTuning.For(instance.KeptAreaStats).AnomalyGoldIncreased is var gold and not 0)
+        if (anomalous && MirageTuning.WithSigils(MirageTuning.For(instance.KeptAreaStats),
+            MirageSource.SourceOf(player.InstanceNumber) is { } source ? MirageSource.Chosen(source) : []).AnomalyGoldIncreased is var gold and not 0)
             roll.Gold *= Math.Max(0, 1 + gold / 100.0);
         volatileId ??= Monsters.Find(Volatile)?.Id;
         ridanId ??= Monsters.Find(Ridan)?.Id;
@@ -512,16 +548,20 @@ static class MirageWishes
     public static async Task ChainBroken(Player player, InstanceState instance, (int X, int Y) at)
     {
         if (player.Closed || player.LeavingArea || !ReferenceEquals(player.Instance, instance)) return;
+        long generation = MirageMod.Generation;
+        if (!MirageMod.IsCurrent(generation)) return;
         try { await MirageProvidence.Show(player, instance, at); }
-        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException)
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or ObjectDisposedException)
         {
             Once("seer", $"Mirage: the Nameless Seer could not come: {e.Message}");
         }
+        if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) return;
         try { await MirageReflection.Show(player, instance, at); }
-        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException)
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or ObjectDisposedException)
         {
             Once("mist", $"Mirage: the Reflecting Mist could not come: {e.Message}");
         }
+        if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance)) return;
         bool rust = Stat(instance, Rust) > 0 && instance.ContentState.GetValueOrDefault(KeyRustBoss) != "1";
         bool terror = Stat(instance, Terror) > 0 && instance.ContentState.GetValueOrDefault(KeyTerrorBoss) != "1";
         if (!rust && !terror) return;
@@ -535,7 +575,7 @@ static class MirageWishes
         {
             byte level = MirageSource.Level(player);
             var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ Salt ^ 0x100);
-            if (rust)
+            if (rust && MirageMod.IsCurrent(generation) && StillIn(player, instance))
             {
                 var cell = MirageObjects.Walkable(player, (at.X + 14, at.Y));
                 if (Monsters.Find(Ridan) is { Supported: true } ridan)
@@ -543,8 +583,11 @@ static class MirageWishes
                     if (await SpawnMonster(player, ridan, level, MonsterRarity.Unique, cell.X, cell.Y, log: false, alone: false,
                             placement: MonsterPlacement.Established, instanceOwned: true) != 0)
                     {
+                        if (!MirageMod.IsCurrent(generation)) return;
                         instance.ContentState[KeyRustBoss] = "1";
+                        if (!StillIn(player, instance)) return;
                         int guard = await MirageSource.SpawnPack(player, RidanPack, cell, level, rng);
+                        if (!MirageMod.IsCurrent(generation)) return;
                         MirageMod.Log($"{CharacterName(player)}: the Wish for Rust brings Ridan and {guard} of his guard");
                     }
                 }
@@ -554,7 +597,7 @@ static class MirageWishes
                     Once("ridan", "Ridan is not supported");
                 }
             }
-            if (terror && !player.Closed && !player.LeavingArea && ReferenceEquals(player.Instance, instance))
+            if (terror && MirageMod.IsCurrent(generation) && StillIn(player, instance))
             {
                 var supported = Pinnacles.Select(p => Monsters.Find(p)).Where(v => v is { Supported: true }).ToList();
                 if (supported.Count > 0)
@@ -564,7 +607,9 @@ static class MirageWishes
                     if (await SpawnMonster(player, boss, level, MonsterRarity.Unique, cell.X, cell.Y, log: false, alone: false,
                             placement: MonsterPlacement.Established, instanceOwned: true) != 0)
                     {
+                        if (!MirageMod.IsCurrent(generation)) return;
                         instance.ContentState[KeyTerrorBoss] = "1";
+                        if (!MirageMod.IsCurrent(generation)) return;
                         MirageMod.Log($"{CharacterName(player)}: the Wish for Terror brings {boss.Name}");
                     }
                 }
@@ -631,7 +676,9 @@ static class MirageWishes
         if (player.Instance is not { } instance || !States.TryGetValue(instance, out var state)
             || state.Fountain is not { } fountain || fountain.Id != use.TargetId)
             return false;
+        long generation = MirageMod.Generation;
         if (!await MirageCaches.WalkUp(player, use, requestedAt, fountain)) return true;
+        if (!MirageMod.IsCurrent(generation) || !StillIn(player, instance) || fountain.Removed) return true;
         lock (fountain)
         {
             if (fountain.Opened) return true;

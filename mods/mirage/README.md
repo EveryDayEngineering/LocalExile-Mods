@@ -40,10 +40,11 @@ hand-overs (`PendingTransfer.CopyOf`, `PendingTransfer.LoadingScreen` and `Pendi
   the Afarud uniques (Fleshrender, Khatal's Weeping, Saresh's Darkness, The Bane of Hope, The Desecrated Chalice).
   Zarokh's monsters, the Astral Wardens and Ridan can drop the Restored Maraketh uniques (Skysunder, Khatal's Geyser,
   Solerai's Radiance, The Flame of Hope, The Sacred Chalice) in a Mirage. The chances are estimates.
-- **The Mirage's league encounters.** The Mirage carries 3.30's Faridun area stats, and LocalExile acts on them: two
-  packs of Afarud guard each strongbox ("Guarded by 2 packs of Afarud Monsters" on a magic or rare one), a strongbox may
-  be an Opalescent Strongbox (jewels), a shrine may be an Afarud Shrine, and the map's boss is Astral-touched: it casts
-  a ring nova and slowing astral mines. In the other leagues' encounters:
+- **The Mirage's league encounters.** The Mirage carries 3.30's Faridun area stats. With the LocalExile change that
+  acts on them (LocalExile#2440), LocalExile applies them: two packs of Afarud guard each strongbox ("Guarded by 2
+  packs of Afarud Monsters" on a magic or rare one), a strongbox may be an Opalescent Strongbox (jewels), a shrine may
+  be an Afarud Shrine, and the map's boss is Astral-touched: it casts a ring nova and slowing astral mines. Without that
+  LocalExile change those plays as in an ordinary map. The other league changes from that same LocalExile change are:
   - Essence: an essence monster may also hold an Essence of Desolation.
   - Abyss: no Abyssal Depths.
   - Beyond: a demon portal may bring one more demon.
@@ -114,8 +115,9 @@ The numbers are the wishes' 3.28 values where known (some are estimates: Wisps, 
 strength, Uncertainty, the Seer's three uniques). The campaign wishes and the Ruthless and hard-mode ones are not
 offered. A Mirage with the Wish for Reflection loads the Lake of Kalandra's ruleset beside its own, as the Mist's window
 lives in it. The wish caches come in an inner ring around the broken
-chain. Wishes that change monster drops (Wealth, Foreknowledge, Scarabs, Gold, Treasures, Horizons) act through the
-map's modifiers, so they need a map opened in the Map Device (a map entered by a dev teleport has no map run).
+chain. Wishes that act through the map's modifiers (Wealth, Foreknowledge, Scarabs, Gold, Treasures, and the
+modifier-based wishes such as Foes, Hordes, Knowledge, Souls, Power and Troves) need a map opened in the Map Device (a
+map entered by a dev teleport has no map run); Horizons is also applied by the mod itself and works there too.
 
 ## Not yet
 
@@ -156,6 +158,7 @@ them.
 
 ## Works with
 
-LocalExile 0.9.0-beta (the instance copy and hold hand-overs; the Mirage's strongboxes, shrines and map boss need the
-LocalExile change that acts on the Faridun area stats), Path of Exile 3.29.3c and 3.29.3d. No client mod is needed:
-the 3.29 client already has Faridun's objects, monsters, chests and wish window.
+LocalExile 0.9.0-beta (the instance copy and hold hand-overs) with the LocalExile change that acts on the Faridun area
+stats (LocalExile#2440) for the Mirage's league encounters listed above; without it those play as in an ordinary map.
+Path of Exile 3.29.3c and 3.29.3d. No client mod is needed: the 3.29 client already has Faridun's objects, monsters,
+chests and wish window.

@@ -66,16 +66,25 @@ sealed record MirageTuning(
         global::Stat.Of(CacheChanceStat), global::Stat.Of(ChainCachesStat), global::Stat.Of(AnomalyGoldStat)));
 
     /// <summary>
-    /// The sigil of a wish's djinn (3.30.0): Kelari, the anomalies' monsters drop 500% increased gold; Navira, they are
-    /// at least magic; Ruzhan, 100% more anomalies. Null for a wish without a djinn.
+    /// The sigil of a wish's djinn (3.30.0), applied mod-side rather than through server-only client-bound stats:
+    /// Kelari, the anomalies' monsters drop 500% increased gold; Navira, they are at least magic; Ruzhan, 100% more
+    /// anomalies.
     /// </summary>
-    public static (uint Stat, int Value)? Sigil(int djinn) => djinn switch
+    public static MirageTuning WithSigil(MirageTuning tuning, int djinn) => djinn switch
     {
-        MirageData.Kelari => (StatIds.Value.Gold, 500),
-        MirageData.Navira => (StatIds.Value.Magic, 1),
-        MirageData.Ruzhan => (StatIds.Value.Anomalies, 100),
-        _ => null,
+        MirageData.Kelari => tuning with { AnomalyGoldIncreased = tuning.AnomalyGoldIncreased + 500 },
+        MirageData.Navira => tuning with { AnomalyRarity = tuning.AnomalyRarity < MonsterRarity.Magic ? MonsterRarity.Magic : tuning.AnomalyRarity },
+        MirageData.Ruzhan => tuning with { AnomaliesIncreased = tuning.AnomaliesIncreased + 100 },
+        _ => tuning,
     };
+
+    /// <summary>Applies the sigils of the chosen FaridunWishes rows (each djinn once per chosen wish).</summary>
+    public static MirageTuning WithSigils(MirageTuning tuning, IEnumerable<int> wishRows)
+    {
+        foreach (int row in wishRows.Distinct())
+            if (MirageData.ByRow(row) is { } wish) tuning = WithSigil(tuning, wish.Djinn);
+        return tuning;
+    }
 
     public static MirageTuning For(IReadOnlyDictionary<uint, int>? stats) => For(stats, MirageMod.Settings);
 

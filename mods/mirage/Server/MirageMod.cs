@@ -11,12 +11,21 @@ public sealed class MirageMod : IMod, IDisposable
 {
     internal static MirageSettings Settings { get; private set; } = new();
     static Action<string>? _log;
+    static volatile IModuleLifetime? _lifetime;
 
     internal static void Log(string message) => _log?.Invoke(message);
+
+    /// <summary>This load's generation; a continuation captured under an older generation is stale and stops.</summary>
+    internal static long Generation => _lifetime?.Generation ?? 0;
+
+    internal static bool IsCurrent(long generation) =>
+        _lifetime is { IsActive: true } lifetime && lifetime.Generation == generation;
 
     public void Load(IModContext mod)
     {
         string id = mod.Manifest.Id;
+        var lifetime = mod.Lifetime;
+        _lifetime = lifetime;
         Settings = MirageSettings.Clamp(mod.Settings<MirageSettings>());
         _log = mod.Log;
 
@@ -96,6 +105,7 @@ public sealed class MirageMod : IMod, IDisposable
         }));
         mod.Lifetime.Own(new Cleanup(() =>
         {
+            if (ReferenceEquals(_lifetime, lifetime)) _lifetime = null;
             MirageSource.Clear();
             MirageRealm.Clear();
             MirageRegion.Clear();
@@ -123,12 +133,15 @@ public sealed class MirageMod : IMod, IDisposable
     static Func<Player, double, Task> Rebuild()
     {
         int started = 0;
+        long generation = MirageMod.Generation;
         return (player, seconds) =>
         {
-            if (Interlocked.Exchange(ref started, 1) == 0)
+            if (MirageMod.IsCurrent(generation) && Interlocked.Exchange(ref started, 1) == 0)
                 _ = MirageSource.Settle(AreaFrames.Start(async () =>
                 {
+                    if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || player.Instance is null) return;
                     await MirageSource.Entered(player, arrival: false);
+                    if (!MirageMod.IsCurrent(generation) || player.Closed || player.LeavingArea || player.Instance is null) return;
                     await MirageRealm.Entered(player, arrival: false);
                 }));
             return Task.CompletedTask;

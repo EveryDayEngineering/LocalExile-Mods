@@ -33,7 +33,30 @@ static class MirageProvidence
     static readonly ConditionalWeakTable<Player, Window> Windows = new();
     static readonly ConditionalWeakTable<InstanceState, SemaphoreSlim> Gates = new();
 
-    public static void Clear() => Windows.Clear();
+    public static void Clear()
+    {
+        var open = Windows.ToList();
+        Windows.Clear();
+        foreach (var (player, window) in open)
+            if (!player.Closed) _ = MirageSource.Settle(CloseWindowOnUnload(player, window));
+    }
+
+    static async Task CloseWindowOnUnload(Player player, Window window)
+    {
+        try
+        {
+            if (player.TalkingTo != window.Npc) return;
+            await Send(player, InstanceItems.InventoryChange(TabId, ++window.Revision, [.. window.Offers.Keys], [], NpcShops.Manager),
+                "0x00bf Mirage: the Nameless Seer's tab closed on unload");
+            player.TalkingTo = 0;
+            player.InNpcTalk = false;
+            await Send(player, InstanceNpcs.Talk(0), "0x0084 close the Nameless Seer's dialogue on unload");
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+    }
+
+    static bool OwnsMap(Player player) => MapOwnerOf(player) is not { Length: > 0 } owner
+        || string.Equals(owner, CharacterName(player), StringComparison.OrdinalIgnoreCase);
 
     static bool Wished(InstanceState instance) => (instance.KeptAreaStats?.GetValueOrDefault(Stat) ?? 0) > 0;
 
@@ -63,6 +86,7 @@ static class MirageProvidence
         }
         foreach (var member in MirageObjects.Members(player).ToList())
         {
+            if (Taken(instance)) break;
             if (member.Closed || member.LeavingArea || !ReferenceEquals(member.Instance, instance)) continue;
             lock (member.Npcs)
                 if (member.Npcs.Values.Any(n => n.Npc.Id == seer.Id)) continue;
@@ -70,7 +94,11 @@ static class MirageProvidence
             if (!Coming.TryAdd(member, Coming)) continue;
             try
             {
-                await ShowTo(member, instance, seer, at);
+                try { await ShowTo(member, instance, seer, at); }
+                catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or ObjectDisposedException)
+                {
+                    MirageMod.Log($"Mirage: the Nameless Seer could not come to {CharacterName(member)}: {e.Message}");
+                }
             }
             finally
             {
@@ -104,6 +132,7 @@ static class MirageProvidence
         string? talking;
         lock (player.Npcs) talking = player.Npcs.GetValueOrDefault(player.TalkingTo)?.Npc.Id;
         if (talking is not (SeerPath or SeerFallback)) return false;
+        if (!OwnsMap(player)) return false;
         if (!Wished(instance) || Taken(instance) || !GameEvents.AllowsLoot(player))
         {
             await CloseDialogue(player, "0x0084 close the Nameless Seer's dialogue");
@@ -169,7 +198,7 @@ static class MirageProvidence
     static bool Open(Player player, out Window window) =>
         Windows.TryGetValue(player, out window!) && ReferenceEquals(window.Instance, player.Instance)
         // Another NPC clicked since (its quest reward or shop owns the buy): not this window's.
-        && player.TalkingTo == window.Npc && player.NpcRewardOffer is null
+        && OwnsMap(player) && player.TalkingTo == window.Npc && player.NpcRewardOffer is null
         && !player.Closed && !player.LeavingArea && player.PlayerLife > 0 && player.Shop is null && player.ModuleWindow is null
         && !player.BenchOpen && !player.StashOpen && !player.GuildStashOpen && !player.TradeStashOpen;
 
@@ -200,7 +229,7 @@ static class MirageProvidence
     // A buy names its destination; a Ctrl-click searches the bags for room.
     static async Task Take(Player player, uint offerId, byte? destination = null, byte x = 0, byte y = 0)
     {
-        if (!Windows.TryGetValue(player, out var window) || player.Instance is not { } instance) return;
+        if (!Windows.TryGetValue(player, out var window) || player.Instance is not { } instance || !OwnsMap(player)) return;
         var gate = Gates.GetValue(instance, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
