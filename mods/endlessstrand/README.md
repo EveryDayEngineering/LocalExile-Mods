@@ -10,6 +10,8 @@ Since 0.2: divination cards drop in every Strand and the Forge can Focus one map
 two curses); Prestige and Forge windows; a favorite map after your first Prestige; an Endless window with one free claim
 of each unlocked Endless unique; a cleared card (Next Strand / Hideout) with an exit portal fallback without LECE; Escape closes the windows.
 
+Since 0.3: the Forge's Crafting tab steers the Strand's non-unique gear drops (see Crafting below).
+
 It brings its own league, **Endless Strand** (own characters and stash). Make a new character there.
 
 ## Needs
@@ -25,7 +27,7 @@ It brings its own league, **Endless Strand** (own characters and stash). Make a 
 
 ## Commands
 `/strand` (status), `/strand next`, `/strand reroll`, `/strand endless`, `/strand endless stop`, `/forge`, `/pact`,
-`/rogue`, `/strand lang en|zh|ru`. Developer commands are disabled. Developer builds also require a loopback connection for these commands.
+`/rogue`, `/strand lang en|zh|ru`, `/forgecraft` (developer: `force`, `max`, `reset`). Developer commands are disabled. Developer builds also require a loopback connection for these commands.
 
 ## Language
 The `language` setting (Waypoint) picks English, Simplified Chinese or Russian for the client plugin's windows, HUD and
@@ -39,6 +41,22 @@ A Focus costs 40 Fuel and adds 50% increased card chance for five normal Strands
 5 Fuel. A death costs one remaining Strand. Repeat spends 40 more Fuel from your stash when the next cycle starts.
 Endless zones use their own card pools and leave Focus unchanged. Retirement clears Focus and keeps claimed rewards.
 Each unlocked unique can be claimed once per character. If your inventory is full, check your Endless Rewards tabs.
+
+## Crafting
+The Forge's Crafting tab shapes the non-unique gear that drops in normal Strands and Endless zones (not pinnacles): the
+same drops, never more of them. Ranks are bought once with currency from your stash and are kept through Prestige and
+retirement. Picking a target costs Chaos Orbs (5 for the slot, 3 for a tag or an influence); clearing one is free.
+
+| Node | Per rank | Max |
+|---|---|---|
+| Equip Slot Focus | 2% chance a gear drop becomes your picked slot (same item level and rarity) | 10% |
+| Tag Focus | 10% chance a magic or rare drop has a mod of your tags (life, defences, spell, attack, critical, ...); ranks 1, 3 and 5 open tag slots | 60% |
+| Affix Tiers | 6% chance a drop's mods come from the top half of their tiers | 30% |
+| Affix Count | 5% chance a rare rolls one more mod (up to six) | 25% |
+| Influenced Bases | 0.5% chance gear from item level 68 drops with your picked influence (or a random one); an influenced rare always has an influence mod | 2.5% |
+
+Mods are rolled by LocalExile's own item rules. The node icons draw the item art and influence symbols from your
+game client.
 
 ## Saves
 Progress lives in `data/mods/endlessstrand/endlessstrand*.txt`. Records are keyed by character name and ID.

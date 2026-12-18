@@ -914,3 +914,97 @@ Prestige: {0}	声望：{0}
 Retire to rank {0}: talk to Navali again within 2 minutes. Your gear goes to a new stash tab, this life resets to level 1.	退役至声望等级 {0}：2 分钟内再次与娜瓦莉对话。你的装备会移到新的仓库页，这一世将重置为 1 级。
 Tree reset: {0} points back ({1} to spend).	天赋树已重置：返还 {0} 点（可用 {1} 点）。
 reach prestige rank 1	达到声望等级 1
+Crafting	制作
+TARGET FILTERS	目标筛选
+Equip slot	装备栏位
+Tag {0}	标签 {0}
+Any slot	任意栏位
+Any	任意
+Rank {0}	等级 {0}
+Now	当前
+Unlock	解锁
+Click again to close the list	再次点击关闭列表
+Pick the equipment slot Equip Slot Focus aims for	选择装备栏位专注瞄准的栏位
+Pick tag {0}: the kind of mod Tag Focus aims for	选择标签 {0}：标签专注瞄准的词缀类型
+Tag {0} opens at Tag Focus rank {1}	标签 {0} 在标签专注等级 {1} 开启
+{0} is already one of your tags	{0} 已是你的标签
+{0} is your pick	{0} 是你的选择
+Any: no target	任意：无目标
+Target {0}	目标：{0}
+{0} is maxed	{0} 已满级
+Click to buy rank {0}	点击购买等级 {0}
+Not enough currency in your stash for rank {0}	仓库中的通货不足以购买等级 {0}
+Crafting is off.	制作已关闭。
+Shapes the Strand's non-unique gear drops. Kept through Prestige.	塑造岩滩中非传奇装备的掉落。声望后保留。
+Equip Slot Focus	装备栏位专注
+Tag Focus	标签专注
+Affix Tiers	词缀阶级
+Affix Count	词缀数量
+Gear drops come as the slot you pick above.	装备以你在上方选择的栏位掉落。
+Rolls a mod of your tags. Ranks 1, 3 and 5 open tag slots.	掷出带你标签的词缀。等级 1、3、5 开启标签栏。
+Mods roll from the better half of their tiers.	词缀从较好的一半阶级中掷出。
+Rare gear rolls one more mod, up to six.	稀有装备多掷一条词缀，最多六条。
+{0}% chance gear drops as your slot	{0}% 几率装备以你的栏位掉落
+{0}% chance of a mod with your tags	{0}% 几率出现带你标签的词缀
+{0}% chance of top-half mod tiers	{0}% 几率出现较高阶级的词缀
+{0}% chance a rare rolls one more mod	{0}% 几率稀有物品多一条词缀
+Not bought yet	尚未购买
+pick a slot above	请在上方选择栏位
+pick a tag above	请在上方选择标签
+opens tag {0}	开启标签 {0}
+Equip slot cleared	装备栏位已清除
+Tag {0} cleared	标签 {0} 已清除
+Needs {0} {1} (your stash has {2})	需要 {0} 个{1}（仓库中有 {2}）
+{0} rank {1}	{0} 等级 {1}
+Tag {0} is open	标签 {0} 已开启
+Body Armour	胸甲
+Helmet	头部
+Gloves	手套
+Boots	鞋子
+Shield	盾
+Quiver	箭袋
+Ring	戒指
+Amulet	项链
+Belt	腰带
+One Hand Sword	单手剑
+Thrusting One Hand Sword	细剑
+One Hand Axe	单手斧
+One Hand Mace	单手锤
+Sceptre	短杖
+Dagger	匕首
+Rune Dagger	符文匕首
+Claw	爪
+Wand	法杖
+Two Hand Sword	双手剑
+Two Hand Axe	双手斧
+Two Hand Mace	双手锤
+Staff	长杖
+Warstaff	战杖
+Bow	弓
+Defences	防御
+Spell	法术
+Attack	攻击
+Critical	暴击
+Elemental	元素
+Physical	物理
+Chaos	混沌
+Resistances	抗性
+Speed	速度
+Attributes	属性
+Minion	召唤生物
+{0} Chaos Orb	{0} 个混沌石
+Needs {0} Chaos Orb to change a target	需要 {0} 个混沌石才能更换目标
+paid {0} Chaos Orb	已支付 {0} 个混沌石
+Shaper	塑界者
+Elder	裂界者
+Crusader	圣战军王
+Redeemer	救赎者
+Hunter	狩猎者
+Warlord	总督军
+Influence	势力
+Influenced Bases	势力基底
+Gear from item level 68 drops with the influence you pick above.	物品等级 68 起的装备带有你在上方选择的势力。
+{0}% chance gear drops influenced	{0}% 几率装备带有势力
+Influence opens at Influenced Bases rank 1	势力在势力基底等级 1 开启
+Pick the influence Influenced Bases gives (Any: random), item level {0}+	选择势力基底给予的势力（任意：随机），物品等级 {0}+
+Influence: {0}	势力：{0}

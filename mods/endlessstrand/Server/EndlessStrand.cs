@@ -49,7 +49,7 @@ public sealed partial class EndlessStrandMod : IMod, IDisposable
         _mod.ProvideLeagueRules(() => LeagueRules.Standard with { GemVendorsFollowLevel = true, QuestRewardsAtAnyNpc = true, AscendancyChoiceInHideout = true });
 
         HookLang();   // language setting (Lang)
-        HookPrestige(id); HookTree(id); HookLoop(id); HookLoot(id); HookMilestones(id); HookLece(id); HookDev(id); HookRogue(id); HookPacts(id); RegisterPactWords(); HookForge(id); HookScarabs(id); HookDeadDrops(id); HookZones(id); HookExiles(id); HookGearBoost(id); HookMapPick(id); HookNoKamikaze(id); HookPinnacles(id); HookFocus(id); HookMonastery(id);
+        HookPrestige(id); HookTree(id); HookLoop(id); HookLoot(id); HookMilestones(id); HookLece(id); HookDev(id); HookRogue(id); HookPacts(id); RegisterPactWords(); HookForge(id); HookScarabs(id); HookDeadDrops(id); HookZones(id); HookExiles(id); HookGearBoost(id); HookMapPick(id); HookNoKamikaze(id); HookPinnacles(id); HookFocus(id); HookMonastery(id); HookCrafting(id);
 
     }
 

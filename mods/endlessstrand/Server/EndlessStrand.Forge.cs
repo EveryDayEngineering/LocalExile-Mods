@@ -510,6 +510,7 @@ public sealed partial class EndlessStrandMod
             }
         }
         if (kind is "focus" or "focusroll" or "focusrepeat") return await FocusAct(player, a);   // Focus.cs
+        if (kind is "craft" or "craftslot" or "crafttag") return await CraftAct(player, kind, a);   // Crafting.cs
         return "unknown action";
     }
 
@@ -668,7 +669,7 @@ public sealed partial class EndlessStrandMod
                 }
                 rows.Add($"{{\"id\":{J(bo.Id)},\"n\":{J(bo.Name)},\"d\":{J(bo.About)},\"i\":{Art(bo.Icon)},\"t\":{got.Size},\"v\":{got.Val},\"u\":{J(bo.Unit)},\"s\":{J(got.Size > 0 ? string.Format(bo.Text, got.Val) : "")},\"w\":{J(string.Format(bo.DangerText, got.Size > 0 ? BoostDanger(bo, got.Size).ToString() : string.Join(" / ", bo.Danger)))},\"o\":[{string.Join(",", opts)}]}}");
             }
-            return $"{{\"fuel\":{Have(scan, "fuel")},\"rows\":[],\"boosts\":[{string.Join(",", rows)}],\"pacts\":{PactTabJson(player, scan)},\"focus\":{FocusJson(player, Have(scan, "fuel"))},\"gold\":{Game.PersonalStashOf(player).Gold},\"melt\":{MeltPlan(scan).Fuel},"
+            return $"{{\"fuel\":{Have(scan, "fuel")},\"rows\":[],\"boosts\":[{string.Join(",", rows)}],\"pacts\":{PactTabJson(player, scan)},\"focus\":{FocusJson(player, Have(scan, "fuel"))},\"craft\":{CraftJson(player, scan)},\"gold\":{Game.PersonalStashOf(player).Gold},\"melt\":{MeltPlan(scan).Fuel},"
                 + $"\"buyA\":{ForgeGoldBuySmall},\"buyB\":{ForgeGoldBuyBig},\"price\":{ForgeGoldPerFuel}}}";
         }
         catch (Exception e)

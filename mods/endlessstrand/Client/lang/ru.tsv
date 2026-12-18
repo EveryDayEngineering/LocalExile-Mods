@@ -914,3 +914,97 @@ Prestige: {0}	Престиж: {0}
 Retire to rank {0}: talk to Navali again within 2 minutes. Your gear goes to a new stash tab, this life resets to level 1.	Отставка до ранга {0}: поговорите с Навали снова в течение 2 минут. Снаряжение уйдёт в новую вкладку тайника, эта жизнь начнётся с 1-го уровня.
 Tree reset: {0} points back ({1} to spend).	Дерево сброшено: возвращено {0} очков (к распределению: {1}).
 reach prestige rank 1	достигните ранга престижа 1
+Crafting	Ремесло
+TARGET FILTERS	ЦЕЛЕВЫЕ ФИЛЬТРЫ
+Equip slot	Слот снаряжения
+Tag {0}	Метка {0}
+Any slot	Любой слот
+Any	Любой
+Rank {0}	Ранг {0}
+Now	Сейчас
+Unlock	Открыть
+Click again to close the list	Нажмите ещё раз, чтобы закрыть список
+Pick the equipment slot Equip Slot Focus aims for	Выберите слот, на который нацелен Фокус слота
+Pick tag {0}: the kind of mod Tag Focus aims for	Выберите метку {0}: тип свойств для Фокуса меток
+Tag {0} opens at Tag Focus rank {1}	Метка {0} открывается на ранге {1} Фокуса меток
+{0} is already one of your tags	{0} уже среди ваших меток
+{0} is your pick	{0} — ваш выбор
+Any: no target	Любой: без цели
+Target {0}	Цель: {0}
+{0} is maxed	{0}: максимум
+Click to buy rank {0}	Нажмите, чтобы купить ранг {0}
+Not enough currency in your stash for rank {0}	В тайнике не хватает валюты для ранга {0}
+Crafting is off.	Ремесло выключено.
+Shapes the Strand's non-unique gear drops. Kept through Prestige.	Формирует неуникальное снаряжение во Взморье. Сохраняется после Престижа.
+Equip Slot Focus	Фокус слота
+Tag Focus	Фокус меток
+Affix Tiers	Уровни свойств
+Affix Count	Число свойств
+Gear drops come as the slot you pick above.	Снаряжение выпадает в слоте, выбранном выше.
+Rolls a mod of your tags. Ranks 1, 3 and 5 open tag slots.	Даёт свойство с вашей меткой. Ранги 1, 3 и 5 открывают метки.
+Mods roll from the better half of their tiers.	Свойства берутся из лучшей половины уровней.
+Rare gear rolls one more mod, up to six.	Редкое снаряжение получает ещё одно свойство, до шести.
+{0}% chance gear drops as your slot	{0}% шанс, что снаряжение выпадет в вашем слоте
+{0}% chance of a mod with your tags	{0}% шанс свойства с вашей меткой
+{0}% chance of top-half mod tiers	{0}% шанс лучших уровней свойств
+{0}% chance a rare rolls one more mod	{0}% шанс, что редкий предмет получит ещё свойство
+Not bought yet	Ещё не куплено
+pick a slot above	выберите слот выше
+pick a tag above	выберите метку выше
+opens tag {0}	открывает метку {0}
+Equip slot cleared	Слот снаряжения сброшен
+Tag {0} cleared	Метка {0} сброшена
+Needs {0} {1} (your stash has {2})	Нужно {0} {1} (в тайнике {2})
+{0} rank {1}	{0}: ранг {1}
+Tag {0} is open	Метка {0} открыта
+Body Armour	Нательный доспех
+Helmet	Шлем
+Gloves	Перчатки
+Boots	Обувь
+Shield	Щит
+Quiver	Колчан
+Ring	Кольцо
+Amulet	Амулет
+Belt	Пояс
+One Hand Sword	Одноручный меч
+Thrusting One Hand Sword	Колющий одноручный меч
+One Hand Axe	Одноручный топор
+One Hand Mace	Одноручная булава
+Sceptre	Скипетр
+Dagger	Кинжал
+Rune Dagger	Рунический кинжал
+Claw	Когти
+Wand	Жезл
+Two Hand Sword	Двуручный меч
+Two Hand Axe	Двуручный топор
+Two Hand Mace	Двуручная булава
+Staff	Посох
+Warstaff	Боевой посох
+Bow	Лук
+Defences	Защита
+Spell	Чары
+Attack	Атака
+Critical	Критический удар
+Elemental	Стихии
+Physical	Физический
+Chaos	Хаос
+Resistances	Сопротивления
+Speed	Скорость
+Attributes	Характеристики
+Minion	Приспешники
+{0} Chaos Orb	{0} сфер хаоса
+Needs {0} Chaos Orb to change a target	Нужно {0} сфер хаоса, чтобы сменить цель
+paid {0} Chaos Orb	оплачено {0} сфер хаоса
+Shaper	Создатель
+Elder	Древний
+Crusader	Крестоносец
+Redeemer	Искупитель
+Hunter	Охотник
+Warlord	Полководец
+Influence	Влияние
+Influenced Bases	Основы с влиянием
+Gear from item level 68 drops with the influence you pick above.	Снаряжение с уровня предмета 68 выпадает с влиянием, выбранным выше.
+{0}% chance gear drops influenced	{0}% шанс, что снаряжение выпадет с влиянием
+Influence opens at Influenced Bases rank 1	Влияние открывается на ранге 1 Основ с влиянием
+Pick the influence Influenced Bases gives (Any: random), item level {0}+	Выберите влияние для Основ с влиянием (Любое: случайное), уровень предмета {0}+
+Influence: {0}	Влияние: {0}

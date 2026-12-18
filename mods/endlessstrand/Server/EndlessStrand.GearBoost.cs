@@ -101,7 +101,7 @@ public sealed partial class EndlessStrandMod
     ItemCatalog.BaseType? GearPiece(Player p, string[] classes, int level, Random rng)
     {
         if (ForgeCatalog(p) is not { } items) return null;
-        if (classes == GearWeapons && rng.NextDouble() < WeaponMatchChance && WeaponClass(p, items) is { } wc) classes = [wc];
+        if (classes == GearWeapons && !CraftSlotFocused(p) && rng.NextDouble() < WeaponMatchChance && WeaponClass(p, items) is { } wc) classes = [wc];   // Crafting's Equip Slot Focus replaces this lean
         return GearBase(p, classes, level, rng, classes == GearArmour ? ArmourTags(p, items) : null);
     }
 
