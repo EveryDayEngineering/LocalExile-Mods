@@ -201,7 +201,7 @@ internal sealed class NativeBridgeProtocol
         using (var w = new Utf8JsonWriter(buffer))
         {
             w.WriteStartObject();
-            w.WriteString("serverVersion", "LocalExile-0.7.3-beta");
+            w.WriteString("serverVersion", ServerBuild.Current.Label);
             w.WriteString("bridgeVersion", "1.5.0");
             w.WriteNumber("protocolVersion", ProtocolVersion);
             w.WriteNumber("hostRulesetId", HostRulesetId);

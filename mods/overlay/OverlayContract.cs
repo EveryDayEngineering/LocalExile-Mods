@@ -42,7 +42,8 @@ public sealed record OverlayHelloAck(
     int SyncIntervalMs,
     bool AccountAllowed,
     string AccountName,
-    int TotalAreas);
+    int TotalAreas,
+    string? ServerBuild = null);
 
 public sealed record OverlayCmdEntry(string Name, string Usage, IReadOnlyList<string> Arguments);
 
@@ -81,7 +82,8 @@ public sealed record OverlaySyncTick(
     int LiveInstanceCount,
     int OnlinePlayerCount,
     float OutgoingPacketsPerSec,
-    int ServerGeneration = 0);
+    int ServerGeneration = 0,
+    string ObservedMode = "unconfirmed");
 
 public sealed record OverlaySyncReq(ushort ExpectedHash = 0);
 
