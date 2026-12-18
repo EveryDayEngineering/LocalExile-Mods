@@ -18,7 +18,7 @@ namespace GameServer.Mods.Sentinel;
 /// <item>The create: the Sentinel caches have the Smuggler's Cache's component list (Positioned, BaseEvents, Animated,
 /// Chest, Stats, ObjectMagicProperties, InteractionAction, MinimapIcon), so they are sent its measured body.</item>
 /// <item>Ours (no retail numbers): a character who has no Controller yet gets one cache in each eligible area until
-/// they open one, and it is the quest cache; a cache holds 2 Sentinels and half the time a third, of the area's
+/// they pick up the Controller from one, and it is the quest cache; a cache holds 2 Sentinels and half the time a third, of the area's
 /// level.</item>
 /// </list>
 /// </summary>
@@ -57,6 +57,18 @@ internal static class SentinelCaches
         GameEvents.AreaPopulated.Add(id, Populated);
         GameEvents.PlayerEntered.Add(id, Entered);
         GameEvents.ObjectUse.Add(id, Use);
+        GameEvents.GroundItemPicked.Add(id, Picked);
+    }
+
+    /// <summary>The Controller counts as received once its owner picks it up: one left on the ground (or never dropped,
+    /// with drops off) leaves the next area its quest cache.</summary>
+    static async Task Picked(Player player, Item item, int _)
+    {
+        if (ItemsFor(player).Find(SentinelController.ControllerItem) is not { } controller || item.TypeHash != controller.Hash)
+            return;
+        var world = WorldOf(player);
+        if (((string[])[HaveControllerFlag, ReceivedControllerFlag]).Where(f => !world.HasQuestFlag(f)).ToArray() is { Length: > 0 } missing)
+            await world.SetQuestFlagsAsync(missing);
     }
 
     internal static void Clear()
@@ -104,8 +116,8 @@ internal static class SentinelCaches
         player.Instance.ContentState[StateKey] = string.Join(";", state.Boxes.Select(
             b => $"{b.Id},{b.Cell.X},{b.Cell.Y},{b.Level},{(b.Quest ? "q" : "c")},{(b.Opened ? "o" : "c")}"));
 
-    /// <summary>The character has not received the Controller from a quest cache yet. Using the Controller or the
-    /// default unlockAllSlots both set SentinelUsedController, so that flag cannot decide the quest cache.</summary>
+    /// <summary>The character has not picked up a Controller from a quest cache yet and holds none. Using the Controller
+    /// or the default unlockAllSlots both set SentinelUsedController, so that flag cannot decide the quest cache.</summary>
     static bool NeedsController(Player player)
     {
         var world = WorldOf(player);
@@ -261,8 +273,7 @@ internal static class SentinelCaches
             if (icon >= 0) await SendWorldRecord(player, box.Id, InstanceEntities.HideMinimapIcon(box.Id, (byte)icon), null);
             await ChestAnimations.Open(player, box.Id);
             var world = WorldOf(player);
-            string[] flags = controller ? [OpenedFlag, HaveControllerFlag, ReceivedControllerFlag] : [OpenedFlag];
-            if (flags.Where(f => !world.HasQuestFlag(f)).ToArray() is { Length: > 0 } missing) await world.SetQuestFlagsAsync(missing);
+            if (!world.HasQuestFlag(OpenedFlag)) await world.SetQuestFlagsAsync([OpenedFlag]);
         });
     }
 
@@ -279,9 +290,9 @@ internal static class SentinelCaches
         int sentinels = 2 + (rng.Next(2) == 0 ? 1 : 0);
         for (int i = 0; i < sentinels; i++)
             if (SentinelItems.PickBase(catalog, box.Level, rng) is { } baseId
-                && SentinelItems.Create(player, baseId, SentinelItems.PickRarity(rng), box.Level, rng) is { } item
+                && SentinelItems.Create(player, baseId, SentinelItems.FoundRarity(player, rng), box.Level, rng) is { } item
                 && catalog.Find(baseId) is { } type)
-                drops.Add(new(item, type));
+                for (int n = SentinelItems.Copies(player, catalog, item, rng); n > 0; n--) drops.Add(new(item, type));
         string path = box.Quest ? QuestCachePath : CachePath;
         GameEvents.RunChestDrops(player, "sentinel_cache", path, drops);
         var placed = new List<(uint Id, WorldItemObject Ground, string Log)>();

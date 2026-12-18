@@ -243,6 +243,27 @@ internal static class SentinelItems
         return ItemRarity.Normal;
     }
 
+    /// <summary>A found Sentinel's rarity: with the Controller's "Found Normal-rarity Sentinels are upgraded to Magic
+    /// rarity" node, a Normal one comes as Magic (3.18.0d: Sentinels from monsters you kill and chests you open).</summary>
+    internal static ItemRarity FoundRarity(Player player, Random rng) =>
+        PickRarity(rng) is var rarity && rarity == ItemRarity.Normal
+            && SentinelController.Own(player, Stat.NormalSentinelsDropAsMagic) > 0 ? ItemRarity.Magic : rarity;
+
+    /// <summary>How many of a found Sentinel or Power Core drop: two when the Controller's "X% chance for found
+    /// Sentinels (Power Cores) to be Duplicated" node succeeds, else one.</summary>
+    internal static int Copies(Player player, ItemCatalog catalog, Item item, Random rng)
+    {
+        uint stat = DroneOf(catalog, item) is not null ? Stat.PctChanceToDuplicateDroppedSentinels
+            : catalog.ByHash(item.TypeHash) is { } type && PowerCores.Contains(type.Id) ? Stat.SentinelPowerCoreDuplicateChancePct : 0;
+        return stat != 0 && rng.Next(100) < SentinelController.Own(player, stat) ? 2 : 1;
+    }
+
+    static readonly HashSet<string> PowerCores = new(StringComparer.Ordinal)
+    {
+        "Metadata/Items/Currency/SentinelCurrencyBasic", "Metadata/Items/Currency/SentinelCurrencyMutate",
+        "Metadata/Items/Currency/SentinelCurrencyUpgradeMod", "Metadata/Items/Currency/SentinelCurrencyAddMod",
+    };
+
     /// <summary>The league's crafting currency (BaseItemTypes 4727-4733) with drop weights. The client keeps only the
     /// drop levels (Power Core 1, Transforming 45, Amplifying and Augmenting 60, Recombinators 68); the weights are
     /// estimates: the plain Power Core the common one, its variants and the Recombinators rarer.</summary>
@@ -289,20 +310,8 @@ internal static class SentinelItems
         lock (player.Area.Monsters) player.Area.Monsters.TryGetValue(monster.ObjectId, out body);
         double quantity = LootModifiersOf(player, body, monster.Level, (monster.X, monster.Y)).MonsterQuantityWithPartyFactor;
         if (draw >= Math.Min(1, chance * Math.Min(quantity, MostQuantity))) return;
-        if (PickBase(ItemsFor(player), monster.Level, rng) is { } baseId && Create(player, baseId, RarityFor(player, rng), monster.Level, rng) is { } item)
-        {
-            roll.Made.Add(item);
-            if (SentinelController.Own(player, Stat.PctChanceToDuplicateDroppedSentinels) is var duplicate and > 0
-                && rng.Next(100) < duplicate)
-                roll.Made.Add(item);
-        }
-    }
-
-    static ItemRarity RarityFor(Player player, Random rng)
-    {
-        var rarity = PickRarity(rng);
-        return rarity == ItemRarity.Normal && SentinelController.Own(player, Stat.NormalSentinelsDropAsMagic) > 0
-            ? ItemRarity.Magic : rarity;
+        if (PickBase(ItemsFor(player), monster.Level, rng) is { } baseId && Create(player, baseId, FoundRarity(player, rng), monster.Level, rng) is { } item)
+            for (int n = Copies(player, ItemsFor(player), item, rng); n > 0; n--) roll.Made.Add(item);
     }
 
     /// <summary>Ours: the most the player's item quantity and party multiply the Sentinel drop chance by.</summary>
