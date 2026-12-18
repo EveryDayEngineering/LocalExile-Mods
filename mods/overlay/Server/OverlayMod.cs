@@ -276,7 +276,8 @@ public sealed class OverlayMod : IMod, IDisposable
         return _bridge.SendJsonAsync(player, OverlayProtocol.HelloAckType, w =>
         {
             w.WriteStartObject();
-            w.WriteString("serverVersion", "LocalExile-0.7.3-beta");
+            w.WriteString("serverVersion", ServerBuild.Current.Label);
+            w.WriteString("serverBuild", ServerBuild.Current.Details);
             w.WriteBoolean("allowGmActions", _settings.AllowGmActions && allowed);
             w.WriteBoolean("allowWorldTravel", _settings.AllowWorldTravel && allowed);
             w.WriteBoolean("allowCharacterEdits", _settings.AllowCharacterEdits && allowed);
@@ -582,6 +583,8 @@ public sealed class OverlayMod : IMod, IDisposable
             w.WriteNumber("onlinePlayerCount", onlinePlayers);
             w.WriteNumber("outgoingPacketsPerSec", MathF.Round(rate, 1));
             w.WriteNumber("serverGeneration", gen);
+            w.WriteString("observedMode", player.Connection.LockstepConfirmed ? "lockstep"
+                : player.Connection.LockstepClient ? "unconfirmed" : "predictive");
             w.WriteEndObject();
         });
     }

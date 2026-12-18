@@ -235,7 +235,10 @@ public sealed partial class OverlayClientMod : IClientMod
         context.TrackDisposable(context.Net.On<OverlayHelloAck>(m => OnGameThread(() =>
         {
             _hello = m;
-            AddToast($"Overlay connected to {m.ServerVersion}", OverlayColors.Ok);
+            // A new handshake can precede AreaLeft. Wait for its own sync data.
+            _lastSync = null;
+            _lastSyncAtMs = 0;
+            AddToast($"Overlay connected to {m.ServerVersion}", OverlayColors.Ok, replaceDuplicate: true);
             RequestWorldSnapshot();
             RequestMinimap();
             RequestPackets(reset: false);
@@ -316,6 +319,7 @@ public sealed partial class OverlayClientMod : IClientMod
     void OnAreaLeft(string _)
     {
         _lastSync = null;
+        _lastSyncAtMs = 0;
         ResetDrift();
         _minimapChunks.Clear();
         _minimapChunkCount = 0;
@@ -555,11 +559,15 @@ public sealed partial class OverlayClientMod : IClientMod
         return ids;
     }
 
-    void AddToast(string text, uint color)
+    void AddToast(string text, uint color, bool replaceDuplicate = false)
     {
         long exp = Environment.TickCount64 + 5000;
         lock (_dataGate)
         {
+            // A rapid area transition can repeat the same handshake before the previous toast expires.
+            if (replaceDuplicate)
+                for (int i = _toasts.Count - 1; i >= 0; i--)
+                    if (_toasts[i].Text == text) _toasts.RemoveAt(i);
             _toasts.Add(new ToastEntry(text, color, exp));
             if (_toasts.Count > 6) _toasts.RemoveAt(0);
         }
@@ -923,11 +931,16 @@ public sealed partial class OverlayClientMod : IClientMod
         ui.TableSetupColumn("Value", OverlayTableColumnFlags.WidthStretch, 1f);
 
         KvRow(ui, "Overlay Backend", $"{st.Backend}  ({st.DisplayWidth}x{st.DisplayHeight}, {st.RenderedFrames:N0} rendered frames, {st.TextureCount} textures)");
-        KvRow(ui, "Client Build / SDK", $"{ctx.Addresses.BuildVersion}  /  LECE SDK {ctx.SdkVersion}");
+        KvRow(ui, "Client / SDK / Overlay", $"PoE {ctx.Addresses.BuildVersion}  |  LECE SDK {ctx.SdkVersion}  |  Overlay {ctx.Manifest.Version}");
         KvRow(ui, "Screen / Panels", $"{ctx.Game.Screens.CurrentPreGameScreen}  |  {ctx.Game.Screens.ActivePanels}");
-        KvRow(ui, "Server Bridge", _hello is not null
-            ? $"Connected ({_hello.ServerVersion}, account={(_hello.AccountName.Length > 0 ? _hello.AccountName : "n/a")}, sync={_hello.SyncIntervalMs}ms)"
-            : "Local-only (waiting for in-game HostRuleset 0xA0 handshake)");
+        if (_hello is { } hello)
+        {
+            KvRow(ui, "Server", hello.ServerVersion);
+            if (hello.ServerBuild is { Length: > 0 } build) KvRow(ui, "Gateway Build", build);
+            KvRow(ui, "Server Bridge", $"Connected (account={(hello.AccountName.Length > 0 ? hello.AccountName : "n/a")}, sync={hello.SyncIntervalMs}ms)");
+            if (_lastSync?.ObservedMode is { Length: > 0 } mode) KvRow(ui, "Network Mode", mode);
+        }
+        else KvRow(ui, "Server Bridge", "Local-only (waiting for in-game HostRuleset 0xA0 handshake)");
         KvRow(ui, "Loopback Control", ctx.Game.Overlay.ControlPort > 0
             ? $"http://127.0.0.1:{ctx.Game.Overlay.ControlPort}/ (bearer token required)"
             : "Disabled (set LECE_CTL_PORT to enable)");
