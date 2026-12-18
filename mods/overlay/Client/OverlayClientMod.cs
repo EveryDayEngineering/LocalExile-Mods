@@ -235,6 +235,9 @@ public sealed partial class OverlayClientMod : IClientMod
         context.TrackDisposable(context.Net.On<OverlayHelloAck>(m => OnGameThread(() =>
         {
             _hello = m;
+            // A new handshake can precede AreaLeft. Wait for its own sync data.
+            _lastSync = null;
+            _lastSyncAtMs = 0;
             AddToast($"Overlay connected to {m.ServerVersion}", OverlayColors.Ok, replaceDuplicate: true);
             RequestWorldSnapshot();
             RequestMinimap();
@@ -316,6 +319,7 @@ public sealed partial class OverlayClientMod : IClientMod
     void OnAreaLeft(string _)
     {
         _lastSync = null;
+        _lastSyncAtMs = 0;
         ResetDrift();
         _minimapChunks.Clear();
         _minimapChunkCount = 0;
