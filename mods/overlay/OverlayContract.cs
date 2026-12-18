@@ -83,7 +83,7 @@ public sealed record OverlaySyncTick(
     int OnlinePlayerCount,
     float OutgoingPacketsPerSec,
     int ServerGeneration = 0,
-    string ObservedMode = "unconfirmed");
+    string? ObservedMode = null);
 
 public sealed record OverlaySyncReq(ushort ExpectedHash = 0);
 

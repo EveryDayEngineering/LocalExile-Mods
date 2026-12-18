@@ -8,6 +8,8 @@ The connection notification identifies the running LocalExile Gateway. Open **St
 network mode observed by the server, PoE build, LECE SDK and overlay version. Packaged releases show their
 version. A playtest launcher can supply the revision and local changes. An unstamped local build shows
 `development build`. Network mode stays unconfirmed until the server observes a mode-specific message.
+Status hides the network mode row until it receives a sync update that includes the mode. Older server
+overlays omit this field.
 
 ## Hotkeys
 

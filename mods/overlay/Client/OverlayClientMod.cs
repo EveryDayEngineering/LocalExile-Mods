@@ -934,7 +934,7 @@ public sealed partial class OverlayClientMod : IClientMod
             KvRow(ui, "Server", hello.ServerVersion);
             if (hello.ServerBuild is { Length: > 0 } build) KvRow(ui, "Gateway Build", build);
             KvRow(ui, "Server Bridge", $"Connected (account={(hello.AccountName.Length > 0 ? hello.AccountName : "n/a")}, sync={hello.SyncIntervalMs}ms)");
-            KvRow(ui, "Network Mode", _lastSync?.ObservedMode ?? "unconfirmed");
+            if (_lastSync?.ObservedMode is { Length: > 0 } mode) KvRow(ui, "Network Mode", mode);
         }
         else KvRow(ui, "Server Bridge", "Local-only (waiting for in-game HostRuleset 0xA0 handshake)");
         KvRow(ui, "Loopback Control", ctx.Game.Overlay.ControlPort > 0
