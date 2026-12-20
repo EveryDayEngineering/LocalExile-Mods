@@ -283,10 +283,7 @@ public sealed partial class EndlessStrandMod
                 }
                 foreach (var (row, bv) in c.Lines)
                     if (m.Lines.FirstOrDefault(x => x.Row == row) is { } pl) lines.Add(CapFirst(PactLineText(pl, LineValue(pl, bv, c.Tier))));
-                int juice = PactJuiceByTier[Math.Clamp(c.Tier, 0, PactAbsMaxTier)];
-                var notes = up
-                    ? new[] { $"You have {m.Name} {Roman(mine.Tier)}. Its bonus lines are rerolled.", $"Chase juice {PactJuiceByTier[Math.Clamp(mine.Tier, 0, PactAbsMaxTier)]} -> {juice}" }
-                    : new[] { $"Takes slot {own.Count + 1} of {PactMaxMechanics}.", $"Chase juice +{juice}" };
+                string[] notes = up ? ["Its bonus lines are rerolled."] : [];   // the tag says the tier, the slots below the count
                 cards.Add(Card(c.Id, $"{m.Name} Pact {Roman(c.Tier)}", Math.Min(c.Tier, 3), up ? $"Upgrade from {Roman(mine.Tier)}" : "New", up, false,
                     lines, "Danger", CapFirst(string.Format(m.DangerText, DangerValue(m, c.Tier))), notes));
             }
@@ -303,20 +300,17 @@ public sealed partial class EndlessStrandMod
                     var gLines = GreedShown(Of(player).Depth + 1).Select(g => CapFirst(Describe(g, c.Size, tier))).ToList();
                     cards.Add(Card(c.Id, "Greed", c.Size, CardSizes[Math.Clamp(c.Size, 0, 3)], false, false, gLines,
                         $"{c.Curse.Name} + {c2.Name}", $"{CapFirst(Describe(c.Curse, c.Size, tier))}\n{CapFirst(Describe(c2, c.Size, tier))}",
-                        [gHeld > 0 ? $"You hold {gHeld} Greed already." : "No boon for you: more loot for two curses.",
-                         Of(player).Depth + 1 < GreedPackDepth ? $"Pack size joins at Depth {GreedPackDepth}." : ""]));
+                        [gHeld > 0 ? $"You hold {gHeld} Greed already." : ""]));
                     continue;
                 }
                 var same = held.Where(h => h.Boon == c.Boon.Name).ToList();
-                int have = same.Sum(h => BoonBy(h.Boon) is { } e ? Value(e, h.Size, tier) : 0), v = Value(c.Boon, c.Size, tier);
-                string note = c.Boon.Fixed ? (same.Count > 0 ? $"You hold {same.Count} already." : "")
-                    : same.Count > 0 ? $"You hold {same.Count}. With this: {CapFirst(string.Format(c.Boon.Text, Math.Abs(have + v)))}" : $"Your first {c.Boon.Name}.";
+                string note = same.Count > 0 ? $"You hold {same.Count} already." : "";
                 cards.Add(Card(c.Id, c.Boon.Name, c.Size, CardSizes[Math.Clamp(c.Size, 0, 3)], false, false,
                     [CapFirst(Describe(c.Boon, c.Size, tier))], c.Curse.Name, CapFirst(Describe(c.Curse, c.Size, tier)), [note]));
             }
             if (o.SkipId != 0 && o.Cur is { } cur)
                 cards.Add(Card(o.SkipId, $"{cur.Name} x{cur.N}", 0, "instead of a pick", false, true,
-                    ["Goes straight into your inventory"], "", "", ["No boon and no curse. Make room in your inventory before claiming."], CurrencyArt(cur.Base)));
+                    ["Goes straight into your inventory"], "", "", ["Make room in your inventory first."], CurrencyArt(cur.Base)));
         }
         string rerollJson = "null";
         if (pact && PactRerollUnlocked(player))

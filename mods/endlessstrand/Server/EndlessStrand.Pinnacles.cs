@@ -12,6 +12,7 @@ public sealed partial class EndlessStrandMod
     static readonly Pinnacle[] Pinnacles =
     [
         new("shaper", "the Shaper", "MapWorldsShapersRealm", "Metadata/Monsters/AtlasBosses/TheShaperBoss"),
+        new("elder", "the Elder", "MapWorldsElderArena", "Metadata/Monsters/AtlasBosses/TheElder/TheElder"),
     ];
 
     static Pinnacle? PinnacleArena(Player player) => Pinnacles.FirstOrDefault(b => b.Area == player.Layout.Id);

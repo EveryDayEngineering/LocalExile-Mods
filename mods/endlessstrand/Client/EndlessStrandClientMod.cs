@@ -165,7 +165,7 @@ public sealed class EndlessStrandClientMod : IClientMod
         try { context.TrackDisposable(game.Input.OnKey(OnKeyEsc, -10)); Log("escape hook on"); }   // v40.4
         catch (Exception e) { Log($"escape hook failed: {e.Message}"); }
         if (game.Lifecycle.CurrentArea is not null) _liveIn = SettleSeconds;
-        Log("loaded v47 (languages: en, zh, ru; Crafting tab, drawn icons)");
+        Log("loaded v48 (languages: en, zh, ru; Crafting tab, drawn icons)");
     }
 
     public void Unload()
@@ -885,7 +885,7 @@ public sealed class EndlessStrandClientMod : IClientMod
             {
                 Art(ui, "Art/2DItems/Divination/InventoryIcon.dds", x + 8f * k, y + 6f * k, 38f * k, 1f);
                 float tx = x + 54f * k, tw = w - 54f * k - 130f * k;
-                CardText(ui, tx, y + 10f * k, 28f * k, tw, f.Here ? Green : Gold, $"Focus: {f.M}", 0f);
+                CardText(ui, tx, y + 10f * k, 28f * k, tw, f.Here ? Green : Gold, f.M, 0f);   // v48: was "Focus: {map}", long names shrank to half size
                 if (f.Rep) CardText(ui, tx, y + 44f * k, 21f * k, tw, Green, "Repeat on", 0f);
                 CardText(ui, x + w - 42f * k, y + 6f * k, 40f * k, 84f * k, f.L > 0 ? Gold : Curse, count, 1f);
             }
@@ -1226,7 +1226,7 @@ public sealed class EndlessStrandClientMod : IClientMod
         if (cards.Length == 0) { _mapsOpen = false; return; }
         int cols = (int)MapCols, rows = (cards.Length + cols - 1) / cols;
         float w = (MapPad * 2f + cols * MapCardW + (cols - 1) * MapGap) * k, h = (MapHead + rows * (MapCardH + MapGap) - MapGap + MapPad) * k;
-        float x = MathF.Round((dw - w) / 2f), y = 150f * k;
+        float x = LeftOfInventory(dw, w, k), y = 150f * k;
         float CardX(int i) => MapPad + (i % cols) * (MapCardW + MapGap);
         float CardY(int i) => MapHead + (i / cols) * (MapCardH + MapGap);
         float imgH = MapCardH - MapNameH;
@@ -1616,18 +1616,16 @@ public sealed class EndlessStrandClientMod : IClientMod
         var cards = of.Cards ?? [];
         if (cards.Length == 0 || _ctx is not { } ctx) return;
         bool pact = of.K == "pact";
-        float PickCardW = Math.Clamp((dw * 0.96f / k - 2f * PickPad - (cards.Length - 1) * PickGap) / cards.Length, 300f, PickCardMax);   // v31.3: wide enough for one line per bonus
+        float PickCardW = Math.Clamp((dw / k - InvClear - 20f - 2f * PickPad - (cards.Length - 1) * PickGap) / cards.Length, 280f, PickCardMax);   // v31.3: wide enough for one line per bonus; v48: fits left of the inventory
         var slots = pact ? of.Slots ?? [] : [];
         float slotW = PickSlotW;   // v31.4: narrower when the reroll button needs the room
         float e = Math.Clamp(_offerAge / 0.2f, 0f, 1f);
         e = 1f - (1f - e) * (1f - e);
-        float W = PickPad * 2f + cards.Length * PickCardW + (cards.Length - 1) * PickGap, H = PickHead + PickBody + PickFoot;
-        float w = W * k, h = H * k, x = MathF.Round((dw - w) / 2f), y = MathF.Round(Math.Max(8f, (dh - h) / 2f - 40f * k));
+        float W = PickPad * 2f + cards.Length * PickCardW + (cards.Length - 1) * PickGap;
         float CardX(int i) => PickPad + i * (PickCardW + PickGap);
-        const float CardTop = PickHead + 14f, CardH = PickBody - 28f;
+        const float CardTop = PickHead + 14f;
         float TextW = PickCardW - 2f * PickIn - 16f;
         if (pact && of.Reroll is not null) slotW = Math.Clamp((W - 2f * PickPad - PickLaterW - 12f - 270f - 12f - 3f * 8f) / 4f, 80f, PickSlotW);
-        float btnY = CardTop + CardH - PickIn - PickBtnH, footY = PickHead + PickBody + PickFoot - PickBtnH - 14f, hintY = PickHead + PickBody + 12f;
 
         // Layout: wrapped lines per card (pixel sizes).
         var boons = new List<string>[cards.Length];
@@ -1662,6 +1660,17 @@ public sealed class EndlessStrandClientMod : IClientMod
         float BoonH(int i) => 16f + boons[i].Count * LineStep;
         float CurseTop(int i) => PickBoonTop + BoonH(i) + 12f;
         float CurseH(int i) => 16f + 24f + curses[i].Count * LineStep;
+        // v48: the window grows when a card's boxes and notes need more room (they ran into each other on long Greed and Pact cards).
+        float body = PickBody;
+        for (int i = 0; i < cards.Length; i++)
+        {
+            float end = curses[i].Count > 0 ? CurseTop(i) + CurseH(i) : PickBoonTop + (boons[i].Count > 0 ? BoonH(i) : 0f);
+            if (cards[i].Icon.Length > 0) end = MathF.Max(end, PickBoonTop + (boons[i].Count > 0 ? BoonH(i) : 0f) + 26f + 96f + 8f);
+            body = MathF.Max(body, 28f + end + 12f + notes[i].Count * PickNoteH + 10f + PickBtnH + PickIn);
+        }
+        float CardH = body - 28f, H = PickHead + body + PickFoot;
+        float w = W * k, h = H * k, x = LeftOfInventory(dw, w, k), y = MathF.Round(Math.Max(8f, (dh - h) / 2f - 40f * k));
+        float btnY = CardTop + CardH - PickIn - PickBtnH, footY = PickHead + body + PickFoot - PickBtnH - 14f, hintY = PickHead + body + 12f;
         uint Accent(PickCard c) => c.Cur ? Gold : pact ? PactHue : PickBoonText;
 
         // Panel and cards.
@@ -1672,7 +1681,7 @@ public sealed class EndlessStrandClientMod : IClientMod
             ui.DrawRect(x, y, x + w, y + h, Fade(OverlayColors.Rgba(16, 10, 8, 246), e), true, 1f, 6f * k);
             for (int b = 0; b < 8; b++)
                 ui.DrawRect(x + 3f * k, y + (3f + b * 9f) * k, x + w - 3f * k, y + (12f + b * 9f) * k, Fade(pact ? OverlayColors.Rgba(80, 50, 120) : OverlayColors.Rgba(122, 62, 24), e * 0.42f * (1f - b / 8f)), true, 1f, 0f);
-            ui.DrawRect(x + 3f * k, y + (PickHead + PickBody) * k, x + w - 3f * k, y + h - 3f * k, Fade(OverlayColors.Rgba(28, 20, 16), e * 0.9f), true, 1f, 0f);
+            ui.DrawRect(x + 3f * k, y + (PickHead + body) * k, x + w - 3f * k, y + h - 3f * k, Fade(OverlayColors.Rgba(28, 20, 16), e * 0.9f), true, 1f, 0f);
             for (int i = 0; i < cards.Length; i++)
             {
                 var c = cards[i];
@@ -2568,6 +2577,10 @@ public sealed class EndlessStrandClientMod : IClientMod
         float y = MathF.Round(Math.Clamp(110f * k, 20f, MathF.Max(20f, dh - 20f - h)));
         return (x, y, w, h, sc);
     }
+
+    // v48: centred, but clear of the inventory panel when there's room (like PrRect), never off the left edge.
+    const float InvClear = 1010f;   // the inventory panel's width plus a gap, HUD units
+    static float LeftOfInventory(float dw, float w, float k) => MathF.Round(MathF.Max(MathF.Min((dw - w) / 2f, dw - InvClear * k - w), MathF.Min(20f * k, MathF.Max(0f, dw - w))));
 
     void PrSend(string a)
     {
