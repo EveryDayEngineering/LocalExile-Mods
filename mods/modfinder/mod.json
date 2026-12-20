@@ -1,0 +1,36 @@
+{
+  "id": "modfinder",
+  "name": "Mod Finder",
+  "description": "Pick the stats you want and matching magic and rare gear in the inventory and stash gets a border, with the matching lines and their tiers coloured on the tooltip (needs LECE).",
+  "author": "EveryDayEngineering",
+  "version": "1.0.0",
+  "compatibleClientVersions": [
+    "0.9.1-beta"
+  ],
+  "tags": [
+    "UI",
+    "Quality of Life"
+  ],
+  "kind": "feature",
+  "depends": [
+    "Game"
+  ],
+  "leagues": "all",
+  "enabled": true,
+  "nativeClient": {
+    "required": false,
+    "sdkVersionRange": ">=1.7.0 <2.0.0",
+    "supportedBuilds": [
+      "3.29.3d",
+      "3.29.3c"
+    ],
+    "assembly": "modfinder.Client.dll",
+    "overlays": [],
+    "replaces": [],
+    "rawAccess": false,
+    "customOpcodes": [],
+    "gealBuiltins": [],
+    "customControls": [],
+    "contentRegistries": []
+  }
+}
